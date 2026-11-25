@@ -31,8 +31,7 @@ end
 ```
 
 The second argument names the module that implements the tool; without it,
-the router implements it. A `do` block needs at least one option before it,
-such as `:description`. Fields support nested objects, arrays, enums,
+the router implements it. Fields support nested objects, arrays, enums,
 pattern matching, custom validators, and more:
 
 ```elixir
@@ -52,10 +51,20 @@ end
 You can also use the map-based `input_schema` option for full control over
 the JSON Schema. Clients receive the map as given, so any JSON Schema keyword
 works; server-side validation only checks `type`, `required`, `properties`,
-`enum`, and `items`. Without a `do` block, you can describe the tool with a
-`@description` attribute, which reads better for long descriptions:
+`enum`, and `items`.
+
+Instead of the `:description` option, you can describe a tool with a
+`@description` attribute above it, which reads better for long descriptions.
+It works with or without a `do` block:
 
 ```elixir
+@description """
+Greet someone by name.
+"""
+tool :greet do
+  field :name, :string, required: true
+end
+
 @description """
 Create a question for the provided Study.
 """

@@ -598,6 +598,47 @@ defmodule Phantom.Tool.JSONSchemaTest do
       assert length(tool.input_schema.fields) == 4
     end
 
+    test "do block without options uses @description" do
+      defmodule BareDoBlockHandler do
+        def bare_external_tool(params, session) do
+          {:reply, Phantom.Tool.text(params["query"]), session}
+        end
+      end
+
+      defmodule BareDoBlockRouter do
+        use Phantom.Router,
+          name: "BareDoBlock",
+          vsn: "1.0"
+
+        @description "Search with no options"
+        tool :bare_tool do
+          field :query, :string, required: true
+        end
+
+        @description "Search through another module"
+        tool :bare_external_tool, BareDoBlockHandler do
+          field :query, :string, required: true
+        end
+
+        def bare_tool(params, session) do
+          {:reply, Phantom.Tool.text(params["query"]), session}
+        end
+      end
+
+      tools = BareDoBlockRouter.__phantom__(:info).tools
+
+      bare = Enum.find(tools, &(&1.name == "bare_tool"))
+      assert bare.description == "Search with no options"
+      assert bare.handler == BareDoBlockRouter
+      assert JSONSchema.to_json(bare.input_schema).required == ["query"]
+
+      external = Enum.find(tools, &(&1.name == "bare_external_tool"))
+      assert external.description == "Search through another module"
+      assert external.handler == BareDoBlockHandler
+      assert external.function == :bare_external_tool
+      assert JSONSchema.to_json(external.input_schema).required == ["query"]
+    end
+
     test "inline nested field :x, :map do...end compiles correctly" do
       defmodule NestedDSLTestRouter do
         use Phantom.Router,

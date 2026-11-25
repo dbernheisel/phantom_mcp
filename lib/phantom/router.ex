@@ -819,6 +819,14 @@ defmodule Phantom.Router do
         end
       end
 
+  The options can be left out. Describe the tool with a `@description` attribute
+  instead of `:description`:
+
+      @description "Greet someone by name"
+      tool :greet do
+        field :name, :string, required: true
+      end
+
   ## Map-based input schema
 
   For full control over the JSON Schema (without server-side validation),
@@ -838,97 +846,38 @@ defmodule Phantom.Router do
       tool :search, MyApp.MCP, description: "Search" do
         field :query, :string, required: true
       end
+
+      tool :lookup, MyApp.MCP do
+        field :id, :integer, required: true
+      end
   """
 
   # tool/4: handler + opts + do block
   defmacro tool(name, handler, opts, [{:do, block}]) when is_list(opts) do
-    {defs, fields} = JSONSchema.transform_block(block)
-    {opts, app_ast} = maybe_register_app(name, opts, __CALLER__)
-    meta = %{line: __CALLER__.line, file: __CALLER__.file}
-
-    quote line: meta.line, file: meta.file, generated: true do
-      description = Module.delete_attribute(__MODULE__, :description)
-      opts = Keyword.put_new(unquote(opts), :description, description)
-
-      unquote_splicing(defs)
-
-      @phantom_tools Phantom.Tool.build(
-                       Keyword.merge(
-                         [
-                           name: to_string(unquote(name)),
-                           handler: unquote(handler),
-                           function: unquote(name),
-                           input_schema:
-                             Phantom.Tool.JSONSchema.build_from_fields(unquote(fields)),
-                           meta: unquote(Macro.escape(meta))
-                         ],
-                         opts
-                       )
-                     )
-
-      unquote(app_ast)
-    end
+    build_tool(name, handler, name, opts, block, __CALLER__)
   end
 
-  # tool/3: opts + do block (self handler), OR handler + opts (no do block)
+  # tool/3: opts + do block (self handler), handler + do block, OR handler + opts
   @doc false
   defmacro tool(name, opts, [{:do, block}]) when is_list(opts) do
-    {defs, fields} = JSONSchema.transform_block(block)
-    handler = __CALLER__.module
-    {opts, app_ast} = maybe_register_app(name, opts, __CALLER__)
-    meta = %{line: __CALLER__.line, file: __CALLER__.file}
+    build_tool(name, __CALLER__.module, name, opts, block, __CALLER__)
+  end
 
-    quote line: meta.line, file: meta.file, generated: true do
-      description = Module.delete_attribute(__MODULE__, :description)
-      opts = Keyword.put_new(unquote(opts), :description, description)
-
-      unquote_splicing(defs)
-
-      @phantom_tools Phantom.Tool.build(
-                       Keyword.merge(
-                         [
-                           name: to_string(unquote(name)),
-                           handler: unquote(handler),
-                           function: unquote(name),
-                           input_schema:
-                             Phantom.Tool.JSONSchema.build_from_fields(unquote(fields)),
-                           meta: unquote(Macro.escape(meta))
-                         ],
-                         opts
-                       )
-                     )
-
-      unquote(app_ast)
-    end
+  defmacro tool(name, handler, [{:do, block}]) do
+    build_tool(name, handler, name, [], block, __CALLER__)
   end
 
   defmacro tool(name, handler, opts) when is_list(opts) do
-    {opts, app_ast} = maybe_register_app(name, opts, __CALLER__)
-    meta = %{line: __CALLER__.line, file: __CALLER__.file}
-
-    quote line: meta.line, file: meta.file, generated: true do
-      description = Module.delete_attribute(__MODULE__, :description)
-      opts = Keyword.put_new(unquote(opts), :description, description)
-
-      @phantom_tools Phantom.Tool.build(
-                       Keyword.merge(
-                         [
-                           name: to_string(unquote(name)),
-                           handler: unquote(handler),
-                           function: unquote(name),
-                           meta: unquote(Macro.escape(meta))
-                         ],
-                         opts
-                       )
-                     )
-
-      unquote(app_ast)
-    end
+    build_tool(name, handler, name, opts, nil, __CALLER__)
   end
 
-  # tool/2: name + opts or handler (with default)
+  # tool/2: name + opts or handler (with default), OR name + do block
   @doc false
   defmacro tool(name, opts_or_handler \\ [])
+
+  defmacro tool(name, [{:do, block}]) do
+    build_tool(name, __CALLER__.module, name, [], block, __CALLER__)
+  end
 
   defmacro tool(name, opts_or_handler) do
     {handler, function, opts} =
@@ -946,12 +895,32 @@ defmodule Phantom.Router do
           raise "must provide a module or function handler"
       end
 
-    {opts, app_ast} = maybe_register_app(name, opts, __CALLER__)
-    meta = %{line: __CALLER__.line, file: __CALLER__.file}
+    build_tool(name, handler, function, opts, nil, __CALLER__)
+  end
+
+  defp build_tool(name, handler, function, opts, block, caller) do
+    {opts, app_ast} = maybe_register_app(name, opts, caller)
+    meta = %{line: caller.line, file: caller.file}
+
+    {defs, schema_opts} =
+      case block do
+        nil ->
+          {[], []}
+
+        block ->
+          {defs, fields} = JSONSchema.transform_block(block)
+
+          {defs,
+           [
+             input_schema: quote(do: Phantom.Tool.JSONSchema.build_from_fields(unquote(fields)))
+           ]}
+      end
 
     quote line: meta.line, file: meta.file, generated: true do
       description = Module.delete_attribute(__MODULE__, :description)
       opts = Keyword.put_new(unquote(opts), :description, description)
+
+      unquote_splicing(defs)
 
       @phantom_tools Phantom.Tool.build(
                        Keyword.merge(
@@ -960,7 +929,7 @@ defmodule Phantom.Router do
                            handler: unquote(handler),
                            function: unquote(function),
                            meta: unquote(Macro.escape(meta))
-                         ],
+                         ] ++ unquote(schema_opts),
                          opts
                        )
                      )

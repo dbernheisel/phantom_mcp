@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Fix: `tool :name do ... end` and `tool :name, Handler do ... end` now
+  compile. Before, a `do` block needed at least one option before it, so a
+  tool described with `@description` could not use the field DSL.
 - Fix: a session that agreed on a session-based protocol version in
   `initialize` keeps using it when later requests send an
   `MCP-Protocol-Version: 2026-07-28` header, as does `initialize` itself sent
