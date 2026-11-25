@@ -4,7 +4,7 @@ defmodule Phantom.Application do
 
   @impl Application
   def start(_type, _args) do
-    :ok = Phantom.A2A.Push.start_profile()
+    :ok = Phantom.Webhook.start_profile()
 
     Supervisor.start_link(
       [
