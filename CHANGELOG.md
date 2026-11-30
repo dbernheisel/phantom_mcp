@@ -2,6 +2,12 @@
 
 - **Breaking** A2A agents now require the optional `{:mint, "~> 1.10"}`
   dependency, and `use Phantom.A2A.Agent` raises without it.
+- New: `Phantom.Webhook` POSTs to URLs that clients give the server. It
+  checks each URL, connects only to the public address it checked, doesn't
+  follow redirects, and opens a new connection for each request. `post/3`
+  can read a 2xx answer's body with `:max_body_bytes`, for verification
+  handshakes, and `error_category/1` names network errors. Requires
+  `{:mint, "~> 1.10"}`. `Phantom.A2A.Push` now uses it.
 - Fix: push notifications are now sent with Mint instead of `:httpc`. A
   webhook that answered with a status other than 2xx, or with a 2xx body
   past `:max_body_bytes`, could make the server hold the whole body in
