@@ -28,8 +28,7 @@ defmodule Phantom.MixProject do
   def application do
     [
       mod: {Phantom.Application, []},
-      # :inets and :ssl deliver A2A push notifications with :httpc.
-      extra_applications: [:logger, :inets, :ssl | extra_applications(Mix.env())]
+      extra_applications: [:logger, :ssl | extra_applications(Mix.env())]
     ]
   end
 
@@ -53,6 +52,8 @@ defmodule Phantom.MixProject do
       {:phoenix_pubsub, "~> 2.0", optional: true, only: [:dev, :test, :prod, :stdio]},
       {:uuid_v7, "~> 0.6"},
       {:yamerl, "~> 0.10", optional: true},
+      # Phantom.Webhook, for A2A push notifications and Events webhooks
+      {:mint, "~> 1.10", optional: true},
       # Phantom.A2A.Client
       {:req, "~> 0.5", optional: true},
       ## Test

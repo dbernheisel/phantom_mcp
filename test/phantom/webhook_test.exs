@@ -11,6 +11,17 @@ defmodule Phantom.WebhookTest do
     "http://127.0.0.1:#{port}/hook"
   end
 
+  # Streams chunks until the client hangs up.
+  defp endless_body(conn, _opts, status) do
+    conn = Plug.Conn.send_chunked(conn, status)
+    chunk = :binary.copy("x", 64 * 1024)
+
+    Stream.repeatedly(fn -> Plug.Conn.chunk(conn, chunk) end)
+    |> Enum.find(&match?({:error, _}, &1))
+
+    conn
+  end
+
   defp closed_port do
     {:ok, socket} = :gen_tcp.listen(0, ip: :loopback)
     {:ok, port} = :inet.port(socket)
@@ -108,6 +119,53 @@ defmodule Phantom.WebhookTest do
 
       assert {:error, :body_too_large} =
                Webhook.post(url, "{}", allow_private_networks: true, max_body_bytes: 4)
+    end
+
+    test "doesn't read the body of an answer that isn't 2xx" do
+      url = start_receiver(&endless_body(&1, &2, 500))
+
+      {time, result} =
+        :timer.tc(fn ->
+          Webhook.post(url, "{}", allow_private_networks: true, timeout: 5_000)
+        end)
+
+      assert result == {:error, {:status, 500}}
+      assert time < 2_000_000
+    end
+
+    test "stops reading a 2xx body past :max_body_bytes" do
+      url = start_receiver(&endless_body(&1, &2, 202))
+
+      {time, result} =
+        :timer.tc(fn ->
+          Webhook.post(url, "{}",
+            allow_private_networks: true,
+            max_body_bytes: 1_024,
+            timeout: 5_000
+          )
+        end)
+
+      assert result == {:error, :body_too_large}
+      assert time < 2_000_000
+    end
+
+    test "opens a new connection for each post" do
+      test = self()
+
+      url =
+        start_receiver(fn conn, _opts ->
+          %{port: port} = Plug.Conn.get_peer_data(conn)
+          send(test, {:peer_port, port})
+          Plug.Conn.send_resp(conn, 202, "")
+        end)
+
+      for _ <- 1..2 do
+        assert {:ok, %{status: 202}} = Webhook.post(url, "{}", allow_private_networks: true)
+      end
+
+      assert_receive {:peer_port, first}
+      assert_receive {:peer_port, second}
+      assert first != second
     end
 
     test "gives up after :timeout" do

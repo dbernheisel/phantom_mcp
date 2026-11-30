@@ -15,6 +15,18 @@ over SSE and push notifications to webhooks.
 
 ## Quick start
 
+A2A agents need the optional `:mint` dependency, which delivers push
+notifications:
+
+```elixir
+def deps do
+  [
+    {:phantom_mcp, "~> 0.8.0"},
+    {:mint, "~> 1.10"}
+  ]
+end
+```
+
 Declare agents in your router:
 
 ```elixir

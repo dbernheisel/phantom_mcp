@@ -22,6 +22,9 @@ defmodule Phantom.A2A.Agent do
         def get_task(task_id, ctx), do: MyApp.Reviews.get_a2a_task(task_id, ctx.assigns.user)
       end
 
+  Agents require the optional `:mint` dependency, `{:mint, "~> 1.10"}`, which
+  `Phantom.Webhook` uses to deliver push notifications.
+
   ## Options
 
     * `:name` - the agent's name (required)
@@ -266,6 +269,11 @@ defmodule Phantom.A2A.Agent do
 
     for key <- [:name, :description], not is_binary(opts[key]) do
       raise ArgumentError, "use Phantom.A2A.Agent requires a #{inspect(key)} string"
+    end
+
+    if not Code.ensure_loaded?(Mint.HTTP) do
+      raise ArgumentError,
+            "use Phantom.A2A.Agent requires the :mint dependency, add {:mint, \"~> 1.10\"} to your deps"
     end
 
     quote generated: true do

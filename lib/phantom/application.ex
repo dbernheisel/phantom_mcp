@@ -4,8 +4,6 @@ defmodule Phantom.Application do
 
   @impl Application
   def start(_type, _args) do
-    :ok = Phantom.Webhook.start_profile()
-
     Supervisor.start_link(
       [
         Phantom.SessionMeta,

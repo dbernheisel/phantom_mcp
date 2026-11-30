@@ -1,5 +1,14 @@
 ## Unreleased
 
+- **Breaking** A2A agents now require the optional `{:mint, "~> 1.10"}`
+  dependency, and `use Phantom.A2A.Agent` raises without it.
+- Fix: push notifications are now sent with Mint instead of `:httpc`. A
+  webhook that answered with a status other than 2xx, or with a 2xx body
+  past `:max_body_bytes`, could make the server hold the whole body in
+  memory until the request timed out. Phantom now reads only the status of
+  such answers and stops reading at the limit. Each delivery also opens its
+  own connection: `:httpc` could reuse a TLS connection verified for one
+  webhook host to post to another host at the same address.
 - Fix: `tool :name do ... end` and `tool :name, Handler do ... end` now
   compile. Before, a `do` block needed at least one option before it, so a
   tool described with `@description` could not use the field DSL.
