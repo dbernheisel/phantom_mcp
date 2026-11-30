@@ -1,4 +1,4 @@
-## Unreleased
+## 0.9.0 (2026-11-30)
 
 - **Breaking** A2A agents now require the optional `{:mint, "~> 1.10"}`
   dependency, and `use Phantom.A2A.Agent` raises without it.
