@@ -129,6 +129,9 @@ defmodule Phantom.Plug do
   # HTTP statuses for JSON-RPC errors. A request rejected before dispatch
   # gets its code's status, or 400. A handler's error only changes the status
   # of a 2026-07-28 response when its code is listed.
+  # Requests whose arguments may be mirrored in `Mcp-Param-*` headers.
+  @param_header_methods ~w[tools/call events/poll events/stream]
+
   @error_http_statuses %{
     -32601 => 404,
     -32020 => 400,
@@ -619,7 +622,9 @@ defmodule Phantom.Plug do
         "resources/read",
         "tasks/get",
         "tasks/update",
-        "tasks/cancel"
+        "tasks/cancel",
+        "events/poll",
+        "events/stream"
       ]
 
     cond do
@@ -653,18 +658,19 @@ defmodule Phantom.Plug do
 
   defp validate_param_headers(conn, %{
          "id" => id,
-         "method" => "tools/call",
+         "method" => method,
          "params" => %{"name" => name} = method_params
-       }) do
+       })
+       when method in @param_header_methods do
     session = conn.private.phantom.session
 
     declarations =
       session
-      |> Cache.list(session.router, :tools)
+      |> Cache.list(session.router, param_header_entities(method))
       |> Enum.find(&(&1.name == name))
       |> case do
         nil -> []
-        tool -> scan_param_headers(Phantom.Tool.JSONSchema.to_json(tool.input_schema))
+        entity -> scan_param_headers(Phantom.Tool.JSONSchema.to_json(entity.input_schema))
       end
 
     args = Map.get(method_params, "arguments", %{})
@@ -678,6 +684,9 @@ defmodule Phantom.Plug do
   end
 
   defp validate_param_headers(_conn, _params), do: :ok
+
+  defp param_header_entities("tools/call"), do: :tools
+  defp param_header_entities("events/" <> _), do: :events
 
   # An argument declared with `x-mcp-header` must be mirrored in its
   # `Mcp-Param-*` header. Arguments that are absent need no header.

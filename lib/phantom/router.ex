@@ -23,6 +23,12 @@ defmodule Phantom.Router do
     `capabilities.extensions` in `initialize` and `server/discover`. Use it for
     extensions your router supports that Phantom doesn't advertise itself, such
     as `%{"io.modelcontextprotocol/oauth-client-credentials" => %{}}`.
+  - `:events` — options for the experimental Events extension (see `event/2`):
+    - `:buffer_size` — emitted events each node keeps per event type.
+      Defaults to 1,000.
+    - `:heartbeat_ms`, `:min_heartbeat_ms`, `:max_heartbeat_ms` — the
+      `events/stream` heartbeat when the client suggests none, and the bounds
+      of one it suggests. Default to 30 seconds, 5 seconds, and a minute.
 
   ## Telemetry
 
@@ -277,6 +283,25 @@ defmodule Phantom.Router do
   @callback authorize_task_subscriptions([task_id :: String.t()], Session.t()) ::
               [String.t()] | nil
 
+  @doc """
+  Authorize a subscription to an event type with the given arguments, by
+  poll or push. See `Phantom.Event`.
+
+  Return `:ok` to allow it, or `{:error, reason}` to refuse it with
+  `Forbidden`, where `reason` is a message for the client or a JSON-RPC error
+  map. Raising refuses it too.
+
+  Phantom calls it when a client polls or opens a stream, and again before
+  each delivery to a stream, so revoked
+  access ends the subscription. Keep it cheap. The default allows every
+  subscription.
+  """
+  @callback authorize_event_subscription(
+              name :: String.t(),
+              arguments :: map(),
+              Session.t()
+            ) :: :ok | {:error, String.t() | map()}
+
   @optional_callbacks get_task: 2, update_task: 3, cancel_task: 2
 
   @dialyzer {:nowarn_function, default_vsn: 1}
@@ -305,6 +330,7 @@ defmodule Phantom.Router do
     request_state_salt = Keyword.get(opts, :request_state_salt, nil)
     extensions = Keyword.get(opts, :extensions, Macro.escape(%{}))
     a2a = Keyword.get(opts, :a2a, [])
+    event_options = Keyword.get(opts, :events, [])
 
     quote location: :keep, generated: true do
       @behaviour Phantom.Router
@@ -322,7 +348,11 @@ defmodule Phantom.Router do
           skill: 2,
           skill: 3,
           agent: 2,
-          agent: 3
+          agent: 3,
+          event: 1,
+          event: 2,
+          event: 3,
+          event: 4
         ]
 
       require Phantom.ClientLogger
@@ -343,8 +373,10 @@ defmodule Phantom.Router do
       @request_state_salt unquote(request_state_salt)
       @extensions unquote(extensions)
       @a2a unquote(a2a)
+      @event_options unquote(event_options)
 
       Module.register_attribute(__MODULE__, :phantom_tools, accumulate: true)
+      Module.register_attribute(__MODULE__, :phantom_events, accumulate: true)
       Module.register_attribute(__MODULE__, :phantom_agents, accumulate: true)
       Module.register_attribute(__MODULE__, :phantom_prompts, accumulate: true)
       Module.register_attribute(__MODULE__, :phantom_resource_templates, accumulate: true)
@@ -355,6 +387,8 @@ defmodule Phantom.Router do
 
       def authorize_task_subscriptions(task_ids, session),
         do: Phantom.Router.authorize_gettable_tasks(__MODULE__, task_ids, session)
+
+      def authorize_event_subscription(_name, _arguments, _session), do: :ok
 
       def terminate(session), do: {:error, nil}
 
@@ -602,6 +636,7 @@ defmodule Phantom.Router do
           |> Phantom.Router.ui_capability(__MODULE__, session)
           |> Phantom.Router.tasks_capability(__MODULE__)
           |> Phantom.Router.skill_capability(__MODULE__, session)
+          |> Phantom.Router.events_capability(__MODULE__, session)
 
         {:reply,
          %{
@@ -658,6 +693,10 @@ defmodule Phantom.Router do
 
       def dispatch_method("tasks/" <> _ = method, params, _request, session) do
         Phantom.Router.task_request(__MODULE__, method, params, session)
+      end
+
+      def dispatch_method("events/" <> _ = method, params, request, session) do
+        Phantom.Router.Events.dispatch(__MODULE__, method, params, request, session)
       end
 
       def dispatch_method(
@@ -785,6 +824,7 @@ defmodule Phantom.Router do
                      list_agents: 2,
                      authorize_resource_subscriptions: 2,
                      authorize_task_subscriptions: 2,
+                     authorize_event_subscription: 3,
                      server_info: 1,
                      disconnect: 1,
                      connect: 2,
@@ -935,6 +975,110 @@ defmodule Phantom.Router do
                      )
 
       unquote(app_ast)
+    end
+  end
+
+  @doc """
+  Define an event type that clients can subscribe to with the Events
+  extension. See `Phantom.Event` and the [Events](events.md) guide.
+
+  > #### Experimental {: .warning}
+  >
+  > The Events extension is in Beta, so this API may change.
+
+  Declare the subscription arguments with a `do` block of fields, as for a
+  tool. An event type with a handler is read with
+  `handler(arguments, cursor, session)`, named after the event by default:
+
+      @description "A ticket changed status"
+      event "ticket.updated", payload_schema: %{type: "object"} do
+        field :queue, :string, required: true
+      end
+
+      def ticket_updated(%{"queue" => queue}, cursor, session) do
+        {tickets, next} = MyApp.Tickets.changes_after(queue, cursor)
+        events = Enum.map(tickets, &[event_id: &1.event_id, data: %{id: &1.id}])
+        {:ok, Phantom.Event.batch(events, cursor: next)}
+      end
+
+  An emit-only type has no handler; publish its events with
+  `Phantom.Event.emit/3`:
+
+      event "incident.created", emit_only: true
+
+  ## Options
+
+    * `:description` - or a `@description` attribute
+    * `:delivery` - the modes offered, `:poll` and `:push`. Defaults to
+      both.
+    * `:payload_schema` - the JSON Schema of each event's `data`
+    * `:emit_only` - events come from `Phantom.Event.emit/3`, not a handler
+    * `:match` - for an emit-only type, a function in the handler module
+      called as `match(arguments, occurrence, session)` that returns whether a
+      subscription receives an emitted event. Without it, every subscription
+      of the type receives every event.
+    * `:function` - the handler function, when not named after the event
+    * `:poll_interval` - milliseconds a client should wait between polls
+      (`nextPollMs`), and how often streams read a handler.
+      Defaults to 30 seconds.
+    * `:meta` - the `_meta` listed with the type
+    * `:input_schema` - a JSON Schema map instead of a `do` block
+  """
+  defmacro event(name, opts_or_handler \\ [])
+
+  defmacro event(name, [{:do, block}]),
+    do: build_event(name, __CALLER__.module, [], block, __CALLER__)
+
+  defmacro event(name, opts) when is_list(opts),
+    do: build_event(name, __CALLER__.module, opts, nil, __CALLER__)
+
+  defmacro event(name, handler), do: build_event(name, handler, [], nil, __CALLER__)
+
+  @doc false
+  defmacro event(name, opts, [{:do, block}]) when is_list(opts),
+    do: build_event(name, __CALLER__.module, opts, block, __CALLER__)
+
+  defmacro event(name, handler, [{:do, block}]),
+    do: build_event(name, handler, [], block, __CALLER__)
+
+  defmacro event(name, handler, opts) when is_list(opts),
+    do: build_event(name, handler, opts, nil, __CALLER__)
+
+  @doc false
+  defmacro event(name, handler, opts, [{:do, block}]) when is_list(opts),
+    do: build_event(name, handler, opts, block, __CALLER__)
+
+  defp build_event(name, handler, opts, block, caller) do
+    location = %{line: caller.line, file: caller.file}
+
+    {defs, schema_opts} =
+      case block do
+        nil ->
+          {[], []}
+
+        block ->
+          {defs, fields} = JSONSchema.transform_block(block)
+
+          {defs,
+           [input_schema: quote(do: Phantom.Tool.JSONSchema.build_from_fields(unquote(fields)))]}
+      end
+
+    quote line: location.line, file: location.file, generated: true do
+      description = Module.delete_attribute(__MODULE__, :description)
+      opts = Keyword.put_new(unquote(opts), :description, description)
+
+      unquote_splicing(defs)
+
+      @phantom_events Phantom.Event.build(
+                        Keyword.merge(
+                          [
+                            name: to_string(unquote(name)),
+                            handler: unquote(handler),
+                            location: unquote(Macro.escape(location))
+                          ] ++ unquote(schema_opts),
+                          opts
+                        )
+                      )
     end
   end
 
@@ -1308,9 +1452,11 @@ defmodule Phantom.Router do
     Cache.raise_if_duplicates(info.prompts)
     Cache.raise_if_duplicates(info.tools)
     Cache.raise_if_duplicates(info.resource_templates)
+    Cache.raise_if_duplicates(info.events)
     Cache.validate!(info.prompts)
     Cache.validate!(info.tools)
     Cache.validate!(info.resource_templates)
+    Cache.validate!(info.events)
     validate_secret_key_base!(mod, info)
   end
 
@@ -1414,6 +1560,8 @@ defmodule Phantom.Router do
             tools: @phantom_tools,
             resource_templates: @phantom_resource_templates,
             prompts: @phantom_prompts,
+            events: @phantom_events,
+            event_options: @event_options,
             secret_key_base: @secret_key_base,
             request_state_salt: @request_state_salt,
             a2a: @a2a,
@@ -1797,6 +1945,38 @@ defmodule Phantom.Router do
     else
       capabilities
     end
+  end
+
+  @doc false
+  # Only `server/discover` advertises Events, which needs MCP 2026-07-28.
+  def events_capability(capabilities, router, session) do
+    if Enum.any?(Cache.list(session, router, :events)) do
+      extensions = Map.get(capabilities, :extensions, %{})
+      settings = %{listChanged: not is_nil(session.pubsub)}
+      Map.put(capabilities, :extensions, Map.put(extensions, Phantom.Event.extension(), settings))
+    else
+      capabilities
+    end
+  end
+
+  @doc false
+  # The callback's answer as `:ok` or `{:forbidden, error}`. Anything but
+  # `:ok`, including a raise, refuses.
+  def authorize_event_subscription(router, %Phantom.Event{name: name}, args, session) do
+    case router.authorize_event_subscription(name, args, session) do
+      :ok -> :ok
+      {:error, %{code: _} = error} -> {:forbidden, error}
+      {:error, reason} when is_binary(reason) -> {:forbidden, Request.forbidden(reason)}
+      _other -> {:forbidden, Request.forbidden()}
+    end
+  rescue
+    exception ->
+      Logger.error(
+        "#{inspect(router)}.authorize_event_subscription/3 failed closed: " <>
+          Exception.format(:error, exception, __STACKTRACE__)
+      )
+
+      {:forbidden, Request.forbidden()}
   end
 
   @doc false

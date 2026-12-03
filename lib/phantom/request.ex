@@ -17,6 +17,10 @@ defmodule Phantom.Request do
   @header_mismatch -32020
   @missing_capability -32021
   @unsupported_protocol -32022
+  @entity_not_found -32023
+  @forbidden -32024
+  @resource_exhausted -32025
+  @unsupported -32026
   @resource_not_found -32002
   @invalid_request -32600
   @method_not_found -32601
@@ -51,6 +55,9 @@ defmodule Phantom.Request do
     tasks/cancel
     skills/list
     skills/get
+    events/list
+    events/poll
+    events/stream
   ]
 
   @modern_cacheable_methods ~w[
@@ -167,6 +174,35 @@ defmodule Phantom.Request do
     code = if Session.stateless?(session), do: @invalid_params, else: @resource_not_found
     %{code: code, data: data, message: "Resource not found"}
   end
+
+  @doc """
+  A referenced entity does not exist (`NotFound`, -32023), such as an unknown
+  event type. `data`, such as `%{kind: "event"}`, says which.
+  """
+  def entity_not_found(data \\ nil),
+    do: remove_nils(%{code: @entity_not_found, message: "Not found", data: data})
+
+  @doc """
+  The principal may not do this (`Forbidden`, -32024), or its access was
+  revoked. Pass a reason to show the client.
+  """
+  def forbidden(reason \\ nil) do
+    data = if reason, do: %{reason: reason}
+    remove_nils(%{code: @forbidden, message: "Forbidden", data: data})
+  end
+
+  @doc """
+  A server limit or quota was reached (`ResourceExhausted`, -32025). `data`
+  names it, such as `%{limit: "subscriptions", max: 100}`.
+  """
+  def resource_exhausted(data),
+    do: %{code: @resource_exhausted, message: "Resource exhausted", data: data}
+
+  @doc """
+  The request is valid, but asks for something not offered here
+  (`Unsupported`, -32026), such as `%{feature: "deliveryMode", value: "push"}`.
+  """
+  def unsupported(data), do: %{code: @unsupported, message: "Unsupported", data: data}
 
   @doc "Error indicating URL mode elicitation is required before retrying"
   def url_elicitation_required(elicitations) when is_list(elicitations) do
@@ -625,6 +661,11 @@ defmodule Phantom.Request do
   @doc "Resources List updated notification"
   def resources_updated do
     %{jsonrpc: "2.0", method: "notifications/resources/list_changed"}
+  end
+
+  @doc "Events List updated notification"
+  def events_updated do
+    %{jsonrpc: "2.0", method: "notifications/events/list_changed"}
   end
 
   @doc false

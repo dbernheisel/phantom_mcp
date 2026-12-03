@@ -40,6 +40,9 @@ defmodule Test.MCP.Router do
   def sample_app(_params, session), do: {:reply, Tool.text("Opened sample app"), session}
   def minimal_app(_params, session), do: {:reply, Tool.text("Opened minimal app"), session}
 
+  @description "Emitted by tests, on any node."
+  event("test.pinged", emit_only: true)
+
   # With `Test.SessionStore` running (as `start.exs` does), sessions are
   # remembered across restarts the way an app would, and unknown or deleted
   # ones are answered with 404 so the client initializes again.

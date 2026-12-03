@@ -59,6 +59,9 @@ Phantom sends these notifications:
   `2026-07-28`, when the router implements `c:Phantom.Router.get_task/2`.
 - [Skills](skills.md): `skills/list`, `skills/get`, and
   `resources/directory/read`.
+- [Events](events.md) (experimental): `events/list`, `events/poll`, and
+  `events/stream` under `2026-07-28`, with
+  `notifications/events/list_changed` on `subscriptions/listen`.
 - [MCP Apps](mcp_apps.md): interactive HTML interfaces rendered by the host.
 - [OAuth Client Credentials](oauth_client_credentials.md): machine clients
   with no user present.

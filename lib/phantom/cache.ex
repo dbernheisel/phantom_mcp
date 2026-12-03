@@ -23,8 +23,10 @@ defmodule Phantom.Cache do
 
       compiled_prompts = info |> Map.get(:prompts, []) |> Enum.sort_by(& &1.name)
       compiled_tools = info |> Map.get(:tools, []) |> Enum.sort_by(& &1.name)
+      compiled_events = info |> Map.get(:events, []) |> Enum.sort_by(& &1.name)
 
       :persistent_term.put({Phantom, router, :tools}, compiled_tools)
+      :persistent_term.put({Phantom, router, :events}, compiled_events)
       :persistent_term.put({Phantom, router, :prompts}, compiled_prompts)
       :persistent_term.put({Phantom, router, :resource_templates}, compiled_resource_templates)
       :persistent_term.put({Phantom, router, :initialized}, true)
@@ -53,6 +55,49 @@ defmodule Phantom.Cache do
     raise_if_duplicates(prompts)
     Phantom.Tracker.notify_prompt_list()
     :persistent_term.put({Phantom, router, :prompts}, prompts)
+  end
+
+  @doc """
+  Add an event type, or a list of them, for the given router. Each takes the
+  options of `Phantom.Router.event/2`, with `:name` and `:handler`:
+
+      Phantom.Cache.add_event(MyApp.MCP.Router,
+        name: "build.finished",
+        handler: MyApp.MCP.Builds,
+        delivery: [:poll, :push]
+      )
+
+  Clients listening for `eventsListChanged` are told the list changed.
+  """
+  def add_event(router, event_spec) do
+    register(router)
+
+    event_specs =
+      if is_map(event_spec) or Keyword.keyword?(event_spec), do: [event_spec], else: event_spec
+
+    events = Enum.map(event_specs, &Phantom.Event.build/1)
+    existing = :persistent_term.get({Phantom, router, :events}, [])
+    events = Enum.sort_by(Enum.uniq(events ++ existing), & &1.name)
+    validate!(events)
+    raise_if_duplicates(events)
+    :persistent_term.put({Phantom, router, :events}, events)
+    Phantom.Tracker.notify_event_list()
+    :ok
+  end
+
+  @doc """
+  Remove an event type from the given router. Its push streams end with
+  `NotFound`, and clients listening for
+  `eventsListChanged` are told the list changed.
+  """
+  def remove_event(router, name) do
+    register(router)
+    name = to_string(name)
+    events = :persistent_term.get({Phantom, router, :events}, [])
+    :persistent_term.put({Phantom, router, :events}, Enum.reject(events, &(&1.name == name)))
+    Phantom.Event.terminate(router, name)
+    Phantom.Tracker.notify_event_list()
+    :ok
   end
 
   @doc """
@@ -159,8 +204,17 @@ defmodule Phantom.Cache do
   @doc """
   List all the entities for the given type.
   """
-  @spec list(Phantom.Session.t() | nil, module(), :tools | :prompts | :resource_templates) ::
-          list(Phantom.Tool.t() | Phantom.Prompt.t() | Phantom.ResourceTemplate.t())
+  @spec list(
+          Phantom.Session.t() | nil,
+          module(),
+          :tools | :prompts | :resource_templates | :events
+        ) ::
+          list(
+            Phantom.Tool.t()
+            | Phantom.Prompt.t()
+            | Phantom.ResourceTemplate.t()
+            | Phantom.Event.t()
+          )
   def list(nil, module, type) do
     :persistent_term.get({Phantom, module, type}, [])
   end
@@ -181,16 +235,28 @@ defmodule Phantom.Cache do
 
   @doc false
   def validate!(entities) do
-    Enum.each(entities, fn %mod{handler: handler, function: function} = entity ->
-      Code.ensure_loaded!(handler)
+    Enum.each(entities, &validate_entity!/1)
+  end
 
-      if not function_exported?(handler, function, 2) do
-        func = mod |> to_string() |> String.split(".") |> List.last() |> Macro.underscore()
-        file = Path.relative_to_cwd(entity.meta.file)
+  defp validate_entity!(%Phantom.Event{} = event) do
+    if event.function, do: validate_function!(event, event.function, 3)
+    if event.match, do: validate_function!(event, event.match, 3)
+  end
 
-        raise "#{func} was defined in #{file}:#{entity.meta.line} to call #{inspect(handler)}.#{function}/2 but that module and function does not exist."
-      end
-    end)
+  defp validate_entity!(%{function: function} = entity),
+    do: validate_function!(entity, function, 2)
+
+  defp validate_function!(%mod{handler: handler} = entity, function, arity) do
+    location = Map.get(entity, :location) || entity.meta
+
+    Code.ensure_loaded!(handler)
+
+    if not function_exported?(handler, function, arity) do
+      func = mod |> to_string() |> String.split(".") |> List.last() |> Macro.underscore()
+      file = Path.relative_to_cwd(location[:file] || "nofile")
+
+      raise "#{func} was defined in #{file}:#{location[:line]} to call #{inspect(handler)}.#{function}/#{arity} but that module and function does not exist."
+    end
   end
 
   @doc false

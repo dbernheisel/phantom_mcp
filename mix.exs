@@ -127,6 +127,7 @@ defmodule Phantom.MixProject do
         "guides/protocol_support.md",
         "guides/tasks.md",
         "guides/skills.md",
+        "guides/events.md",
         "guides/mcp_apps.md",
         "guides/oauth_client_credentials.md",
         "guides/a2a.md",
@@ -136,17 +137,18 @@ defmodule Phantom.MixProject do
         "Getting Started": ["README.md", "guides/getting_started.md"],
         Guides:
           ~r"guides/(tools|prompts|resources|authentication|elicitation|testing|deployment)\.md",
-        "MCP Extensions": ~r"guides/(tasks|skills|mcp_apps|oauth_client_credentials)\.md",
+        "MCP Extensions": ~r"guides/(tasks|skills|events|mcp_apps|oauth_client_credentials)\.md",
         A2A: ["guides/a2a.md"],
         Reference: ["guides/protocol_support.md", "CHANGELOG.md"]
       ],
       groups_for_modules: [
         Infra: [Phantom.Plug, Phantom.Stdio, Phantom.Tracker, Phantom.Cache],
         MCP:
-          ~r/^Phantom\.(?!A2A|App|UI$|Tasks$|Skill$|Cache|ErrorWrapper|Plug|Request|Router|Test|Tracker|Stdio)/,
+          ~r/^Phantom\.(?!A2A|App|UI$|Tasks$|Skill$|Event|Cache|ErrorWrapper|Plug|Request|Router|Test|Tracker|Stdio)/,
         "MCP Extension - Tasks": [Phantom.Tasks],
         "MCP Extension - UI": ~r/^Phantom\.(App|UI$)/,
         "MCP Extension - Skills": [Phantom.Skill],
+        "MCP Extension - Events": ~r/^Phantom\.Event/,
         A2A: ~r/^Phantom\.A2A/
       ],
       assets: %{"assets" => "assets"},

@@ -89,6 +89,7 @@ Extensions:
 
 - [Tasks](guides/tasks.md)
 - [Skills](guides/skills.md)
+- [Events](guides/events.md) (experimental)
 - [MCP Apps](guides/mcp_apps.md)
 - [OAuth Client Credentials](guides/oauth_client_credentials.md)
 

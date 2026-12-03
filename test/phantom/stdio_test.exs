@@ -168,6 +168,50 @@ defmodule Phantom.StdioTest do
       assert get_in(tool, ["result", "content", Access.at(0), "text"]) == "modern stdio"
     end
 
+    test "streams events until the client cancels" do
+      ctx = start_stdio()
+
+      send_request(ctx, %{
+        jsonrpc: "2.0",
+        id: "events",
+        method: "events/stream",
+        params: %{"name" => "test.pinged", "arguments" => %{}, "_meta" => modern_meta()}
+      })
+
+      active =
+        ctx
+        |> collect_until(&(&1["method"] == "notifications/events/active"))
+        |> Enum.find(&(&1["method"] == "notifications/events/active"))
+
+      assert active["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"] == "events"
+
+      Phantom.Event.emit(Test.MCP.Router, "test.pinged", event_id: "p1", data: %{n: 1})
+
+      event =
+        ctx
+        |> collect_until(&(&1["method"] == "notifications/events/event"))
+        |> Enum.find(&(&1["method"] == "notifications/events/event"))
+
+      assert %{"eventId" => "p1", "data" => %{"n" => 1}} = event["params"]
+
+      [{stream, _value}] =
+        Registry.lookup(Phantom.Event.Registry, {Test.MCP.Router, "test.pinged"})
+
+      ref = Process.monitor(stream)
+
+      send_request(ctx, %{
+        jsonrpc: "2.0",
+        method: "notifications/cancelled",
+        params: %{"requestId" => "events", "_meta" => modern_meta()}
+      })
+
+      assert_receive {:DOWN, ^ref, :process, ^stream, _reason}
+
+      # A cancelled request gets no response.
+      output = MockIO.get_output(ctx.output)
+      refute Enum.any?(parse_responses(output), &(&1["id"] == "events"))
+    end
+
     test "rejects malformed metadata and removed methods" do
       ctx = start_stdio()
 

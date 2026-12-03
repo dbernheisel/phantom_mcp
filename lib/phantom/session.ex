@@ -402,7 +402,7 @@ defmodule Phantom.Session do
 
   def listen(%__MODULE__{} = session, subscription_id, filter)
       when (is_binary(subscription_id) or is_integer(subscription_id)) and is_map(filter) do
-    with {:ok, filter} <- normalize_subscription_filter(filter) do
+    with {:ok, filter} <- normalize_subscription_filter(filter, session) do
       Phantom.Tracker.track_session(self(), session.id, session.client_info)
       Phantom.Tracker.subscribe_session(session.pubsub, session.id)
       Phantom.Tracker.subscribe_listen(session.pubsub, principal(session), subscription_id)
@@ -480,6 +480,7 @@ defmodule Phantom.Session do
   # (as `requestState` is bound to it).
   def cancel_request(%__MODULE__{} = session, request_id) do
     if stateless?(session) do
+      Phantom.Event.Stream.cancel(session, request_id)
       Phantom.Tracker.cast_listen(session.pubsub, principal(session), request_id, :finish)
     else
       case Phantom.Tracker.in_flight(session.id, request_id) do
@@ -1026,6 +1027,18 @@ defmodule Phantom.Session do
     end
   end
 
+  def handle_cast(:events_updated, state) do
+    notifications =
+      subscription_notifications(state.session, "eventsListChanged", Request.events_updated())
+
+    if notifications != [] do
+      state = stream_notifications(state, notifications)
+      {:noreply, schedule_inactivity(state)}
+    else
+      {:noreply, state}
+    end
+  end
+
   def handle_cast({:set_log_level, log_level}, state),
     do: {:noreply, put_log_level(state, log_level)}
 
@@ -1041,7 +1054,7 @@ defmodule Phantom.Session do
 
   defp normalize_response_payload(payload, _request, _session), do: payload
 
-  defp normalize_subscription_filter(filter) do
+  defp normalize_subscription_filter(filter, session) do
     resource_subscriptions = Map.get(filter, "resourceSubscriptions", [])
     task_ids = Map.get(filter, "taskIds", [])
 
@@ -1051,6 +1064,10 @@ defmodule Phantom.Session do
         |> maybe_put_subscription("toolsListChanged", filter["toolsListChanged"] == true)
         |> maybe_put_subscription("promptsListChanged", filter["promptsListChanged"] == true)
         |> maybe_put_subscription("resourcesListChanged", filter["resourcesListChanged"] == true)
+        |> maybe_put_subscription(
+          "eventsListChanged",
+          filter["eventsListChanged"] == true and events?(session)
+        )
         |> maybe_put_subscription("resourceSubscriptions", Enum.uniq(resource_subscriptions))
         |> maybe_put_subscription("taskIds", Enum.uniq(task_ids))
 
@@ -1059,6 +1076,8 @@ defmodule Phantom.Session do
       :error
     end
   end
+
+  defp events?(session), do: Cache.list(session, session.router, :events) != []
 
   defp string_list?(list), do: is_list(list) and Enum.all?(list, &is_binary/1)
 

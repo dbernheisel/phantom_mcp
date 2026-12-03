@@ -58,7 +58,14 @@ defmodule Phantom.Test do
   # Phantom session GenServer cast shapes (see lib/phantom/session.ex
   # `handle_cast/2`). Anything matching these is consumed silently;
   # other casts to the test pid are left in the mailbox.
-  @session_internal_atoms [:finish, :ping, :tools_updated, :prompts_updated, :resources_updated]
+  @session_internal_atoms [
+    :finish,
+    :ping,
+    :tools_updated,
+    :prompts_updated,
+    :resources_updated,
+    :events_updated
+  ]
   @session_internal_tags [
     :release_worker,
     :subscribe_resource,
@@ -316,6 +323,35 @@ defmodule Phantom.Test do
   @spec cancel_task(Session.t(), String.t(), keyword()) :: any()
   def cancel_task(session, task_id, opts \\ []) do
     dispatch_blocking(session, "tasks/cancel", %{"taskId" => task_id}, [tasks: true] ++ opts)
+  end
+
+  @doc """
+  Dispatch `events/list`. The session must be built with `:protocol_version`.
+  Returns the result, or `{:jsonrpc_error, error_map}`.
+  """
+  def list_events(session, cursor \\ nil, opts \\ []) do
+    dispatch_blocking(session, "events/list", %{"cursor" => cursor}, opts)
+  end
+
+  @doc """
+  Dispatch `events/poll` for an event type and arguments. The session must be
+  built with `:protocol_version`.
+
+  Options: `:cursor`, `:max_events`, and `:max_age_ms`.
+
+      %{events: [event], cursor: cursor} = Phantom.Test.poll_events(session, "ticket.updated", %{queue: "support"}, cursor: cursor)
+  """
+  def poll_events(session, name, args \\ %{}, opts \\ []) do
+    params =
+      Phantom.Utils.remove_nils(%{
+        "name" => to_string(name),
+        "arguments" => stringify_keys(args),
+        "cursor" => opts[:cursor],
+        "maxEvents" => opts[:max_events],
+        "maxAgeMs" => opts[:max_age_ms]
+      })
+
+    dispatch_blocking(session, "events/poll", params, opts)
   end
 
   @doc false

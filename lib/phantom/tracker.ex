@@ -39,6 +39,7 @@ defmodule Phantom.Tracker do
     def start_link(opts) do
       opts = Keyword.merge([name: __MODULE__], opts)
       Phantom.SessionMeta.listen(Keyword.fetch!(opts, :pubsub_server))
+      Phantom.Event.Buffer.listen(Keyword.fetch!(opts, :pubsub_server))
       Phoenix.Tracker.start_link(__MODULE__, opts, opts)
     end
   else
@@ -702,6 +703,20 @@ defmodule Phantom.Tracker do
     end
   else
     def notify_prompt_list, do: {:ok, 0}
+  end
+
+  @doc "Notify any listening MCP sessions that the list of event types has updated"
+  if @available do
+    def notify_event_list do
+      {:ok,
+       Enum.count(list_sessions(), fn {session_id, _} ->
+         if pid = get_session(session_id), do: GenServer.cast(pid, :events_updated)
+       end)}
+    rescue
+      _ -> {:ok, 0}
+    end
+  else
+    def notify_event_list, do: {:ok, 0}
   end
 
   @doc "Notify any listening MCP sessions that the list of prompts has updated"

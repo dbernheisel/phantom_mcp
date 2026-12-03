@@ -8,6 +8,13 @@
   `Phantom.Webhook` posts with. `Phantom.Webhook.Client.Mint` is the default
   and posts as `Phantom.Webhook.post/3` did. Set your own with
   `config :phantom_mcp, :webhook_client, MyApp.WebhookClient`.
+- New, experimental: the Events extension (`io.modelcontextprotocol/events`)
+  under MCP `2026-07-28`. Declare event types with `Phantom.Router.event/2`,
+  read by a handler or published with `Phantom.Event.emit/3`, and clients
+  receive them with `events/poll` or `events/stream`.
+  `Phantom.Cache.add_event/2` and `remove_event/2` change event types at
+  runtime, and `Phantom.Test` gains `list_events` and `poll_events`. See the
+  [Events](guides/events.md) guide.
 
 ## 0.9.0 (2026-11-30)
 
