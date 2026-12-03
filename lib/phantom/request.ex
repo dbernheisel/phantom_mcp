@@ -21,6 +21,7 @@ defmodule Phantom.Request do
   @forbidden -32024
   @resource_exhausted -32025
   @unsupported -32026
+  @callback_endpoint_error -32027
   @resource_not_found -32002
   @invalid_request -32600
   @method_not_found -32601
@@ -58,6 +59,8 @@ defmodule Phantom.Request do
     events/list
     events/poll
     events/stream
+    events/subscribe
+    events/unsubscribe
   ]
 
   @modern_cacheable_methods ~w[
@@ -203,6 +206,18 @@ defmodule Phantom.Request do
   (`Unsupported`, -32026), such as `%{feature: "deliveryMode", value: "push"}`.
   """
   def unsupported(data), do: %{code: @unsupported, message: "Unsupported", data: data}
+
+  @doc """
+  A client-supplied callback endpoint failed verification or could not be
+  reached (`CallbackEndpointError`, -32027). `reason` is a category, such as
+  `"timeout"` or `"challenge_failed"`, never the endpoint's answer.
+  """
+  def callback_endpoint_error(reason),
+    do: %{
+      code: @callback_endpoint_error,
+      message: "Callback endpoint error",
+      data: %{reason: to_string(reason)}
+    }
 
   @doc "Error indicating URL mode elicitation is required before retrying"
   def url_elicitation_required(elicitations) when is_list(elicitations) do

@@ -130,7 +130,7 @@ defmodule Phantom.Plug do
   # gets its code's status, or 400. A handler's error only changes the status
   # of a 2026-07-28 response when its code is listed.
   # Requests whose arguments may be mirrored in `Mcp-Param-*` headers.
-  @param_header_methods ~w[tools/call events/poll events/stream]
+  @param_header_methods ~w[tools/call events/poll events/stream events/subscribe events/unsubscribe]
 
   @error_http_statuses %{
     -32601 => 404,
@@ -624,7 +624,9 @@ defmodule Phantom.Plug do
         "tasks/update",
         "tasks/cancel",
         "events/poll",
-        "events/stream"
+        "events/stream",
+        "events/subscribe",
+        "events/unsubscribe"
       ]
 
     cond do

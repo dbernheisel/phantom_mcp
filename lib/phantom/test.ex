@@ -112,6 +112,8 @@ defmodule Phantom.Test do
 
     * `:id` - session id (default: a fresh UUIDv7)
     * `:assigns` - session assigns (default: `%{}`)
+    * `:principal` - the authenticated principal, as
+      `Phantom.Session.put_principal/2` sets it
     * `:allowed_tools` / `:allowed_prompts` / `:allowed_resource_templates`
       - allow-lists, like in `c:Phantom.Router.connect/2`.
     * `:pubsub` - attach a pubsub server to the session.
@@ -133,6 +135,7 @@ defmodule Phantom.Test do
         router: router,
         pubsub: opts[:pubsub],
         assigns: opts[:assigns] || %{},
+        principal: opts[:principal],
         allowed_tools: opts[:allowed_tools],
         allowed_prompts: opts[:allowed_prompts],
         allowed_resource_templates: opts[:allowed_resource_templates],
@@ -352,6 +355,49 @@ defmodule Phantom.Test do
       })
 
     dispatch_blocking(session, "events/poll", params, opts)
+  end
+
+  @doc """
+  Dispatch `events/subscribe` for a webhook subscription. The session must be
+  built with `:protocol_version` and `:principal`.
+
+  Options: `:url` and `:secret` (both required), `:cursor`, `:max_age_ms`,
+  and `:ttl_ms` (`nil` asks for no expiry; omit it for the server default).
+  """
+  def subscribe_events(session, name, args \\ %{}, opts) do
+    params =
+      %{
+        "name" => to_string(name),
+        "arguments" => stringify_keys(args),
+        "delivery" => %{
+          "mode" => "webhook",
+          "url" => Keyword.fetch!(opts, :url),
+          "secret" => Keyword.fetch!(opts, :secret)
+        }
+      }
+      |> put_present("cursor", opts, :cursor)
+      |> put_present("maxAgeMs", opts, :max_age_ms)
+      |> put_present("ttlMs", opts, :ttl_ms)
+
+    dispatch_blocking(session, "events/subscribe", params, opts)
+  end
+
+  @doc "Dispatch `events/unsubscribe` for a webhook subscription. See `subscribe_events/4`."
+  def unsubscribe_events(session, name, args \\ %{}, opts) do
+    params = %{
+      "name" => to_string(name),
+      "arguments" => stringify_keys(args),
+      "delivery" => %{"url" => Keyword.fetch!(opts, :url)}
+    }
+
+    dispatch_blocking(session, "events/unsubscribe", params, opts)
+  end
+
+  # Unlike `nil`, an absent option leaves the param out.
+  defp put_present(params, key, opts, option) do
+    if Keyword.has_key?(opts, option),
+      do: Map.put(params, key, opts[option]),
+      else: params
   end
 
   @doc false

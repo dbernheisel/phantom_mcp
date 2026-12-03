@@ -29,6 +29,7 @@ defmodule Phantom.Router do
     - `:heartbeat_ms`, `:min_heartbeat_ms`, `:max_heartbeat_ms` — the
       `events/stream` heartbeat when the client suggests none, and the bounds
       of one it suggests. Default to 30 seconds, 5 seconds, and a minute.
+    - The webhook options of `Phantom.Event.Webhook`.
 
   ## Telemetry
 
@@ -285,14 +286,14 @@ defmodule Phantom.Router do
 
   @doc """
   Authorize a subscription to an event type with the given arguments, by
-  poll or push. See `Phantom.Event`.
+  poll, push, or webhook. See `Phantom.Event`.
 
   Return `:ok` to allow it, or `{:error, reason}` to refuse it with
   `Forbidden`, where `reason` is a message for the client or a JSON-RPC error
   map. Raising refuses it too.
 
-  Phantom calls it when a client polls or opens a stream, and again before
-  each delivery to a stream, so revoked
+  Phantom calls it when a client polls, opens a stream, or subscribes a
+  webhook, and again before each delivery to a stream or webhook, so revoked
   access ends the subscription. Keep it cheap. The default allows every
   subscription.
   """
@@ -1004,13 +1005,13 @@ defmodule Phantom.Router do
   An emit-only type has no handler; publish its events with
   `Phantom.Event.emit/3`:
 
-      event "incident.created", emit_only: true
+      event "incident.created", emit_only: true, delivery: [:poll, :push, :webhook]
 
   ## Options
 
     * `:description` - or a `@description` attribute
-    * `:delivery` - the modes offered, `:poll` and `:push`. Defaults to
-      both.
+    * `:delivery` - the modes offered, any of `:poll`, `:push`, and
+      `:webhook`. Defaults to `[:poll, :push]`.
     * `:payload_schema` - the JSON Schema of each event's `data`
     * `:emit_only` - events come from `Phantom.Event.emit/3`, not a handler
     * `:match` - for an emit-only type, a function in the handler module
@@ -1019,7 +1020,7 @@ defmodule Phantom.Router do
       of the type receives every event.
     * `:function` - the handler function, when not named after the event
     * `:poll_interval` - milliseconds a client should wait between polls
-      (`nextPollMs`), and how often streams read a handler.
+      (`nextPollMs`), and how often streams and webhooks read a handler.
       Defaults to 30 seconds.
     * `:meta` - the `_meta` listed with the type
     * `:input_schema` - a JSON Schema map instead of a `do` block

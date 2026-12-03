@@ -1,3 +1,13 @@
+defmodule Phantom.StdioTest.WebhookRouter do
+  use Phantom.Router, name: "Stdio webhooks", events: [allow_private_webhook_urls: true]
+
+  event("incident.created", emit_only: true, delivery: [:webhook])
+
+  # Over stdio there's no request to authenticate, so the principal is the
+  # local user the server runs as.
+  def connect(session, _context), do: {:ok, Phantom.Session.put_principal(session, "local")}
+end
+
 defmodule Phantom.StdioTest do
   use ExUnit.Case
 
@@ -79,6 +89,35 @@ defmodule Phantom.StdioTest do
     Phantom.Cache.register(Test.MCP.Router)
     :ok
   end
+
+  defp start_webhook_receiver do
+    test = self()
+
+    plug = fn conn, _opts ->
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      [id] = Plug.Conn.get_req_header(conn, "x-mcp-subscription-id")
+
+      case JSON.decode!(body) do
+        %{"type" => "verification", "challenge" => challenge} ->
+          Plug.Conn.send_resp(conn, 200, JSON.encode!(%{challenge: challenge}))
+
+        message ->
+          send(test, {:webhook, message, id})
+          Plug.Conn.send_resp(conn, 204, "")
+      end
+    end
+
+    {:ok, pid} =
+      start_supervised({Bandit, plug: plug, ip: :loopback, port: 0, startup_log: false})
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(pid)
+    "http://127.0.0.1:#{port}/hooks"
+  end
+
+  defp stop_delivery(nil), do: :ok
+
+  defp stop_delivery(pid),
+    do: DynamicSupervisor.terminate_child(Phantom.Event.Supervisor, pid)
 
   describe "child_spec/1" do
     test "returns a valid child spec" do
@@ -210,6 +249,35 @@ defmodule Phantom.StdioTest do
       # A cancelled request gets no response.
       output = MockIO.get_output(ctx.output)
       refute Enum.any?(parse_responses(output), &(&1["id"] == "events"))
+    end
+
+    test "delivers webhook subscriptions" do
+      router = Phantom.StdioTest.WebhookRouter
+      Phantom.Cache.register(router)
+      url = start_webhook_receiver()
+      ctx = start_stdio(router: router)
+
+      send_request(ctx, %{
+        jsonrpc: "2.0",
+        id: "subscribe",
+        method: "events/subscribe",
+        params: %{
+          "name" => "incident.created",
+          "arguments" => %{},
+          "delivery" => %{
+            "mode" => "webhook",
+            "url" => url,
+            "secret" => "whsec_" <> Base.encode64(:crypto.strong_rand_bytes(32))
+          },
+          "_meta" => modern_meta()
+        }
+      })
+
+      assert %{"result" => %{"id" => id}} = read_response(ctx)
+      on_exit(fn -> Phantom.Event.Webhook.Delivery.whereis(id) |> stop_delivery() end)
+
+      Phantom.Event.emit(router, "incident.created", event_id: "i1", data: %{})
+      assert_receive {:webhook, %{"eventId" => "i1"}, ^id}, 2_000
     end
 
     test "rejects malformed metadata and removed methods" do

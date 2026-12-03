@@ -19,6 +19,7 @@ defmodule Phantom.Session do
     :last_event_id,
     :pending_elicit,
     :pid,
+    :principal,
     :pubsub,
     :request,
     :router,
@@ -55,6 +56,7 @@ defmodule Phantom.Session do
           last_event_id: String.t() | nil,
           pending_elicit: {Phantom.Elicit.t(), term()} | nil,
           pid: pid() | nil,
+          principal: String.t() | nil,
           pubsub: module(),
           request: Phantom.Request.t() | nil,
           requests: map(),
@@ -106,6 +108,24 @@ defmodule Phantom.Session do
   def allow_prompts(%__MODULE__{} = session, prompts) do
     %{session | allowed_prompts: prompts}
   end
+
+  @doc """
+  Set the authenticated principal: your canonical ID for who is calling,
+  such as an OAuth `sub`, an API key ID, or a service account. Set it in
+  `c:Phantom.Router.connect/2` once you've authenticated the request:
+
+      def connect(session, conn) do
+        with {:ok, user} <- MyApp.Auth.verify(conn) do
+          {:ok, session |> Phantom.Session.put_principal("user:\#{user.id}") |> Phantom.Session.assign(user: user)}
+        end
+      end
+
+  Phantom binds `requestState` to it, so a continuation can't be replayed by
+  another principal, and the Events extension requires it for webhook
+  subscriptions, which are keyed by it.
+  """
+  def put_principal(%__MODULE__{} = session, principal) when is_binary(principal),
+    do: %{session | principal: principal}
 
   @doc "Fetch the current progress token if provided by the client"
   def progress_token(%__MODULE__{request: %{params: params}}) do
@@ -405,7 +425,7 @@ defmodule Phantom.Session do
     with {:ok, filter} <- normalize_subscription_filter(filter, session) do
       Phantom.Tracker.track_session(self(), session.id, session.client_info)
       Phantom.Tracker.subscribe_session(session.pubsub, session.id)
-      Phantom.Tracker.subscribe_listen(session.pubsub, principal(session), subscription_id)
+      Phantom.Tracker.subscribe_listen(session.pubsub, session.principal, subscription_id)
 
       session.router
       |> Phantom.Router.resolve_resources(session, Map.get(filter, "resourceSubscriptions", []))
@@ -481,7 +501,7 @@ defmodule Phantom.Session do
   def cancel_request(%__MODULE__{} = session, request_id) do
     if stateless?(session) do
       Phantom.Event.Stream.cancel(session, request_id)
-      Phantom.Tracker.cast_listen(session.pubsub, principal(session), request_id, :finish)
+      Phantom.Tracker.cast_listen(session.pubsub, session.principal, request_id, :finish)
     else
       case Phantom.Tracker.in_flight(session.id, request_id) do
         pid when is_pid(pid) -> GenServer.cast(pid, {:cancel_request, request_id})
@@ -489,8 +509,6 @@ defmodule Phantom.Session do
       end
     end
   end
-
-  defp principal(session), do: session.assigns[:request_state_principal]
 
   @doc """
   Sends response back to the stream

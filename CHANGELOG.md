@@ -1,5 +1,8 @@
 ## Unreleased
 
+- **Breaking** Set a session's principal with `Phantom.Session.put_principal/2`
+  instead of `session.assigns[:request_state_principal]`. `requestState` and
+  `subscriptions/listen` read it from `session.principal`.
 - Fix: Phantom compiles again without the optional `:mint` dependency. In
   0.9.0 `use Phantom.A2A.Agent` raised at compile time without Mint, and
   Phantom's own `Phantom.A2A.Bridge` uses it, so no project could compile
@@ -11,10 +14,18 @@
 - New, experimental: the Events extension (`io.modelcontextprotocol/events`)
   under MCP `2026-07-28`. Declare event types with `Phantom.Router.event/2`,
   read by a handler or published with `Phantom.Event.emit/3`, and clients
-  receive them with `events/poll` or `events/stream`.
-  `Phantom.Cache.add_event/2` and `remove_event/2` change event types at
-  runtime, and `Phantom.Test` gains `list_events` and `poll_events`. See the
-  [Events](guides/events.md) guide.
+  receive them with `events/poll`, `events/stream`, or webhooks
+  (`events/subscribe`). Webhooks are signed under Standard Webhooks, verified
+  with a challenge before the first delivery, retried per event, and sent
+  through `Phantom.Webhook`. Webhooks require the optional
+  `{:group, "~> 0.3.2"}` dependency, which delivers each subscription from
+  one node and moves it to another node when that node stops or disappears.
+  Subscriptions are kept in memory, or across restarts of the whole cluster
+  with `Phantom.Event.Webhook.DETSStore` or your own
+  `Phantom.Event.Webhook.Store`. `Phantom.Cache.add_event/2` and
+  `remove_event/2` change event types at runtime, and `Phantom.Test` gains
+  `list_events`, `poll_events`, `subscribe_events`, and
+  `unsubscribe_events`. See the [Events](guides/events.md) guide.
 
 ## 0.9.0 (2026-11-30)
 

@@ -24,7 +24,8 @@ defmodule Test.MCP.Router do
         theme: "dark"
       }
     ],
-    website_url: {Test.Endpoint, :url, []}
+    website_url: {Test.Endpoint, :url, []},
+    events: [allow_private_webhook_urls: true]
 
   alias Phantom.Session
   require Phantom.Tool, as: Tool
@@ -42,6 +43,9 @@ defmodule Test.MCP.Router do
 
   @description "Emitted by tests, on any node."
   event("test.pinged", emit_only: true)
+
+  @description "Delivered by webhook, from any node."
+  event("test.hooked", emit_only: true, delivery: [:webhook])
 
   # With `Test.SessionStore` running (as `start.exs` does), sessions are
   # remembered across restarts the way an app would, and unknown or deleted

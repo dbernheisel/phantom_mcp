@@ -7,7 +7,7 @@ defmodule Phantom.Event.Buffer do
   # can poll or stream from any of them.
   #
   # Storing an event, or ending a type's subscriptions, notifies the local
-  # streams registered for the type.
+  # streams and webhook subscriptions registered for the type.
   #
   # ```mermaid
   # sequenceDiagram

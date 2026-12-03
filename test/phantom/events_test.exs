@@ -3,11 +3,20 @@ defmodule Phantom.EventsTest.Router do
     name: "Events test",
     events: [buffer_size: 5, min_heartbeat_ms: 10]
 
+  def connect(session, %Plug.Conn{} = conn) do
+    case Plug.Conn.get_req_header(conn, "x-principal") do
+      [principal] -> {:ok, Phantom.Session.put_principal(session, principal)}
+      [] -> {:ok, session}
+    end
+  end
+
+  def connect(session, _context), do: {:ok, session}
+
   @description "An incident was opened"
   event "incident.created",
     emit_only: true,
     match: :match_incident,
-    delivery: [:poll, :push],
+    delivery: [:poll, :push, :webhook],
     payload_schema: %{type: "object", properties: %{severity: %{type: "string"}}} do
     field :severity, :string, in: ~w[P1 P2]
   end
@@ -108,7 +117,7 @@ defmodule Phantom.EventsTest do
   end
 
   describe "events/list" do
-    test "lists event types", %{session: session} do
+    test "lists event types, leaving webhook out without a principal", %{session: session} do
       assert %{events: events} = PT.list_events(session)
       by_name = Map.new(events, &{&1.name, &1})
 
@@ -119,6 +128,12 @@ defmodule Phantom.EventsTest do
       assert by_name["incident.created"].inputSchema.properties.severity.enum == ~w[P1 P2]
       assert by_name["incident.created"].payloadSchema.type == "object"
       assert by_name["ticket.updated"].inputSchema.required == ["queue"]
+    end
+
+    test "offers webhook to a caller with a principal" do
+      session = PT.build_session(Router, protocol_version: @version, principal: "user:1")
+      %{events: events} = PT.list_events(session)
+      assert Enum.find(events, &(&1.name == "incident.created")).delivery == ~w[poll push webhook]
     end
 
     test "is method not found on a legacy session" do

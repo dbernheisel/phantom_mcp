@@ -1,0 +1,78 @@
+defmodule Phantom.Event.Webhook.DETSStore do
+  @moduledoc """
+  A `Phantom.Event.Webhook.Store` that keeps subscriptions in a DETS file, so
+  they survive a restart, and the server can grant subscriptions that never
+  expire. **Experimental.**
+
+  Each node keeps the subscriptions it delivers in its own file. Start the
+  store before the router's endpoint, and restore its subscriptions once the
+  endpoint is running:
+
+      children = [
+        {Phantom.Event.Webhook.DETSStore, path: "/var/lib/my_app/webhooks.dets"},
+        MyAppWeb.Endpoint,
+        {Task, fn -> Phantom.Event.Webhook.restore(MyApp.MCP.Router) end}
+      ]
+
+  ```elixir
+  use Phantom.Router,
+    name: "MyApp",
+    events: [webhook_store: Phantom.Event.Webhook.DETSStore]
+  ```
+
+  Every write is synced to disk. The file holds each client's signing secret,
+  so only the application's user can read it.
+
+  ## Options
+
+    * `:path` - the file. Required.
+  """
+
+  @behaviour Phantom.Event.Webhook.Store
+
+  use GenServer
+
+  @table __MODULE__
+
+  @doc false
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+
+  @impl Phantom.Event.Webhook.Store
+  def put(router, subscription) do
+    :ok = :dets.insert(@table, {{router, subscription.id}, subscription})
+    :dets.sync(@table)
+  end
+
+  @impl Phantom.Event.Webhook.Store
+  def delete(router, id) do
+    :ok = :dets.delete(@table, {router, id})
+    :dets.sync(@table)
+  end
+
+  @impl Phantom.Event.Webhook.Store
+  def fetch(router, id) do
+    case :dets.lookup(@table, {router, id}) do
+      [{_key, subscription}] -> {:ok, subscription}
+      [] -> :error
+    end
+  end
+
+  @impl Phantom.Event.Webhook.Store
+  def list(router), do: :dets.select(@table, [{{{router, :_}, :"$1"}, [], [:"$1"]}])
+
+  @impl Phantom.Event.Webhook.Store
+  def durable?, do: true
+
+  @impl GenServer
+  def init(opts) do
+    path = Keyword.fetch!(opts, :path)
+    File.mkdir_p!(Path.dirname(path))
+    Process.flag(:trap_exit, true)
+    {:ok, @table} = :dets.open_file(@table, file: String.to_charlist(path), type: :set)
+    File.chmod!(path, 0o600)
+    {:ok, nil}
+  end
+
+  @impl GenServer
+  def terminate(_reason, _state), do: :dets.close(@table)
+end

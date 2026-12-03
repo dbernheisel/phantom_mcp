@@ -84,7 +84,7 @@ defmodule Phantom.RequestState do
     %{
       method: request.method,
       target: request.params["name"] || request.params["uri"],
-      principal: session.assigns[:request_state_principal]
+      principal: session.principal
     }
   end
 end

@@ -37,6 +37,7 @@
     "@modelcontextprotocol/conformance": "0.2.0-alpha.12",
     "@tailwindcss/cli": "^4.2.4",
     "esbuild": "^0.28.0",
+    "standardwebhooks": "^1.4.1",
     "tailwindcss": "^4.2.4"
   }
 }

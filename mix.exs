@@ -55,6 +55,8 @@ defmodule Phantom.MixProject do
       # Phantom.Webhook.Client.Mint, the default client for A2A push
       # notifications and Events webhooks
       {:mint, "~> 1.10", optional: true},
+      # Events webhook deliveries, registered cluster-wide and handed off
+      {:group, "~> 0.3.2", optional: true},
       # Phantom.A2A.Client
       {:req, "~> 0.5", optional: true},
       ## Test

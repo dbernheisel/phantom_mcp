@@ -86,8 +86,8 @@ defmodule Phantom.Cache do
   end
 
   @doc """
-  Remove an event type from the given router. Its push streams end with
-  `NotFound`, and clients listening for
+  Remove an event type from the given router. Its push streams and webhook
+  subscriptions end with `NotFound`, and clients listening for
   `eventsListChanged` are told the list changed.
   """
   def remove_event(router, name) do

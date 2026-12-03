@@ -20,9 +20,13 @@ defmodule Phantom.Router.Events do
   end
 
   defp do_dispatch(router, "events/list", params, _request, session) do
+    webhook? = not is_nil(session.principal)
+
     result =
       session
       |> Cache.list(router, :events)
+      |> Enum.map(&without_webhook(&1, webhook?))
+      |> Enum.reject(&(&1.delivery == []))
       |> Phantom.Router.paginate(params["cursor"], &Event.to_json/1)
 
     case result do
@@ -74,8 +78,34 @@ defmodule Phantom.Router.Events do
     end
   end
 
+  defp do_dispatch(router, "events/subscribe", params, request, session) do
+    with {:ok, event, args} <- subscription(router, :webhook, params, session),
+         {:ok, opts} <- fetch_options(params),
+         {:ok, result} <-
+           Event.Webhook.subscribe(event, args, params, opts, %{session | request: request}) do
+      {:reply, result, session}
+    else
+      {:error, error} -> {:error, error, session}
+    end
+  end
+
+  defp do_dispatch(router, "events/unsubscribe", params, _request, session) do
+    with {:ok, event} <- fetch_type(router, params, session),
+         {:ok, args} <- validate_arguments(event, params["arguments"]),
+         :ok <- Event.Webhook.unsubscribe(event, args, params, session) do
+      {:reply, %{}, session}
+    else
+      {:error, error} -> {:error, error, session}
+    end
+  end
+
   defp do_dispatch(_router, _method, _params, _request, session),
     do: {:error, Request.not_found(), session}
+
+  # Webhook delivery needs an authenticated principal, so a caller without one
+  # isn't offered it.
+  defp without_webhook(event, true), do: event
+  defp without_webhook(event, false), do: %{event | delivery: event.delivery -- [:webhook]}
 
   defp subscription(router, mode, params, session) do
     with {:ok, event} <- fetch_type(router, params, session),
@@ -104,6 +134,7 @@ defmodule Phantom.Router.Events do
 
   defp delivery_name(:push), do: "push"
   defp delivery_name(:poll), do: "poll"
+  defp delivery_name(:webhook), do: "webhook"
 
   defp validate_arguments(event, nil), do: validate_arguments(event, %{})
 

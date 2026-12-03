@@ -10,13 +10,14 @@ Events require MCP `2026-07-28`; sessions on older protocols get
 >
 > The Events extension is in Beta, so this API may change.
 
-Clients receive events in one of two ways, and each event type lists the
+Clients receive events in one of three ways, and each event type lists the
 ones it offers:
 
 | Mode | Method | How it works |
 |---|---|---|
 | Poll | `events/poll` | The client asks for events after its cursor, every `nextPollMs`. |
 | Push | `events/stream` | One long-lived response carries events as notifications until the client closes it. |
+| Webhook | `events/subscribe` | Phantom POSTs each event, signed, to a URL the client gave it. |
 
 Phantom advertises the extension in `server/discover` when the router has
 event types.
@@ -52,6 +53,8 @@ And let each client pick how it receives them:
   the cursor and ask again.
 - **Push** suits a client that stays connected, such as an IDE or chat app
   showing changes live.
+- **Webhook** suits an agent that isn't running when the event happens: the
+  POST wakes it. It needs an authenticated principal.
 
 [Scenarios](#scenarios) shows each of these end to end, and
 [Events and A2A](#events-and-a2a) shows how they fit with A2A agents.
@@ -95,7 +98,7 @@ event its own `:cursor` too, and Phantom can split a batch for a client's
 `maxEvents`. Return `{:error, error}` when the upstream fails, such as
 `{:error, Phantom.Request.internal_error("Tickets are unavailable")}`.
 
-Push streams call the handler every `:poll_interval` (30
+Push streams and webhooks call the handler every `:poll_interval` (30
 seconds by default), which is also the `nextPollMs` Phantom tells polling
 clients.
 
@@ -146,17 +149,17 @@ Phantom.Cache.remove_event(MyApp.MCP.Router, "build.finished")
 
 Clients listening with `subscriptions/listen` and `eventsListChanged: true`
 receive `notifications/events/list_changed`. Removing a type ends its push
-streams with `NotFound`.
+streams and webhook subscriptions with `NotFound`.
 
 ## Authorization
 
 Phantom calls `c:Phantom.Router.authorize_event_subscription/3` when a
-client subscribes or polls, and again before each delivery to a push
-stream:
+client subscribes or polls, and again before each delivery to a push stream
+or webhook:
 
 ```elixir
 def authorize_event_subscription("ticket.updated", %{"queue" => queue}, session) do
-  if MyApp.Tickets.can_read?(session.assigns.user, queue),
+  if MyApp.Tickets.can_read?(session.principal, queue),
     do: :ok,
     else: {:error, "No access to this queue"}
 end
@@ -164,8 +167,8 @@ end
 def authorize_event_subscription(_name, _arguments, _session), do: :ok
 ```
 
-A refusal is `Forbidden`. A stream whose access is revoked is ended with
-`notifications/events/terminated`.
+A refusal is `Forbidden`. A stream or webhook whose access is revoked is
+ended with `notifications/events/terminated`, or a `terminated` envelope.
 
 To end every subscription to a type, such as after an incompatible change to
 its schema, call `Phantom.Event.terminate/3`.
@@ -179,6 +182,101 @@ then events as `notifications/events/event`, and a
 the router's bounds. The stream ends when the client closes the response,
 or on stdio when it sends `notifications/cancelled`.
 
+## Webhooks
+
+Webhook delivery needs an authenticated principal, your canonical ID for
+who's calling. Set it in `c:Phantom.Router.connect/2`:
+
+```elixir
+def connect(session, %Plug.Conn{} = conn) do
+  with {:ok, user} <- MyApp.Auth.verify_bearer(conn) do
+    {:ok,
+     session
+     |> Phantom.Session.put_principal("user:#{user.id}")
+     |> Phantom.Session.assign(user: user)}
+  end
+end
+```
+
+Callers without one aren't offered webhook delivery in `events/list`, and
+get `Forbidden` from `events/subscribe`. A subscription is identified by the
+principal, URL, event type, and arguments. Subscribing again with the same
+four refreshes it, and changes its secret if the client sent a new one.
+
+Webhooks work the same over stdio. There, Phantom calls `connect/2` once
+with no request, so take the principal from where the server runs, such as
+the local user:
+
+```elixir
+def connect(session, _stdio), do: {:ok, Phantom.Session.put_principal(session, "local")}
+```
+
+Each delivery is a POST signed under
+[Standard Webhooks](https://www.standardwebhooks.com) with the client's
+secret, so receivers verify it with any Standard Webhooks library. Phantom:
+
+- refuses URLs that aren't `https`, or that resolve to a private address,
+  and checks the address again before every POST;
+- POSTs a `verification` challenge before the first delivery to a URL, and
+  delivers only if the endpoint echoes it back;
+- retries each event that fails, with backoff, then gives up on it. A `410`
+  or `413` answer isn't retried;
+- sends a cursor with each event that is safe for the client to persist,
+  whatever order deliveries arrive in;
+- suspends a subscription whose deliveries keep failing, until the client
+  refreshes it;
+- signs with both the old and new secret for a few minutes after the client
+  changes it.
+
+Subscriptions expire unless the client refreshes them. Phantom keeps the
+lifetime a client asks for between a minute and a day, unless the router
+says otherwise. Configure webhooks in the router's `:events` option:
+
+```elixir
+use Phantom.Router,
+  name: "MyApp",
+  events: [
+    webhook_default_ttl_ms: to_timeout(minute: 30),
+    webhook_retry_backoff: [to_timeout(second: 5), to_timeout(minute: 1), to_timeout(minute: 5)]
+  ]
+```
+
+See `Phantom.Event.Webhook` for every option. Webhooks require the optional
+`{:mint, "~> 1.10"}` and `{:group, "~> 0.3.2"}` dependencies. In development,
+`allow_private_webhook_urls: true` allows `http` and local URLs.
+
+### Keeping subscriptions across restarts
+
+Each subscription is delivered by one node in the cluster. When that node
+stops, such as during a rolling deploy, it finishes the POSTs in flight and
+another node carries on from the subscription's cursor. A node that
+disappears without stopping has its subscriptions taken over the same way.
+Events that weren't acknowledged are sent again.
+
+By default, subscriptions are kept in memory, and when every node restarts at
+once, clients subscribe again on their next refresh. To keep them, use
+`Phantom.Event.Webhook.DETSStore`, which keeps each node's subscriptions in
+a file, or implement `Phantom.Event.Webhook.Store`, such as with a database
+table. Start the store, and restore its subscriptions once your endpoint is
+running:
+
+```elixir
+children = [
+  {Phantom.Event.Webhook.DETSStore, path: "/var/lib/my_app/webhooks.dets"},
+  MyAppWeb.Endpoint,
+  {Task, fn -> Phantom.Event.Webhook.restore(MyApp.MCP.Router) end}
+]
+```
+
+```elixir
+use Phantom.Router,
+  name: "MyApp",
+  events: [webhook_store: Phantom.Event.Webhook.DETSStore]
+```
+
+A durable store can grant subscriptions that never expire, when a client asks
+with `ttlMs: null`.
+
 ## Scenarios
 
 ### Announce a row after it's written
@@ -189,7 +287,7 @@ exist:
 
 ```elixir
 @description "An incident was opened"
-event "incident.created", emit_only: true, delivery: [:poll, :push] do
+event "incident.created", emit_only: true, delivery: [:poll, :push, :webhook] do
   field :severity, :string, in: ~w[P1 P2 P3]
 end
 ```
@@ -218,7 +316,7 @@ and use that ID as the cursor:
 
 ```elixir
 @description "A ticket in the queue changed"
-event "ticket.changed", delivery: [:poll, :push] do
+event "ticket.changed", delivery: [:poll, :push, :webhook] do
   field :queue, :string, required: true
 end
 
@@ -259,8 +357,8 @@ def changes_after(queue, after_id, limit: limit) do
 end
 ```
 
-Push streams call the handler every `:poll_interval`, so set it to how
-fresh the events must be:
+Push streams and webhooks call the handler every `:poll_interval`, so set it
+to how fresh the events must be:
 
 ```elixir
 event "ticket.changed", poll_interval: to_timeout(second: 10), delivery: [:poll, :push]
@@ -284,6 +382,86 @@ end
 Providers retry, so the same event can arrive twice. With the provider's ID
 as `event_id`, clients drop the duplicate.
 
+### Wake an agent with a webhook
+
+An agent platform runs an agent only when there's work. It subscribes with
+`events/subscribe` and a URL of its own, and each event POSTed there starts a
+run. If that platform is a Phoenix app, its endpoint must:
+
+- answer the `verification` challenge, which Phantom POSTs before the first
+  event;
+- verify every POST's signature with the secret it subscribed with;
+- answer `2xx` quickly, and do the work later;
+- pass `gap` and `terminated` envelopes on to the agent.
+
+Verifying needs the raw body, so keep it in `Plug.Parsers`:
+
+```elixir
+plug Plug.Parsers,
+  parsers: [:json],
+  pass: ["application/json"],
+  json_decoder: JSON,
+  body_reader: {MyAppWeb.CacheBodyReader, :read_body, []}
+```
+
+```elixir
+defmodule MyAppWeb.CacheBodyReader do
+  def read_body(conn, opts) do
+    {:ok, body, conn} = Plug.Conn.read_body(conn, opts)
+    conn = update_in(conn.assigns[:raw_body], &[body | &1 || []])
+    {:ok, body, conn}
+  end
+end
+```
+
+```elixir
+defmodule MyAppWeb.MCPEventController do
+  use MyAppWeb, :controller
+
+  def create(conn, params) do
+    body = conn.assigns.raw_body |> Enum.reverse() |> IO.iodata_to_binary()
+    [subscription_id] = get_req_header(conn, "x-mcp-subscription-id")
+
+    with {:ok, secret} <- MyApp.Subscriptions.secret(subscription_id),
+         :ok <- verify(conn, body, secret) do
+      case params do
+        %{"type" => "verification", "challenge" => challenge} ->
+          json(conn, %{challenge: challenge})
+
+        message ->
+          [webhook_id] = get_req_header(conn, "webhook-id")
+          MyApp.Agents.enqueue(subscription_id, webhook_id, message)
+          send_resp(conn, 204, "")
+      end
+    else
+      _invalid -> send_resp(conn, 401, "")
+    end
+  end
+
+  # Standard Webhooks: HMAC-SHA256 of "id.timestamp.body", within 5 minutes.
+  defp verify(conn, body, "whsec_" <> key) do
+    with [id] <- get_req_header(conn, "webhook-id"),
+         [timestamp] <- get_req_header(conn, "webhook-timestamp"),
+         [signatures] <- get_req_header(conn, "webhook-signature"),
+         {seconds, ""} <- Integer.parse(timestamp),
+         true <- abs(System.os_time(:second) - seconds) <= 300 do
+      mac = :crypto.mac(:hmac, :sha256, Base.decode64!(key), "#{id}.#{timestamp}.#{body}")
+      expected = "v1," <> Base.encode64(mac)
+
+      if Enum.any?(String.split(signatures, " "), &Plug.Crypto.secure_compare(&1, expected)),
+        do: :ok,
+        else: :error
+    end
+  end
+end
+```
+
+`MyApp.Agents.enqueue/3` stores the message and starts the run, such as with
+an Oban job unique on `webhook_id`: a retried delivery keeps its
+`webhook-id`. Save the
+`cursor` from each message: it's safe to resume from, whatever order the
+POSTs arrive in.
+
 ## Events and A2A
 
 Phantom serves [A2A agents](a2a.md) from the same router as your event
@@ -294,6 +472,7 @@ types. They answer different questions:
 | Who starts it | A client that delegates a job to your agent | Your app, as things happen |
 | Who hears about it | That client, and others `get_task/2` lets see the task | Every client subscribed to the type |
 | What it carries | One job's status, messages, and artifacts | One occurrence |
+| Webhooks | Push notifications, configured per task | Webhook delivery, per subscription |
 
 Phantom doesn't publish A2A tasks as events: follow a task with A2A's own
 streaming or push notifications.
@@ -307,7 +486,7 @@ finished review. Emit once the task completes, in the
 
 ```elixir
 @description "A study review finished"
-event "research.review_ready", emit_only: true, delivery: [:poll, :push]
+event "research.review_ready", emit_only: true, delivery: [:poll, :push, :webhook]
 ```
 
 ```elixir
@@ -321,6 +500,29 @@ Phantom.Event.emit(MyApp.MCP.Router, "research.review_ready",
 
 Subscribers that want the review fetch the task with `GetTask`, which checks
 their access in `c:Phantom.A2A.Agent.get_task/2`.
+
+### Start agent work from an event
+
+A triage agent should look at every P1 incident another service announces.
+Subscribe to its `incident.created` events by webhook, and delegate each one
+to the agent with `Phantom.A2A.Client`:
+
+```elixir
+def perform(%Oban.Job{args: %{"message" => %{"eventId" => id, "data" => incident}}}) do
+  {:ok, client} = Phantom.A2A.Client.new("https://agents.example.com/a2a/triage/agent-card.json")
+
+  {:ok, _task} =
+    Phantom.A2A.Client.send_message(client, "Triage incident #{incident["id"]}: #{incident["title"]}",
+      return_immediately: true,
+      metadata: %{"incident_event_id" => id}
+    )
+
+  :ok
+end
+```
+
+The job is the one `MyApp.Agents.enqueue/3` inserts in
+[Wake an agent with a webhook](#wake-an-agent-with-a-webhook).
 
 ## Testing
 
@@ -336,3 +538,6 @@ Phantom.Event.emit(MyApp.MCP.Router, "incident.created", event_id: "1", data: %{
 assert %{events: [%{eventId: "1"}]} =
          Phantom.Test.poll_events(session, "incident.created", %{}, cursor: cursor)
 ```
+
+For webhooks, build the session with `:principal` and use
+`Phantom.Test.subscribe_events/4` and `Phantom.Test.unsubscribe_events/4`.

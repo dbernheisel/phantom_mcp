@@ -20,8 +20,8 @@ defmodule Phantom.Event do
     can poll or stream from any node. Events emitted while a node restarts are
     lost, as the spec allows for emit-only types.
 
-  Clients receive events by polling (`events/poll`) or on a long-lived stream
-  (`events/stream`). An event type lists
+  Clients receive events by polling (`events/poll`), on a long-lived stream
+  (`events/stream`), or by webhook (`events/subscribe`). An event type lists
   the delivery modes it offers with `:delivery`.
 
   See the [Events](events.md) guide.
@@ -32,7 +32,7 @@ defmodule Phantom.Event do
   alias Phantom.Tool.JSONSchema
 
   @extension "io.modelcontextprotocol/events"
-  @deliveries [:poll, :push]
+  @deliveries [:poll, :push, :webhook]
   @default_max_events 100
 
   defstruct [
@@ -50,7 +50,7 @@ defmodule Phantom.Event do
     location: %{}
   ]
 
-  @type delivery :: :poll | :push
+  @type delivery :: :poll | :push | :webhook
 
   @type t :: %__MODULE__{
           name: String.t(),
@@ -148,7 +148,8 @@ defmodule Phantom.Event do
     so clients can drop duplicates. Defaults to a new UUIDv7.
   - `:timestamp` - a `DateTime` or ISO 8601 string. Defaults to now.
   - `:cursor` - with a handler, the position after this event. It lets
-    Phantom split a batch for `maxEvents`.
+    Phantom split a batch for `maxEvents` and lets webhooks advance a
+    client's cursor event by event.
   """
   def occurrence(attrs) do
     attrs = Map.new(attrs)
@@ -190,7 +191,7 @@ defmodule Phantom.Event do
 
   @doc """
   Publish an event of an emit-only type. Every node keeps it in its buffer and
-  wakes the streams of that type. Takes the same
+  wakes the streams and webhook subscriptions of that type. Takes the same
   attributes as `occurrence/1`.
 
       Phantom.Event.emit(MyApp.MCP.Router, "incident.created",
@@ -217,7 +218,7 @@ defmodule Phantom.Event do
   end
 
   @doc """
-  End every push stream to an event type, on every
+  End every push stream and webhook subscription to an event type, on every
   node. Each client is sent `error`, which defaults to `NotFound` for a
   removed type. For an incompatible schema change, pass
   `Phantom.Request.unsupported(%{feature: "inputSchema", reason: "schema_changed"})`.
