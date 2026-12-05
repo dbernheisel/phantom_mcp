@@ -52,7 +52,8 @@ defmodule Phantom.MixProject do
       {:phoenix_pubsub, "~> 2.0", optional: true, only: [:dev, :test, :prod, :stdio]},
       {:uuid_v7, "~> 0.6"},
       {:yamerl, "~> 0.10", optional: true},
-      # Phantom.Webhook, for A2A push notifications and Events webhooks
+      # Phantom.Webhook.Client.Mint, the default client for A2A push
+      # notifications and Events webhooks
       {:mint, "~> 1.10", optional: true},
       # Phantom.A2A.Client
       {:req, "~> 0.5", optional: true},
