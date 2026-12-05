@@ -15,8 +15,8 @@ over SSE and push notifications to webhooks.
 
 ## Quick start
 
-A2A agents need the optional `:mint` dependency, which delivers push
-notifications:
+Push notifications are posted with the optional `:mint` dependency, unless
+you set your own `Phantom.Webhook.Client`:
 
 ```elixir
 def deps do

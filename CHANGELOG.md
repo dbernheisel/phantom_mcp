@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Fix: Phantom compiles again without the optional `:mint` dependency. In
+  0.9.0 `use Phantom.A2A.Agent` raised at compile time without Mint, and
+  Phantom's own `Phantom.A2A.Bridge` uses it, so no project could compile
+  Phantom without Mint. `use Phantom.A2A.Agent` no longer checks for Mint.
 - New: `Phantom.Webhook.Client`, a behaviour for the HTTP client that
   `Phantom.Webhook` posts with. `Phantom.Webhook.Client.Mint` is the default
   and posts as `Phantom.Webhook.post/3` did. Set your own with
