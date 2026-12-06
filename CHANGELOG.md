@@ -1,5 +1,7 @@
 ## Unreleased
 
+- **Breaking** Phantom requires Elixir 1.19 or later, which the optional
+  `:group` dependency requires.
 - **Breaking** In a cluster, what a client declares in `initialize` reaches
   the other nodes through the optional `{:group, "~> 0.3.2"}` dependency
   instead of `Phantom.Tracker`'s PubSub. Without Group, a request on another

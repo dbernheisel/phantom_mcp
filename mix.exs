@@ -9,7 +9,7 @@ defmodule Phantom.MixProject do
       deps: deps(),
       dialyzer: [plt_add_apps: [:ex_unit]],
       docs: docs(),
-      elixir: "~> 1.18",
+      elixir: "~> 1.19",
       elixirc_paths: elixirc_paths(Mix.env()),
       escript: escript(Mix.env()),
       package: package(),
