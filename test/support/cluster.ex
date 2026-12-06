@@ -17,7 +17,8 @@ defmodule Phantom.Test.Cluster do
     |> Enum.map(&Task.await(&1, 30_000))
   end
 
-  defp spawn_node({node_host, opts}) do
+  @doc "Start one peer node, as `spawn/1` does, and return `{:ok, node}`."
+  def spawn_node({node_host, opts}) do
     cookie = :erlang.get_cookie()
 
     {:ok, _peer, node} =
@@ -35,7 +36,7 @@ defmodule Phantom.Test.Cluster do
     {:ok, node}
   end
 
-  defp spawn_node(node_host), do: spawn_node({node_host, []})
+  def spawn_node(node_host), do: spawn_node({node_host, []})
 
   defp rpc(node, module, function, args) do
     :rpc.block_call(node, module, function, args)
