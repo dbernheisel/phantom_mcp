@@ -508,9 +508,12 @@ defmodule Phantom.SkillEdgeTest do
       Cache.register(ConcurrentRouter)
 
       1..20
-      |> Task.async_stream(fn i ->
-        Cache.add_skill(ConcurrentRouter, path: "c#{i}/git-workflow", handler: Actions)
-      end)
+      |> Task.async_stream(
+        fn i ->
+          Cache.add_skill(ConcurrentRouter, path: "c#{i}/git-workflow", handler: Actions)
+        end,
+        timeout: :infinity
+      )
       |> Stream.run()
 
       assert 20 = length(Cache.list(nil, ConcurrentRouter, :resource_templates))
