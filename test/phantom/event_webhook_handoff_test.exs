@@ -54,12 +54,15 @@ defmodule Phantom.EventWebhookHandoffTest do
   end
 
   # A node that joins later can be disconnected by `:global` while the
-  # others learn of it, so wait until it and its Group see every node.
+  # others learn of it, so wait until it and its Group see every node. The
+  # nodes are read on each attempt, since a node stopped by the previous test
+  # can still be leaving.
   defp spawn_node(name, port) do
     [{:ok, node}] = Phantom.Test.Cluster.spawn([{name, port: port}])
-    others = Enum.sort([node() | Node.list()] -- [node])
 
     eventually(fn ->
+      others = Enum.sort([node() | Node.list()] -- [node])
+
       Enum.each(others, &:rpc.call(node, Node, :connect, [&1]))
       Enum.sort(:rpc.call(node, Group, :nodes, [Phantom.Group])) == others
     end)
