@@ -563,7 +563,7 @@ defmodule Phantom.Plug do
     session = conn.private.phantom.session
     Phantom.Tracker.cast_session(session.pubsub, session.id, :finish)
     Phantom.Tracker.untrack_session(session.id)
-    Phantom.SessionMeta.delete(session.pubsub, session.id)
+    Phantom.SessionMeta.delete(session.id)
 
     conn =
       case conn.private.phantom.router.terminate(session) do

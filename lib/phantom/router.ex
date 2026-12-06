@@ -588,7 +588,7 @@ defmodule Phantom.Router do
 
         with {:ok, protocol_version} <-
                Phantom.Router.negotiate_protocol(params["protocolVersion"], session) do
-          Phantom.SessionMeta.put(session.pubsub, session.id, %{
+          Phantom.SessionMeta.put(session.id, %{
             client_info: params["clientInfo"],
             client_capabilities: client_capabilities,
             protocol_version: protocol_version

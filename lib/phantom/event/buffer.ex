@@ -1,8 +1,8 @@
 defmodule Phantom.Event.Buffer do
   @moduledoc false
   # The recent events of emit-only types, on every node. An emit is stored on
-  # the emitting node and sent to the others through the PubSub that
-  # `Phantom.Tracker` runs on. Each event is keyed by when and where it was
+  # the emitting node and sent to the others with `Group.dispatch/3`, to the
+  # Group process group every node's Buffer joins. Each event is keyed by when and where it was
   # emitted, so a cursor means the same position on every node, and a client
   # can poll or stream from any of them.
   #
@@ -17,7 +17,7 @@ defmodule Phantom.Event.Buffer do
   #   participant S as Stream (node B)
   #   App->>A: publish
   #   A->>A: insert, evict the oldest past the bound
-  #   A-)B: PubSub broadcast
+  #   A-)B: Group dispatch
   #   B->>B: insert
   #   B-)S: {:phantom_event, router, name}
   #   S->>B: fetch after its cursor
@@ -25,13 +25,16 @@ defmodule Phantom.Event.Buffer do
 
   use GenServer
 
-  @available Code.ensure_loaded?(Phoenix.PubSub)
+  @compile {:no_warn_undefined, Group}
+
+  @available Code.ensure_loaded?(Group)
   @table __MODULE__
   @counts Module.concat(__MODULE__, Counts)
-  @topic "phantom:events"
+  @group Phantom.Group
+  @members "phantom/events"
   @registry Phantom.Event.Registry
   @default_size 1_000
-  @resubscribe_interval to_timeout(second: 1)
+  @rejoin_interval to_timeout(second: 1)
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -43,11 +46,6 @@ defmodule Phantom.Event.Buffer do
   @doc "End every subscription to the type, on every node."
   def terminate(router, name, error) do
     GenServer.call(__MODULE__, {:terminate, router, name, error})
-  end
-
-  @doc "Receive other nodes' events through `pubsub`."
-  def listen(pubsub) do
-    if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, {:listen, pubsub}), else: :ok
   end
 
   @doc "Register the calling process for the type's notifications."
@@ -160,54 +158,49 @@ defmodule Phantom.Event.Buffer do
 
   @impl GenServer
   def init(nil) do
-    # A PubSub's registry links to its subscribers, so its exit must not stop
-    # this process.
-    Process.flag(:trap_exit, true)
     :ets.new(@table, [:named_table, :protected, :ordered_set, read_concurrency: true])
     :ets.new(@counts, [:named_table, :protected, :set, read_concurrency: true])
-    {:ok, MapSet.new()}
+    {:ok, nil, {:continue, :join}}
   end
 
   @impl GenServer
-  def handle_call({:publish, router, name, occurrence}, _from, pubsubs) do
+  def handle_continue(:join, state) do
+    if not join(), do: Process.send_after(self(), :join, @rejoin_interval)
+    {:noreply, state}
+  end
+
+  @impl GenServer
+  def handle_call({:publish, router, name, occurrence}, _from, state) do
     key = new_key()
     insert(router, name, key, occurrence)
-    broadcast(pubsubs, {:insert, router, name, key, occurrence})
-    {:reply, :ok, pubsubs}
+    dispatch({:insert, router, name, key, occurrence})
+    {:reply, :ok, state}
   end
 
-  def handle_call({:terminate, router, name, error}, _from, pubsubs) do
+  def handle_call({:terminate, router, name, error}, _from, state) do
     notify(router, name, {:phantom_event_terminate, router, name, error})
-    broadcast(pubsubs, {:terminate, router, name, error})
-    {:reply, :ok, pubsubs}
-  end
-
-  def handle_call({:listen, pubsub}, _from, pubsubs) do
-    subscribe_pubsub(pubsub)
-    {:reply, :ok, MapSet.put(pubsubs, pubsub)}
+    dispatch({:terminate, router, name, error})
+    {:reply, :ok, state}
   end
 
   @impl GenServer
-  def handle_info({__MODULE__, origin, message}, pubsubs) do
+  def handle_info({__MODULE__, origin, message}, state) do
     if origin != node(), do: apply_message(message)
-    {:noreply, pubsubs}
+    {:noreply, state}
   end
 
-  # A PubSub went down; subscribe again once it is back.
-  def handle_info({:EXIT, _pid, _reason}, pubsubs) do
-    Process.send_after(self(), :resubscribe, @resubscribe_interval)
-    {:noreply, pubsubs}
+  # Group's memberships end with the process that owns them; join the next.
+  def handle_info({:DOWN, _ref, :process, _pid, _reason}, state),
+    do: {:noreply, state, {:continue, :join}}
+
+  def handle_info(:join, state), do: {:noreply, state, {:continue, :join}}
+
+  # Every node in the cluster hears every emit, including for routers that
+  # only some nodes have, such as during a rolling deploy.
+  defp apply_message({:insert, router, name, key, occurrence}) do
+    if Code.ensure_loaded?(router) and function_exported?(router, :__phantom__, 1),
+      do: insert(router, name, key, occurrence)
   end
-
-  def handle_info(:resubscribe, pubsubs) do
-    if not Enum.all?(pubsubs, &subscribe_pubsub/1),
-      do: Process.send_after(self(), :resubscribe, @resubscribe_interval)
-
-    {:noreply, pubsubs}
-  end
-
-  defp apply_message({:insert, router, name, key, occurrence}),
-    do: insert(router, name, key, occurrence)
 
   defp apply_message({:terminate, router, name, error}),
     do: notify(router, name, {:phantom_event_terminate, router, name, error})
@@ -238,27 +231,22 @@ defmodule Phantom.Event.Buffer do
   end
 
   if @available do
-    # Subscribing twice would deliver every event twice.
-    defp subscribe_pubsub(pubsub) do
-      Phoenix.PubSub.unsubscribe(pubsub, @topic)
-      Phoenix.PubSub.subscribe(pubsub, @topic) == :ok
-    rescue
-      ArgumentError -> false
+    defp join do
+      with {:ok, _pid, _ref} <- Group.monitor_generation(@group),
+           :ok <- Group.join(@group, @members) do
+        true
+      else
+        _ -> false
+      end
+    catch
+      :exit, _reason -> false
     end
 
-    # While a PubSub is down, other nodes miss what is sent through it, but
+    # While this node is out of the group, other nodes miss what is sent, but
     # this node's buffer keeps the event.
-    defp broadcast(pubsubs, message) do
-      Enum.each(pubsubs, fn pubsub ->
-        try do
-          Phoenix.PubSub.broadcast_from(pubsub, self(), @topic, {__MODULE__, node(), message})
-        rescue
-          ArgumentError -> :ok
-        end
-      end)
-    end
+    defp dispatch(message), do: Group.dispatch(@group, @members, {__MODULE__, node(), message})
   else
-    defp subscribe_pubsub(_pubsub), do: true
-    defp broadcast(_pubsubs, _message), do: :ok
+    defp join, do: true
+    defp dispatch(_message), do: :ok
   end
 end

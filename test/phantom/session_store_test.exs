@@ -46,7 +46,7 @@ defmodule Phantom.SessionStoreTest do
 
     # A restart empties Phantom's in-memory session metadata; the store's
     # disk copy survives it.
-    Phantom.SessionMeta.delete(nil, session_id)
+    Phantom.SessionMeta.delete(session_id)
     Test.SessionStore.stop()
     :ok = Test.SessionStore.start(dir: dir)
 

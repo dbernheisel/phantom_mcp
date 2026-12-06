@@ -2,25 +2,29 @@ defmodule Phantom.SessionMeta do
   @moduledoc false
   # What a client declares in `initialize` (its capabilities and info), for
   # the protocol versions with sessions. Every node keeps a copy, so a request
-  # on any node finds it, no matter which streams are open. Writes reach the
-  # other nodes through the PubSub that `Phantom.Tracker` runs on.
+  # on any node finds it, no matter which streams are open. Each node's server
+  # joins one Group process group, and writes reach the others through
+  # `Group.dispatch/3`. Without Group, the copy stays on this node.
 
   use GenServer
 
-  @available Code.ensure_loaded?(Phoenix.PubSub)
+  @compile {:no_warn_undefined, Group}
+
+  @available Code.ensure_loaded?(Group)
   @table __MODULE__
-  @topic "phantom:session_meta"
+  @group Phantom.Group
+  @members "phantom/session-meta"
   @ttl :timer.hours(24)
   @sweep_interval :timer.minutes(1)
-  @resubscribe_interval :timer.seconds(1)
+  @rejoin_interval :timer.seconds(1)
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
   @doc "Store metadata for a session on every node. Expires after `:ttl` ms without reads."
-  def put(pubsub, session_id, meta, opts \\ []) do
+  def put(session_id, meta, opts \\ []) do
     ttl = Keyword.get(opts, :ttl, @ttl)
     insert(session_id, meta, ttl)
-    broadcast(pubsub, {:put, session_id, meta, ttl})
+    dispatch({:put, session_id, meta, ttl})
   end
 
   @doc "Read a session's metadata on this node, or `nil`."
@@ -41,55 +45,40 @@ defmodule Phantom.SessionMeta do
   def available?, do: table?()
 
   @doc "Remove a session's metadata from every node."
-  def delete(pubsub, session_id) do
+  def delete(session_id) do
     if table?(), do: :ets.delete(@table, session_id)
-    broadcast(pubsub, {:delete, session_id})
-  end
-
-  @doc "Receive other nodes' writes made through `pubsub`."
-  def listen(pubsub) do
-    if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, {:listen, pubsub}), else: :ok
+    dispatch({:delete, session_id})
   end
 
   @impl GenServer
   def init(nil) do
-    # A PubSub's registry links to its subscribers, so its exit must not stop
-    # this process.
-    Process.flag(:trap_exit, true)
     :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
     Process.send_after(self(), :sweep, @sweep_interval)
-    {:ok, MapSet.new()}
+    {:ok, nil, {:continue, :join}}
   end
 
   @impl GenServer
-  def handle_call({:listen, pubsub}, _from, pubsubs) do
-    subscribe(pubsub)
-    {:reply, :ok, MapSet.put(pubsubs, pubsub)}
+  def handle_continue(:join, state) do
+    if not join(), do: Process.send_after(self(), :join, @rejoin_interval)
+    {:noreply, state}
   end
 
   @impl GenServer
-  def handle_info({__MODULE__, origin, message}, pubsubs) do
+  def handle_info({__MODULE__, origin, message}, state) do
     if origin != node(), do: apply_message(message)
-    {:noreply, pubsubs}
+    {:noreply, state}
   end
 
-  # A PubSub went down; subscribe again once it is back.
-  def handle_info({:EXIT, _pid, _reason}, pubsubs) do
-    Process.send_after(self(), :resubscribe, @resubscribe_interval)
-    {:noreply, pubsubs}
-  end
+  # Group's memberships end with the process that owns them; join the next.
+  def handle_info({:DOWN, _ref, :process, _pid, _reason}, state),
+    do: {:noreply, state, {:continue, :join}}
 
-  def handle_info(:resubscribe, pubsubs) do
-    if not Enum.all?(pubsubs, &subscribe/1),
-      do: Process.send_after(self(), :resubscribe, @resubscribe_interval)
+  def handle_info(:join, state), do: {:noreply, state, {:continue, :join}}
 
-    {:noreply, pubsubs}
-  end
-
-  def handle_info(:sweep, pubsubs) do
+  def handle_info(:sweep, state) do
     :ets.select_delete(@table, [{{:_, :_, :"$1"}, [{:<, :"$1", now()}], [true]}])
     Process.send_after(self(), :sweep, @sweep_interval)
-    {:noreply, pubsubs}
+    {:noreply, state}
   end
 
   defp apply_message({:put, session_id, meta, ttl}), do: insert(session_id, meta, ttl)
@@ -106,20 +95,23 @@ defmodule Phantom.SessionMeta do
   defp now, do: System.monotonic_time(:millisecond)
 
   if @available do
-    # Subscribing twice would deliver every write twice.
-    defp subscribe(pubsub) do
-      Phoenix.PubSub.unsubscribe(pubsub, @topic)
-      Phoenix.PubSub.subscribe(pubsub, @topic) == :ok
-    rescue
-      ArgumentError -> false
+    defp join do
+      with {:ok, _pid, _ref} <- Group.monitor_generation(@group),
+           :ok <- Group.join(@group, @members) do
+        true
+      else
+        _ -> false
+      end
+    catch
+      :exit, _reason -> false
     end
 
-    defp broadcast(nil, _message), do: :ok
-
-    defp broadcast(pubsub, message),
-      do: Phoenix.PubSub.broadcast(pubsub, @topic, {__MODULE__, node(), message})
+    defp dispatch(message) do
+      if table?(), do: Group.dispatch(@group, @members, {__MODULE__, node(), message})
+      :ok
+    end
   else
-    defp subscribe(_pubsub), do: true
-    defp broadcast(_pubsub, _message), do: :ok
+    defp join, do: true
+    defp dispatch(_message), do: :ok
   end
 end

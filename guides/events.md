@@ -129,8 +129,8 @@ Phantom.Event.emit(MyApp.MCP.Router, "incident.created",
 subscription to the type receives every event.
 
 Every node keeps the most recent events of each type in a buffer, 1,000 by
-default, and shares emitted events with the other nodes through the
-`Phantom.Tracker`'s PubSub. A client can poll or stream from any node. A
+default, and shares emitted events with the other nodes through the optional
+`{:group, "~> 0.3.2"}` dependency. A client can poll or stream from any node. A
 cursor older than the buffer, or than the client's `maxAgeMs`, is answered
 with `truncated: true` and the oldest events still kept. Events emitted
 while a node restarts are lost, as the spec allows for emit-only types.

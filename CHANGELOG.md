@@ -1,5 +1,11 @@
 ## Unreleased
 
+- **Breaking** In a cluster, what a client declares in `initialize` reaches
+  the other nodes through the optional `{:group, "~> 0.3.2"}` dependency
+  instead of `Phantom.Tracker`'s PubSub. Without Group, a request on another
+  node no longer sees the client's capabilities, such as elicitation. Group
+  uses Erlang distribution, so nodes that cluster only through a PubSub
+  adapter such as Redis must also connect with Erlang distribution.
 - **Breaking** Set a session's principal with `Phantom.Session.put_principal/2`
   instead of `session.assigns[:request_state_principal]`. `requestState` and
   `subscriptions/listen` read it from `session.principal`.
