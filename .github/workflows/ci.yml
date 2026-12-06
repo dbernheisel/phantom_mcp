@@ -67,7 +67,8 @@ jobs:
       # needs Req, which needs Mint. This compiles Phantom as the only
       # dependency of an empty project, with none of its optional dependencies.
       - name: Compile as a dependency, without optional dependencies
-        run: elixir -e 'Mix.install([{:phantom_mcp, path: "."}], force: true)'
+        run: |
+          elixir -e 'Mix.install([{:phantom_mcp, path: "."}], force: true)'
 
       - name: Check for compile-time dependency cycles
         run: mix xref graph --format cycles --label compile-connected --fail-above 0
