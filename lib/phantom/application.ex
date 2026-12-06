@@ -21,10 +21,11 @@ defmodule Phantom.Application do
     )
   end
 
-  # Group starts first, for SessionMeta and Event.Buffer to join, and stops
-  # last. Handoff stops first, while Group and the deliveries are still running.
+  # Group starts first, for SessionMeta, Event.Buffer and Phantom.Tracker to
+  # join, and stops last. Handoff stops first, while Group and the deliveries
+  # are still running.
   if Code.ensure_loaded?(Group) do
-    defp group, do: [{Group, name: Phantom.Group}]
+    defp group, do: [{Group, name: Phantom.Group}, Phantom.Tracker.Relay]
 
     defp webhook_deliveries do
       [

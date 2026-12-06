@@ -109,14 +109,7 @@ defmodule Phantom.A2A.BridgeConformanceTest do
              rpc("/tools", "SendMessage", %{"message" => message})
   end
 
-  test "without Phantom.Tracker, a stream can't follow an unfinished MCP task" do
-    params = %{"message" => data_message(%{"tool" => "working"})}
-
-    assert %{"error" => %{"code" => -32004}} = rpc("/tools", "SendStreamingMessage", params)
-    assert %{"error" => %{"code" => -32004}} = rpc("/tools", "SubscribeToTask", %{"id" => "w1"})
-  end
-
-  test "without Phantom.Tracker, SendMessage still answers at the deadline" do
+  test "SendMessage answers at the deadline while an MCP task works" do
     params = %{"message" => data_message(%{"tool" => "working"})}
 
     assert %{"result" => %{"task" => %{"status" => %{"state" => "TASK_STATE_WORKING"}}}} =

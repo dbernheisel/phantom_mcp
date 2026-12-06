@@ -37,9 +37,9 @@ defmodule Phantom.Test do
 
   ## PubSub
 
-  PubSub-driven features (`Phantom.Tracker`, resource subscriptions,
-  list-changed notifications across nodes) are opt-in. Pass `:pubsub`
-  to `start/1` to enable them:
+  `Phantom.Tracker` runs on Group, which Phantom starts when `:group` is a
+  dependency. Session metadata and events still replicate over PubSub, so
+  pass `:pubsub` to `start/1` to share them across nodes:
 
       Phantom.Test.start(router: MyApp.MCP.Router, pubsub: MyApp.PubSub)
 
@@ -81,13 +81,12 @@ defmodule Phantom.Test do
   end
 
   @doc """
-  Register the router with `Phantom.Cache` and, optionally, start
-  `Phantom.Tracker` against the given `:pubsub`.
+  Register the router with `Phantom.Cache` and, optionally, replicate
+  session metadata and events over the given `:pubsub`.
 
   Options:
     * `:router` - required. The MCP router module.
-    * `:pubsub` - optional. Phoenix.PubSub server name. If supplied,
-      ensures `Phantom.Tracker` is running and bound to it.
+    * `:pubsub` - optional. Phoenix.PubSub server name.
   """
   @spec start(keyword()) :: :ok
   def start(opts) do
@@ -99,8 +98,7 @@ defmodule Phantom.Test do
         :ok
 
       pubsub ->
-        ensure_tracker_started!(pubsub)
-        :ok
+        listen!(pubsub)
     end
   end
 
@@ -116,7 +114,9 @@ defmodule Phantom.Test do
       `Phantom.Session.put_principal/2` sets it
     * `:allowed_tools` / `:allowed_prompts` / `:allowed_resource_templates`
       - allow-lists, like in `c:Phantom.Router.connect/2`.
-    * `:pubsub` - attach a pubsub server to the session.
+    * `:pubsub` - attach a pubsub server to the session. When Group is
+      loaded, the session then finds its streams through `Phantom.Tracker`,
+      as an HTTP session does.
     * `:client_capabilities` - override the default capabilities map.
       Defaults to `%{elicitation: %{"url" => %{}}, sampling: %{}, roots: %{}}`
       so both form-mode and url-mode elicitation are supported in tests.
@@ -134,6 +134,7 @@ defmodule Phantom.Test do
       Session.new(opts[:id],
         router: router,
         pubsub: opts[:pubsub],
+        tracked: not is_nil(opts[:pubsub]) and Phantom.Tracker.available?(),
         assigns: opts[:assigns] || %{},
         principal: opts[:principal],
         allowed_tools: opts[:allowed_tools],
@@ -475,8 +476,8 @@ defmodule Phantom.Test do
     }
 
     # This process stands in for the session stream, so it receives what is
-    # sent to the session through PubSub.
-    Phantom.Tracker.subscribe_session(session.pubsub, session.id)
+    # sent to the session.
+    Phantom.Tracker.subscribe_session(session.id)
 
     try do
       result = session.router.dispatch_method([method, params, request, session])
@@ -676,25 +677,10 @@ defmodule Phantom.Test do
     end
   end
 
-  # `Phantom.Tracker.start_link/1` returns the literal `:error` when
-  # `phoenix_pubsub` isn't loaded (its compile-time fallback). Dialyzer
-  # only sees the loaded branch's spec in this build, so it flags the
-  # `:error` clause as unreachable — but it's reachable in environments
-  # without `phoenix_pubsub`.
-  @dialyzer {:no_match, ensure_tracker_started!: 1}
-  @dialyzer {:no_unused, raise_no_pubsub: 0}
-  defp ensure_tracker_started!(pubsub) do
-    case Process.whereis(Phantom.Tracker) do
-      nil ->
-        case Phantom.Tracker.start_link(name: Phantom.Tracker, pubsub_server: pubsub) do
-          {:ok, _} -> :ok
-          {:error, {:already_started, _}} -> :ok
-          :error -> raise_no_pubsub()
-        end
-
-      _pid ->
-        :ok
-    end
+  defp listen!(pubsub) do
+    if not Code.ensure_loaded?(Phoenix.PubSub), do: raise_no_pubsub()
+    :ignore = Phantom.Tracker.start_link(pubsub_server: pubsub)
+    :ok
   end
 
   defp raise_no_pubsub do

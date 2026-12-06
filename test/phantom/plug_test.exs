@@ -346,12 +346,12 @@ defmodule Phantom.PlugTest do
 
   describe "stateless cancellation scope" do
     test "only the same principal reaches a listen stream" do
-      :ok = Phantom.Tracker.subscribe_listen(Test.PubSub, "alice", "listen:0")
+      :ok = Phantom.Tracker.subscribe_listen("alice", "listen:0")
 
-      Phantom.Tracker.cast_listen(Test.PubSub, "bob", "listen:0", :finish)
+      Phantom.Tracker.cast_listen("bob", "listen:0", :finish)
       refute_receive {:"$gen_cast", :finish}, 100
 
-      Phantom.Tracker.cast_listen(Test.PubSub, "alice", "listen:0", :finish)
+      Phantom.Tracker.cast_listen("alice", "listen:0", :finish)
       assert_receive {:"$gen_cast", :finish}
     end
   end
@@ -787,18 +787,13 @@ defmodule Phantom.PlugTest do
       assert_sse_connected()
     end
 
-    test "GET request returns error" do
+    test "GET request opens a stream without a PubSub" do
       :get
       |> conn("/mcp")
       |> put_req_header("accept", "text/event-stream")
       |> call(pubsub: nil)
 
-      assert_receive {:conn, conn}
-      assert conn.status == 405
-      error = JSON.decode!(conn.resp_body)
-
-      assert error["error"]["code"] == -32601
-      assert error["error"]["message"] == "SSE not supported"
+      assert_sse_connected()
     end
 
     test "GET request tracks connection in Tracker" do
@@ -1256,8 +1251,7 @@ defmodule Phantom.PlugTest do
       request_sse_stream(session_id: session_id)
       assert_sse_connected()
 
-      [{_key, %{pid: stream_pid}}] =
-        Phoenix.Tracker.get_by_key(Phantom.Tracker, "phantom:sessions", session_id)
+      [{_key, %{pid: stream_pid}}] = Phantom.Tracker.list_session_streams(session_id)
 
       Process.unlink(stream_pid)
       Process.exit(stream_pid, :kill)

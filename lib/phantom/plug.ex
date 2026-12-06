@@ -220,6 +220,7 @@ defmodule Phantom.Plug do
     session =
       Session.new(session_id,
         pubsub: opts.pubsub,
+        tracked: Phantom.Tracker.available?(),
         transport_pid: conn.owner,
         pid: self(),
         router: router
@@ -504,7 +505,7 @@ defmodule Phantom.Plug do
   end
 
   defp dispatch(%Plug.Conn{method: "GET"} = conn, opts) do
-    if opts.pubsub do
+    if Phantom.Tracker.available?() do
       conn = maybe_track_session_stream(conn)
 
       conn
@@ -577,8 +578,8 @@ defmodule Phantom.Plug do
 
   defp dispatch(%Plug.Conn{method: "DELETE"} = conn, _opts) do
     session = conn.private.phantom.session
-    Phantom.Tracker.cast_session(session.pubsub, session.id, :finish)
-    Phantom.Tracker.untrack_session(session.id)
+    # Each stream stops tracking the session as it finishes.
+    Phantom.Tracker.cast_session(session.id, :finish)
     Phantom.SessionMeta.delete(session.id)
 
     conn =
@@ -1183,7 +1184,7 @@ defmodule Phantom.Plug do
       :exit, :shutdown -> final_conn(conn)
       :exit, {:shutdown, _} -> final_conn(conn)
     after
-      untrack(opts)
+      Phantom.Tracker.untrack(self())
 
       # Bandit re-uses the same process for new requests,
       # therefore we need to unregister manually and clear
@@ -1199,12 +1200,6 @@ defmodule Phantom.Plug do
       {:phantom_final_conn, final} -> final
     after
       0 -> conn
-    end
-  end
-
-  defp untrack(opts) do
-    if opts.pubsub do
-      Phantom.Tracker.untrack(self())
     end
   end
 
@@ -1408,7 +1403,7 @@ defmodule Phantom.Plug do
   # `Phantom.Session.notify_progress/4` reaches the request through this topic.
   defp subscribe_request(session, %Request{id: id, method: method})
        when method in @dedupable_methods and not is_nil(id),
-       do: Phantom.Tracker.subscribe_request(session.pubsub, session.id, id)
+       do: Phantom.Tracker.subscribe_request(session.id, id)
 
   defp subscribe_request(_session, _request), do: :ok
 
@@ -1449,7 +1444,7 @@ defmodule Phantom.Plug do
     |> Enum.each(fn {_key, %{pid: pid}} -> GenServer.cast(pid, :replaced) end)
 
     Phantom.Tracker.track_session(self(), session.id, %{})
-    Phantom.Tracker.subscribe_session(session.pubsub, session.id)
+    Phantom.Tracker.subscribe_session(session.id)
 
     put_in(conn.private.phantom.session, session)
   end

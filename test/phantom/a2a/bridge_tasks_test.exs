@@ -356,14 +356,14 @@ defmodule Phantom.A2A.BridgeTasksTest do
                %{"statusUpdate" => %{"status" => %{"state" => "TASK_STATE_COMPLETED"}}}
              ] = events(finishing_slow_export(fn -> rpc("SubscribeToTask", %{"id" => id}) end))
 
-      assert [] = Phantom.Tracker.list_task_listeners()
+      refute Enum.any?(Phantom.Tracker.list_task_listeners(), &match?({^id, _}, &1))
     end
 
     test "a missing task leaves nothing listening" do
       assert %{"error" => %{"code" => -32001}} =
                JSON.decode!(rpc("SubscribeToTask", %{"id" => "nope"}).resp_body)
 
-      assert [] = Phantom.Tracker.list_task_listeners()
+      refute Enum.any?(Phantom.Tracker.list_task_listeners(), &match?({"nope", _}, &1))
     end
   end
 end

@@ -1367,13 +1367,9 @@ defmodule Phantom.A2A.Plug do
 
   # Listen for `Phantom.Tracker.notify_task_updated/1` on an MCP task.
   defp follow_mcp(task_id, %{refetch: refetch}) when is_function(refetch) do
-    case Phantom.Tracker.subscribe_task(task_id) do
-      {:error, reason} when reason in [:tracker_not_in_supervision_tree, :not_available] ->
-        :unavailable
-
-      _tracked ->
-        :ok
-    end
+    if Phantom.Tracker.available?(),
+      do: Phantom.Tracker.subscribe_task(task_id),
+      else: :unavailable
   end
 
   defp follow_mcp(_task_id, _opts), do: :ok
