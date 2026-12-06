@@ -12,11 +12,8 @@ defmodule Phantom.SessionMeta do
 
   @available Code.ensure_loaded?(Group)
   @table __MODULE__
-  @group Phantom.Group
-  @members "phantom/session-meta"
   @ttl :timer.hours(24)
   @sweep_interval :timer.minutes(1)
-  @rejoin_interval :timer.seconds(1)
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -59,7 +56,7 @@ defmodule Phantom.SessionMeta do
 
   @impl GenServer
   def handle_continue(:join, state) do
-    if not join(), do: Process.send_after(self(), :join, @rejoin_interval)
+    join()
     {:noreply, state}
   end
 
@@ -95,23 +92,29 @@ defmodule Phantom.SessionMeta do
   defp now, do: System.monotonic_time(:millisecond)
 
   if @available do
+    @group Phantom.Group
+    @members "phantom/session-meta"
+    @rejoin_interval :timer.seconds(1)
+
     defp join do
       with {:ok, _pid, _ref} <- Group.monitor_generation(@group),
            :ok <- Group.join(@group, @members) do
-        true
+        :ok
       else
-        _ -> false
+        _ -> retry_join()
       end
     catch
-      :exit, _reason -> false
+      :exit, _reason -> retry_join()
     end
+
+    defp retry_join, do: Process.send_after(self(), :join, @rejoin_interval)
 
     defp dispatch(message) do
       if table?(), do: Group.dispatch(@group, @members, {__MODULE__, node(), message})
       :ok
     end
   else
-    defp join, do: true
+    defp join, do: :ok
     defp dispatch(_message), do: :ok
   end
 end
