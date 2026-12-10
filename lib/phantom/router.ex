@@ -427,12 +427,12 @@ defmodule Phantom.Router do
 
       For example:
 
-         iex> MyApp.MCPRouter.resource_uri(session, :my_resource, id: 4)
-         {:ok, "myapp:///foo/bar/4"}
+          iex> MyApp.MCPRouter.resource_uri(session, :my_resource, id: 4)
+          {:ok, "myapp:///foo/bar/4"}
 
-         # Without the session, it cannot account for authorized resources
-         iex> MyApp.MCPRouter.resource_uri(:my_resource, id: 4)
-         {:ok, "myapp:///foo/bar/4"}
+          # Without the session, it cannot account for authorized resources
+          iex> MyApp.MCPRouter.resource_uri(:my_resource, id: 4)
+          {:ok, "myapp:///foo/bar/4"}
       """
       def resource_uri(name) when is_atom(name), do: resource_uri(nil, name, [])
 
@@ -457,12 +457,12 @@ defmodule Phantom.Router do
 
       For example:
 
-         iex> MyApp.MCPRouter.resource_for(session, :my_resource, id: 4)
-         {:ok, "myapp:///foo/bar/4", %Phantom.ResourceTemplate{}}
+          iex> MyApp.MCPRouter.resource_for(session, :my_resource, id: 4)
+          {:ok, "myapp:///foo/bar/4", %Phantom.ResourceTemplate{}}
 
-         # Without the session, it cannot account for authorized resources
-         iex> MyApp.MCPRouter.resource_for(:my_resource, id: 4)
-         {:ok, "myapp:///foo/bar/4", %Phantom.ResourceTemplate{}}
+          # Without the session, it cannot account for authorized resources
+          iex> MyApp.MCPRouter.resource_for(:my_resource, id: 4)
+          {:ok, "myapp:///foo/bar/4", %Phantom.ResourceTemplate{}}
       """
       def resource_for(name) when is_atom(name), do: resource_for(nil, name, [])
 
@@ -497,24 +497,24 @@ defmodule Phantom.Router do
 
       For example:
 
-         iex> MyApp.MCPRouter.read_resource(session, :my_resource, id: 4)
-         {:ok, "myapp:///resources/4", %{
-           blob: "abc123"
-           uri: "myapp:///resources/4",
-           mimeType: "audio/wav",
-           name: "Some audio",
-           title: "Super audio"
-         }}
+          iex> MyApp.MCPRouter.read_resource(session, :my_resource, id: 4)
+          {:ok, "myapp:///resources/4", %{
+            blob: "abc123",
+            uri: "myapp:///resources/4",
+            mimeType: "audio/wav",
+            name: "Some audio",
+            title: "Super audio"
+          }}
 
-         # Without the session, it cannot account for authorized resources
-         iex> MyApp.MCPRouter.read_resource(:my_resource, id: 4)
-         {:ok, "myapp:///resources/4", %{
-           blob: "abc123"
-           uri: "myapp:///resources/4",
-           mimeType: "audio/wav",
-           name: "Some audio",
-           title: "Super audio"
-         }}
+          # Without the session, it cannot account for authorized resources
+          iex> MyApp.MCPRouter.read_resource(:my_resource, id: 4)
+          {:ok, "myapp:///resources/4", %{
+            blob: "abc123",
+            uri: "myapp:///resources/4",
+            mimeType: "audio/wav",
+            name: "Some audio",
+            title: "Super audio"
+          }}
       """
       def read_resource(name) when is_atom(name), do: read_resource(nil, name, [])
 
