@@ -220,7 +220,7 @@ defmodule Phantom.Plug do
     session =
       Session.new(session_id,
         pubsub: opts.pubsub,
-        tracked: Phantom.Tracker.available?(),
+        tracked: true,
         transport_pid: conn.owner,
         pid: self(),
         router: router
@@ -505,21 +505,15 @@ defmodule Phantom.Plug do
   end
 
   defp dispatch(%Plug.Conn{method: "GET"} = conn, opts) do
-    if Phantom.Tracker.available?() do
-      conn = maybe_track_session_stream(conn)
+    conn = maybe_track_session_stream(conn)
 
-      conn
-      |> put_resp_header("mcp-session-id", conn.private.phantom.session.id)
-      |> put_resp_header("cache-control", "no-cache, no-transform")
-      |> put_resp_content_type("text/event-stream")
-      |> put_resp_header("x-accel-buffering", "no")
-      |> send_chunked(200)
-      |> stream_loop(opts)
-    else
-      conn
-      |> put_status(405)
-      |> json_error(Request.error(Request.not_found("SSE not supported")))
-    end
+    conn
+    |> put_resp_header("mcp-session-id", conn.private.phantom.session.id)
+    |> put_resp_header("cache-control", "no-cache, no-transform")
+    |> put_resp_content_type("text/event-stream")
+    |> put_resp_header("x-accel-buffering", "no")
+    |> send_chunked(200)
+    |> stream_loop(opts)
   end
 
   # JSON-RPC response POST (e.g. elicitation response) → 202 Accepted per MCP spec §4

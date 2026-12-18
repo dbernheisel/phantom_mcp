@@ -182,6 +182,10 @@ defmodule Phantom.Stdio do
 
     configure_logger(Keyword.get(opts, :log, :stderr))
 
+    # An escript built with `app: nil` starts no applications, and
+    # Phantom.Tracker needs Group running.
+    {:ok, _} = Application.ensure_all_started(:phantom_mcp)
+
     if not Cache.initialized?(router), do: Cache.register(router)
 
     Phantom.Tracker.update_session_meta(nil, %{stdio_output: output})

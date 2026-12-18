@@ -37,11 +37,11 @@ defmodule Phantom.Test do
 
   ## PubSub
 
-  `Phantom.Tracker` runs on Group, which Phantom starts when `:group` is a
-  dependency. Session metadata and events still replicate over PubSub, so
-  pass `:pubsub` to `start/1` to share them across nodes:
+  `Phantom.Tracker` runs on Group, which Phantom starts. Pass `:pubsub` to
+  `build_session/2` for a session that finds its streams through
+  `Phantom.Tracker`, as an HTTP session does:
 
-      Phantom.Test.start(router: MyApp.MCP.Router, pubsub: MyApp.PubSub)
+      Phantom.Test.build_session(MyApp.MCP.Router, pubsub: MyApp.PubSub)
 
   Side-channel assertions (`assert_progress_seen/1`, `assert_client_log_seen/1`)
   work without PubSub: they read messages cast directly to the test process.
@@ -81,12 +81,12 @@ defmodule Phantom.Test do
   end
 
   @doc """
-  Register the router with `Phantom.Cache` and, optionally, replicate
-  session metadata and events over the given `:pubsub`.
+  Register the router with `Phantom.Cache`.
 
   Options:
     * `:router` - required. The MCP router module.
-    * `:pubsub` - optional. Phoenix.PubSub server name.
+    * `:pubsub` - optional. Phoenix.PubSub server name. Raises when
+      `:phoenix_pubsub` isn't loaded; Phantom doesn't use it otherwise.
   """
   @spec start(keyword()) :: :ok
   def start(opts) do
@@ -114,9 +114,8 @@ defmodule Phantom.Test do
       `Phantom.Session.put_principal/2` sets it
     * `:allowed_tools` / `:allowed_prompts` / `:allowed_resource_templates`
       - allow-lists, like in `c:Phantom.Router.connect/2`.
-    * `:pubsub` - attach a pubsub server to the session. When Group is
-      loaded, the session then finds its streams through `Phantom.Tracker`,
-      as an HTTP session does.
+    * `:pubsub` - attach a pubsub server to the session. The session then
+      finds its streams through `Phantom.Tracker`, as an HTTP session does.
     * `:client_capabilities` - override the default capabilities map.
       Defaults to `%{elicitation: %{"url" => %{}}, sampling: %{}, roots: %{}}`
       so both form-mode and url-mode elicitation are supported in tests.
@@ -134,7 +133,7 @@ defmodule Phantom.Test do
       Session.new(opts[:id],
         router: router,
         pubsub: opts[:pubsub],
-        tracked: not is_nil(opts[:pubsub]) and Phantom.Tracker.available?(),
+        tracked: not is_nil(opts[:pubsub]),
         assigns: opts[:assigns] || %{},
         principal: opts[:principal],
         allowed_tools: opts[:allowed_tools],

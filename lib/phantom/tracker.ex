@@ -3,8 +3,8 @@ defmodule Phantom.Tracker do
   Track open streams so that notifications and requests can be sent to clients.
 
   Phantom.Tracker runs on [Group](https://hex.pm/packages/group), which
-  Phantom's application starts as `Phantom.Group` when `:group` is a
-  dependency. Nodes connected by Erlang distribution share what it tracks.
+  Phantom's application starts as `Phantom.Group`. Nodes connected by Erlang
+  distribution share what it tracks.
 
   For example, a request may need to elicit more input from the client, so the
   first request stream will remain open, and the notification stream will send
@@ -18,11 +18,12 @@ defmodule Phantom.Tracker do
   See the [Deployment](deployment.md#persistent-streams) guide for more information.
   """
 
-  @available Code.ensure_loaded?(Group)
   @joined {__MODULE__, :joined}
+  @group Phantom.Group
 
-  @doc "Whether Group is loaded, so streams can be tracked."
-  def available?, do: Code.ensure_loaded?(Group)
+  @doc false
+  # Streams are always tracked now that Group is a dependency.
+  def available?, do: true
 
   @doc false
   def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}}
@@ -149,38 +150,34 @@ defmodule Phantom.Tracker do
   @doc false
   def call_session(session_id, message, timeout \\ 5_000)
 
-  if @available do
-    def call_session(session_id, message, timeout) do
-      # A `:reply` alias accepts only the first reply, should more than one
-      # stream answer.
-      reply_to = Process.alias([:reply])
-      call = {:"$gen_call", {reply_to, reply_to}, message}
-      deadline = System.monotonic_time(:millisecond) + timeout
-      await_session_reply(group("session", session_id), call, reply_to, deadline, 50)
-    end
+  def call_session(session_id, message, timeout) do
+    # A `:reply` alias accepts only the first reply, should more than one
+    # stream answer.
+    reply_to = Process.alias([:reply])
+    call = {:"$gen_call", {reply_to, reply_to}, message}
+    deadline = System.monotonic_time(:millisecond) + timeout
+    await_session_reply(group("session", session_id), call, reply_to, deadline, 50)
+  end
 
-    # A client may send a request before its GET stream subscribes, and a
-    # dispatch reaches only current members, so the call repeats.
-    defp await_session_reply(group, call, reply_to, deadline, interval) do
-      dispatch(group, call)
-      remaining = deadline - System.monotonic_time(:millisecond)
+  # A client may send a request before its GET stream subscribes, and a
+  # dispatch reaches only current members, so the call repeats.
+  defp await_session_reply(group, call, reply_to, deadline, interval) do
+    dispatch(group, call)
+    remaining = deadline - System.monotonic_time(:millisecond)
 
-      receive do
-        {^reply_to, reply} -> reply
-      after
-        max(min(interval, remaining), 0) ->
-          if remaining > interval,
-            do: await_session_reply(group, call, reply_to, deadline, interval * 2),
-            else: give_up(reply_to)
-      end
+    receive do
+      {^reply_to, reply} -> reply
+    after
+      max(min(interval, remaining), 0) ->
+        if remaining > interval,
+          do: await_session_reply(group, call, reply_to, deadline, interval * 2),
+          else: give_up(reply_to)
     end
+  end
 
-    defp give_up(reply_to) do
-      Process.unalias(reply_to)
-      :error
-    end
-  else
-    def call_session(_session_id, _message, _timeout), do: :error
+  defp give_up(reply_to) do
+    Process.unalias(reply_to)
+    :error
   end
 
   @doc false
@@ -384,22 +381,13 @@ defmodule Phantom.Tracker do
     end
   end
 
-  if @available do
-    @group Phantom.Group
+  defp join_group(group, meta), do: Group.join(@group, group, meta)
 
-    defp join_group(group, meta), do: Group.join(@group, group, meta)
-
-    defp leave_group(group) do
-      Group.leave(@group, group)
-      :ok
-    end
-
-    defp members(group), do: Group.members(@group, group)
-    defp dispatch(group, message), do: Phantom.Tracker.Relay.dispatch(group, message)
-  else
-    defp join_group(_group, _meta), do: :ok
-    defp leave_group(_group), do: :ok
-    defp members(_group), do: []
-    defp dispatch(_group, _message), do: :ok
+  defp leave_group(group) do
+    Group.leave(@group, group)
+    :ok
   end
+
+  defp members(group), do: Group.members(@group, group)
+  defp dispatch(group, message), do: Phantom.Tracker.Relay.dispatch(group, message)
 end

@@ -10,14 +10,16 @@
   [Runtime Tools](guides/runtime_tools.md) guide.
 - Fix: `tool :name, Handler` with a handler module and no options or `do`
   block raised `must provide a module or function handler`.
-- **Breaking** Phantom requires Elixir 1.19 or later, which the optional
-  `:group` dependency requires.
-- **Breaking** In a cluster, what a client declares in `initialize` reaches
-  the other nodes through the optional `{:group, "~> 0.3.2"}` dependency
-  instead of `Phantom.Tracker`'s PubSub. Without Group, a request on another
-  node no longer sees the client's capabilities, such as elicitation. Group
-  uses Erlang distribution, so nodes that cluster only through a PubSub
-  adapter such as Redis must also connect with Erlang distribution.
+- **Breaking** Phantom depends on [Group](https://hex.pm/packages/group)
+  and requires Elixir 1.19 or later, which Group requires.
+- **Breaking** `Phantom.Tracker` runs on Group instead of `Phoenix.Tracker`,
+  and what a client declares in `initialize` reaches the other nodes through
+  Group instead of PubSub. GET streams, resource subscriptions and list-change
+  notices no longer need `pubsub:` or a `Phantom.Tracker` child; both are
+  still accepted and do nothing. Group uses Erlang distribution, so nodes that
+  cluster only through a PubSub adapter such as Redis must also connect with
+  Erlang distribution. `Phantom.Stdio` starts Phantom's application, for
+  escripts built with `app: nil`.
 - **Breaking** Set a session's principal with `Phantom.Session.put_principal/2`
   instead of `session.assigns[:request_state_principal]`. `requestState` and
   `subscriptions/listen` read it from `session.principal`.
@@ -49,9 +51,8 @@
   receive them with `events/poll`, `events/stream`, or webhooks
   (`events/subscribe`). Webhooks are signed under Standard Webhooks, verified
   with a challenge before the first delivery, retried per event, and sent
-  through `Phantom.Webhook`. Webhooks require the optional
-  `{:group, "~> 0.3.2"}` dependency, which delivers each subscription from
-  one node and moves it to another node when that node stops or disappears.
+  through `Phantom.Webhook`. Group delivers each subscription from one node
+  and moves it to another node when that node stops or disappears.
   Subscriptions are kept in memory, or across restarts of the whole cluster
   with `Phantom.Event.Webhook.DETSStore` or your own
   `Phantom.Event.Webhook.Store`. `Phantom.Cache.add_event/2` and

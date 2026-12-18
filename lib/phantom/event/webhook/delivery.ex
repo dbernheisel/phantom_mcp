@@ -29,8 +29,6 @@ defmodule Phantom.Event.Webhook.Delivery do
 
   use GenServer, restart: :transient
 
-  @compile {:no_warn_undefined, Group}
-
   alias Phantom.Event
   alias Phantom.Event.Buffer
   alias Phantom.Event.Webhook

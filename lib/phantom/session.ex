@@ -632,11 +632,12 @@ defmodule Phantom.Session do
   """
   @spec progress_ref(t()) :: map() | nil
   def progress_ref(%__MODULE__{request: %Request{id: request_id}} = session) do
-    with true <- Phantom.Tracker.available?(),
-         token when not is_nil(token) <- progress_token(session) do
-      %{"session_id" => session.id, "request_id" => request_id, "progress_token" => token}
-    else
-      _ -> nil
+    case progress_token(session) do
+      nil ->
+        nil
+
+      token ->
+        %{"session_id" => session.id, "request_id" => request_id, "progress_token" => token}
     end
   end
 

@@ -25,9 +25,6 @@ defmodule Phantom.Event.Buffer do
 
   use GenServer
 
-  @compile {:no_warn_undefined, Group}
-
-  @available Code.ensure_loaded?(Group)
   @table __MODULE__
   @counts Module.concat(__MODULE__, Counts)
   @registry Phantom.Event.Registry
@@ -227,29 +224,24 @@ defmodule Phantom.Event.Buffer do
     end)
   end
 
-  if @available do
-    @group Phantom.Group
-    @members "phantom/events"
-    @rejoin_interval to_timeout(second: 1)
+  @group Phantom.Group
+  @members "phantom/events"
+  @rejoin_interval to_timeout(second: 1)
 
-    defp join do
-      with {:ok, _pid, _ref} <- Group.monitor_generation(@group),
-           :ok <- Group.join(@group, @members) do
-        :ok
-      else
-        _ -> retry_join()
-      end
-    catch
-      :exit, _reason -> retry_join()
+  defp join do
+    with {:ok, _pid, _ref} <- Group.monitor_generation(@group),
+         :ok <- Group.join(@group, @members) do
+      :ok
+    else
+      _ -> retry_join()
     end
-
-    defp retry_join, do: Process.send_after(self(), :join, @rejoin_interval)
-
-    # While this node is out of the group, other nodes miss what is sent, but
-    # this node's buffer keeps the event.
-    defp dispatch(message), do: Group.dispatch(@group, @members, {__MODULE__, node(), message})
-  else
-    defp join, do: :ok
-    defp dispatch(_message), do: :ok
+  catch
+    :exit, _reason -> retry_join()
   end
+
+  defp retry_join, do: Process.send_after(self(), :join, @rejoin_interval)
+
+  # While this node is out of the group, other nodes miss what is sent, but
+  # this node's buffer keeps the event.
+  defp dispatch(message), do: Group.dispatch(@group, @members, {__MODULE__, node(), message})
 end

@@ -7,9 +7,9 @@ defmodule Phantom.Event.Webhook do
   client's secret under [Standard Webhooks](https://www.standardwebhooks.com),
   so any Standard Webhooks library verifies it. Every POST goes through
   `Phantom.Webhook`, which refuses private addresses and doesn't follow
-  redirects, and needs the optional `:mint` dependency. Webhooks also need
-  the optional `:group` dependency, which keeps one delivery per subscription
-  across the cluster and moves it to another node when its node stops.
+  redirects, and needs the optional `:mint` dependency. Group keeps one
+  delivery per subscription across the cluster and moves it to another node
+  when its node stops.
 
   Webhook delivery needs an authenticated principal: set one with
   `Phantom.Session.put_principal/2` in `c:Phantom.Router.connect/2`. Callers
@@ -115,10 +115,6 @@ defmodule Phantom.Event.Webhook do
   @doc false
   def subscribe(%Event{} = event, args, params, opts, %Session{} = session) do
     router = session.router
-
-    if not Code.ensure_loaded?(Group) do
-      raise "Phantom.Event.Webhook requires the :group dependency: {:group, \"~> 0.3.2\"}"
-    end
 
     with :ok <- require_principal(session),
          {:ok, url, secret} <- delivery(router, params["delivery"]),
