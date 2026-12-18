@@ -53,6 +53,15 @@ Phantom sends these notifications:
 - `notifications/resources/updated` when you call
   `Phantom.Tracker.notify_resources_updated/1` for subscribed resources.
 
+## JSON-RPC batches
+
+MCP `2025-06-18` removed JSON-RPC batching. Over Streamable HTTP, Phantom
+accepts a batch only from a client on `2024-11-05` or `2025-03-26`, or one
+that sends no `MCP-Protocol-Version` header, which the spec takes to be
+`2025-03-26`. A batch from a client on a later version gets
+`400 Bad Request`. A batch of only notifications and responses gets
+`202 Accepted` with no body. Over stdio, Phantom does not accept batches.
+
 ## Extensions
 
 - [Tasks](tasks.md): `tasks/get`, `tasks/update`, and `tasks/cancel` under

@@ -139,6 +139,9 @@ defmodule Phantom.Plug do
     -32022 => 400
   }
 
+  # Protocol versions that allow JSON-RPC batches. 2025-06-18 removed them.
+  @batch_protocols ~w[2024-11-05 2025-03-26]
+
   import Plug.Conn
 
   alias Phantom.Cache
@@ -363,6 +366,11 @@ defmodule Phantom.Plug do
         |> put_status(400)
         |> request_error(Request.parse_error("No requests"))
 
+      legacy_batch_not_supported?(conn) ->
+        conn
+        |> put_status(400)
+        |> request_error(Request.invalid("Batch requests are not supported"))
+
       true ->
         conn
     end
@@ -372,6 +380,19 @@ defmodule Phantom.Plug do
     do:
       (is_map_key(params, "result") or is_map_key(params, "error")) and
         not is_map_key(params, "method")
+
+  defp notification?(params),
+    do: is_map_key(params, "method") and not is_map_key(params, "id")
+
+  # MCP 2025-06-18 removed JSON-RPC batching. A client that sends no
+  # MCP-Protocol-Version header is taken to be on 2025-03-26, which allows
+  # batches. 2026-07-28 batches are rejected by `validate_protocol_request/1`.
+  defp legacy_batch_not_supported?(%Plug.Conn{body_params: %{"_json" => _}} = conn) do
+    version = mcp_header(conn, "mcp-protocol-version")
+    version in Request.legacy_protocols() and version not in @batch_protocols
+  end
+
+  defp legacy_batch_not_supported?(_conn), do: false
 
   # Clients before 2025-06-18 do not send the header, so its absence is allowed.
   # `validate_protocol_request/1` checks the version of a 2026-07-28 request.
@@ -540,24 +561,19 @@ defmodule Phantom.Plug do
     end
   end
 
-  defp dispatch(%Plug.Conn{body_params: params, method: "POST"} = conn, opts)
-       when is_map(params) or is_map_key(params, "_json") do
-    case validate_routing_headers(conn, params) do
-      :ok ->
-        session = conn.private.phantom.session
-
-        conn
-        |> maybe_put_session_header(params, session.id)
-        |> put_resp_header("cache-control", "no-cache")
-        |> put_resp_content_type("text/event-stream")
-        |> put_resp_header("x-accel-buffering", "no")
-        |> start_stream()
-        |> stream_loop(opts)
-
-      {:error, error, id} ->
-        protocol_error(conn, id, error)
+  # A batch of only notifications and responses → 202 Accepted (MCP 2025-03-26)
+  defp dispatch(%Plug.Conn{body_params: %{"_json" => batch}, method: "POST"} = conn, opts)
+       when is_list(batch) do
+    if Enum.all?(batch, &(is_map(&1) and (notification?(&1) or client_response?(&1)))) do
+      dispatch_without_response(conn, batch)
+    else
+      dispatch_stream(conn, conn.body_params, opts)
     end
   end
+
+  defp dispatch(%Plug.Conn{body_params: params, method: "POST"} = conn, opts)
+       when is_map(params),
+       do: dispatch_stream(conn, params, opts)
 
   defp dispatch(%Plug.Conn{method: "DELETE"} = conn, _opts) do
     session = conn.private.phantom.session
@@ -595,6 +611,51 @@ defmodule Phantom.Plug do
         Request.not_found("Method not allowed. Use POST for JSON-RPC or GET for SSE.")
       )
     )
+  end
+
+  defp dispatch_stream(conn, params, opts) do
+    case validate_routing_headers(conn, params) do
+      :ok ->
+        session = conn.private.phantom.session
+
+        conn
+        |> maybe_put_session_header(params, session.id)
+        |> put_resp_header("cache-control", "no-cache")
+        |> put_resp_content_type("text/event-stream")
+        |> put_resp_header("x-accel-buffering", "no")
+        |> start_stream()
+        |> stream_loop(opts)
+
+      {:error, error, id} ->
+        protocol_error(conn, id, error)
+    end
+  end
+
+  # Every message is built before any is dispatched, so an invalid message
+  # rejects the whole batch.
+  defp dispatch_without_response(conn, batch) do
+    session = conn.private.phantom.session
+
+    batch
+    |> Enum.reduce_while({:ok, []}, fn params, {:ok, requests} ->
+      case Request.build(params) do
+        {:ok, request} -> {:cont, {:ok, [request | requests]}}
+        {:error, _request} -> {:halt, :error}
+      end
+    end)
+    |> case do
+      {:ok, requests} ->
+        for request <- Enum.reverse(requests) do
+          session.router.dispatch_method([request.method, request.params, request, session])
+        end
+
+        conn
+        |> maybe_put_session_header(conn.body_params, session.id)
+        |> send_resp(202, "")
+
+      :error ->
+        protocol_error(conn, nil, Request.invalid())
+    end
   end
 
   # SEP-2243: MCP 2026-07-28 mandates `Mcp-Method` and (where applicable)
