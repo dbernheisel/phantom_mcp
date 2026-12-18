@@ -436,6 +436,51 @@ defmodule Phantom.PlugTest do
       assert_receive {:response, nil, "closed", "finished"}
     end
 
+    test "handles a notification in a batch" do
+      batch = [
+        %{jsonrpc: "2.0", method: "notifications/initialized"},
+        %{jsonrpc: "2.0", method: "ping", id: 1}
+      ]
+
+      :post
+      |> conn("/mcp", JSON.encode!(batch))
+      |> put_req_header("content-type", "application/json")
+      |> call()
+
+      assert_connected(_conn)
+      assert_receive {:response, 1, "message", %{result: %{}}}
+      assert_receive {:response, nil, "closed", "finished"}
+      refute_received {:response, nil, "message", _}
+    end
+
+    test "handles a client response in a batch" do
+      batch = [
+        %{jsonrpc: "2.0", id: "client-response", result: %{}},
+        %{jsonrpc: "2.0", method: "ping", id: 1}
+      ]
+
+      :post
+      |> conn("/mcp", JSON.encode!(batch))
+      |> put_req_header("content-type", "application/json")
+      |> call()
+
+      assert_connected(_conn)
+      assert_receive {:response, 1, "message", %{result: %{}}}
+      assert_receive {:response, nil, "closed", "finished"}
+      refute_received {:response, "client-response", _, _}
+    end
+
+    test "answers a notification method sent with an id" do
+      :post
+      |> conn("/mcp", %{jsonrpc: "2.0", method: "notifications/initialized", id: 1})
+      |> put_req_header("content-type", "application/json")
+      |> call()
+
+      assert_connected(_conn)
+      assert_receive {:response, 1, "message", %{error: %{code: -32603}}}
+      assert_receive {:response, nil, "closed", "finished"}
+    end
+
     test "returns 400 when a response is not valid JSON-RPC" do
       :post
       |> conn("/mcp", %{jsonrpc: "2.0", id: "abc", result: "not a map"})

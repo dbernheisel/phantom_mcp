@@ -11,6 +11,11 @@
 - **Breaking** Set a session's principal with `Phantom.Session.put_principal/2`
   instead of `session.assigns[:request_state_principal]`. `requestState` and
   `subscriptions/listen` read it from `session.principal`.
+- Fix: A JSON-RPC batch that holds a notification or a client response no
+  longer crashes the session with `FunctionClauseError` in
+  `Phantom.Request.normalize_result/3`. Phantom sends nothing back for them,
+  as JSON-RPC requires, and answers the other requests in the batch. A
+  notification method sent with an id gets an internal error response.
 - Fix: Phantom compiles again without the optional `:mint` dependency. In
   0.9.0 `use Phantom.A2A.Agent` raised at compile time without Mint, and
   Phantom's own `Phantom.A2A.Bridge` uses it, so no project could compile

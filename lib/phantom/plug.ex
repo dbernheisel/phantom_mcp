@@ -944,6 +944,20 @@ defmodule Phantom.Plug do
     {put_in(state.session, %{session | requests: requests}), exceptions}
   end
 
+  # The router answers a notification or a client's response with
+  # `{:reply, nil, session}`. JSON-RPC sends nothing back for those, even
+  # inside a batch. A request that has an id still gets a response.
+  defp handle_dispatch_result({:reply, nil, %Session{} = session}, state, request, exceptions) do
+    state = put_in(state.session, session)
+
+    if expects_response?(request) do
+      handle_dispatch_result(nil, state, request, exceptions)
+    else
+      release_in_flight(state.session.id, request)
+      {state, exceptions}
+    end
+  end
+
   defp handle_dispatch_result({:reply, result, %Session{} = session}, state, request, exceptions) do
     result = Request.normalize_result(result, request, session)
     request = Request.result(request, "message", result)
@@ -974,6 +988,11 @@ defmodule Phantom.Plug do
     release_in_flight(state.session.id, request)
     {state, exceptions}
   end
+
+  defp expects_response?(%Request{id: nil}), do: false
+  defp expects_response?(%Request{response: %{}}), do: false
+  defp expects_response?(%Request{error: %{}}), do: false
+  defp expects_response?(%Request{}), do: true
 
   defp cors_preflight(%Plug.Conn{halted: true} = conn, _opts), do: conn
 
