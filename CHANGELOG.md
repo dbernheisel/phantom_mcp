@@ -11,6 +11,12 @@
 - **Breaking** Set a session's principal with `Phantom.Session.put_principal/2`
   instead of `session.assigns[:request_state_principal]`. `requestState` and
   `subscriptions/listen` read it from `session.principal`.
+- **Breaking** A JSON-RPC batch over Streamable HTTP from a client whose
+  `MCP-Protocol-Version` is `2025-06-18` or `2025-11-25` gets
+  `400 Bad Request`, since MCP 2025-06-18 removed batching. Batches without
+  the header, or on `2024-11-05` and `2025-03-26`, are still accepted.
+- Fix: A batch of only notifications and responses gets `202 Accepted` with
+  no body, as MCP 2025-03-26 requires, instead of an SSE stream.
 - Fix: A JSON-RPC batch that holds a notification or a client response no
   longer crashes the session with `FunctionClauseError` in
   `Phantom.Request.normalize_result/3`. Phantom sends nothing back for them,

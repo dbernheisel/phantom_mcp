@@ -295,6 +295,31 @@ defmodule Phantom.PlugTest do
       assert_receive {:conn, %{status: 200}}, 1_000
       refute_received {:response, 77, "message", _}
     end
+
+    test "notifications/cancelled in a batch ends the request it names", context do
+      session_id = to_string(context.test)
+      request_tool("hanging_tool", %{}, session_id: session_id, id: 78)
+      assert_receive {:plug_conn, :sent}, 1_000
+      await_in_flight(session_id, 78)
+
+      :post
+      |> conn(
+        "/mcp",
+        JSON.encode!([
+          %{
+            jsonrpc: "2.0",
+            method: "notifications/cancelled",
+            params: %{requestId: 78, reason: "user cancelled"}
+          }
+        ])
+      )
+      |> put_req_header("content-type", "application/json")
+      |> call(%{session_id: session_id})
+
+      assert_receive {:conn, %{status: 202, resp_body: ""}}, 1_000
+      assert_receive {:conn, %{status: 200}}, 1_000
+      refute_received {:response, 78, "message", _}
+    end
   end
 
   describe "stateless cancellation scope" do
@@ -479,6 +504,67 @@ defmodule Phantom.PlugTest do
       assert_connected(_conn)
       assert_receive {:response, 1, "message", %{error: %{code: -32603}}}
       assert_receive {:response, nil, "closed", "finished"}
+    end
+
+    test "handles batch requests under 2025-03-26" do
+      :post
+      |> conn("/mcp", JSON.encode!([%{jsonrpc: "2.0", method: "ping", id: 1}]))
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("mcp-protocol-version", "2025-03-26")
+      |> call()
+
+      assert_connected(_conn)
+      assert_receive {:response, 1, "message", %{result: %{}}}
+    end
+
+    for version <- ~w[2025-06-18 2025-11-25] do
+      test "rejects batch requests under #{version}" do
+        :post
+        |> conn("/mcp", JSON.encode!([%{jsonrpc: "2.0", method: "ping", id: 1}]))
+        |> put_req_header("content-type", "application/json")
+        |> put_req_header("mcp-protocol-version", unquote(version))
+        |> call()
+
+        assert_receive {:conn, conn}
+        assert conn.status == 400
+
+        error = JSON.decode!(conn.resp_body)
+        assert error["error"]["code"] == -32600
+        assert error["error"]["message"] == "Batch requests are not supported"
+        refute_received {:response, 1, "message", _}
+      end
+    end
+
+    test "accepts a batch of only notifications and responses with 202" do
+      batch = [
+        %{jsonrpc: "2.0", method: "notifications/initialized"},
+        %{jsonrpc: "2.0", id: "client-response", result: %{}}
+      ]
+
+      :post
+      |> conn("/mcp", JSON.encode!(batch))
+      |> put_req_header("content-type", "application/json")
+      |> call()
+
+      assert_receive {:conn, conn}
+      assert conn.status == 202
+      assert conn.resp_body == ""
+    end
+
+    test "returns 400 when a message in a batch of notifications is not valid JSON-RPC" do
+      batch = [
+        %{jsonrpc: "2.0", method: "notifications/initialized"},
+        %{jsonrpc: "2.0", id: "abc", result: "not a map"}
+      ]
+
+      :post
+      |> conn("/mcp", JSON.encode!(batch))
+      |> put_req_header("content-type", "application/json")
+      |> call()
+
+      assert_receive {:conn, conn}
+      assert conn.status == 400
+      assert JSON.decode!(conn.resp_body)["error"]["code"] == -32600
     end
 
     test "returns 400 when a response is not valid JSON-RPC" do
