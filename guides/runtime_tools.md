@@ -69,6 +69,13 @@ Serve the router only on your machine in development, for example with
 
 ## Production
 
+> #### At your own risk {: .error}
+>
+> An agent inspecting production can have severe consequences. Even
+> read-only tools add load to a live node, and what they return reaches the
+> model and whoever reads its output. Mount them in production only if you
+> accept that risk.
+
 In production, mount the read-only runtime tools and let only your staff use
 them. Authorize in `c:Phantom.Router.connect/2`, which runs on every request:
 `Phantom.Session.allow_tools/2` hides the tools a caller may not use and

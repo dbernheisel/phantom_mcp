@@ -601,11 +601,12 @@ defmodule Phantom.Tools.Runtime do
     end
   end
 
+  # Takes <0.123.0> or the inspected #PID<0.123.0>.
   defp parse_pid(ref) do
-    case Regex.run(~r/^(?:#PID)?(<\d+\.\d+\.\d+>)$/, String.trim(ref)) do
-      [_, pid] -> {:ok, :erlang.list_to_pid(String.to_charlist(pid))}
-      nil -> :error
-    end
+    ref = ref |> String.trim() |> String.trim_leading("#PID")
+    {:ok, :erlang.list_to_pid(String.to_charlist(ref))}
+  rescue
+    ArgumentError -> :error
   end
 
   defp existing_name(ref) do
