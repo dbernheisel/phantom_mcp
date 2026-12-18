@@ -928,6 +928,12 @@ defmodule Phantom.Router do
   end
 
   defmacro tool(name, opts_or_handler) do
+    opts_or_handler =
+      case opts_or_handler do
+        {:__aliases__, _, _} -> Macro.expand(opts_or_handler, __CALLER__)
+        other -> other
+      end
+
     {handler, function, opts} =
       cond do
         is_list(opts_or_handler) ->
