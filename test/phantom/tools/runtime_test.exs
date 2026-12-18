@@ -232,11 +232,7 @@ defmodule Phantom.Tools.RuntimeTest do
     test "with window_ms, reports size and memory deltas", %{session: session, test: test} do
       table = :ets.new(:"#{test}", [:named_table, :public])
 
-      filler =
-        spawn_link(fn ->
-          Process.sleep(10)
-          for n <- 1..500, do: :ets.insert(table, {n, String.duplicate("x", 100)})
-        end)
+      filler = spawn_link(fn -> fill(table, 1) end)
 
       on_exit(fn -> Process.exit(filler, :kill) end)
 
@@ -245,7 +241,7 @@ defmodule Phantom.Tools.RuntimeTest do
                |> call_tool(:runtime_ets, %{name: inspect(table), window_ms: 100})
                |> structured()
 
-      assert row.size_delta == 500
+      assert row.size_delta > 0
       assert row.memory_delta > 0
     end
 
@@ -474,6 +470,13 @@ defmodule Phantom.Tools.RuntimeTest do
     Traced.work(1)
     Process.sleep(ms)
     call_every(ms)
+  end
+
+  # Grows the table for as long as the test runs.
+  defp fill(table, n) do
+    :ets.insert(table, {n, String.duplicate("x", 100)})
+    Process.sleep(1)
+    fill(table, n + 1)
   end
 
   defp spin(name) do

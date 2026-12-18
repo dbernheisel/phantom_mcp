@@ -83,6 +83,8 @@ Start with [Getting Started](guides/getting_started.md), which covers
 - [Testing](guides/testing.md)
 - [Deployment](guides/deployment.md): load balancers, clustering, caching,
   and tracing
+- [Runtime Tools](guides/runtime_tools.md): built-in tools that let an agent
+  inspect your running application
 - [Protocol Support](guides/protocol_support.md)
 
 Extensions:

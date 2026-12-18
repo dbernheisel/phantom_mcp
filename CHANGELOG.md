@@ -1,5 +1,18 @@
 ## Unreleased
 
+- New: Runtime tools. Mount `Phantom.Tools.Runtime` in your router to let an
+  agent inspect your running application: `runtime_memory`,
+  `runtime_processes`, `runtime_process`, `runtime_ets`, `runtime_ports`,
+  `runtime_supervisors`, `runtime_trace` and `runtime_eval`. All but
+  `runtime_eval` are read-only and collect metadata only, on one node or
+  several. `Phantom.Tools.Dev` adds `get_docs`, `get_source_location`,
+  `get_logs` and `execute_sql` for development. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
+- New: A tool's handler module can supply the tool's description, schemas and
+  annotations by exporting `__phantom_tool__/1`, so
+  `tool :name, Handler` needs no options. What the router declares wins.
+- Fix: `tool :name, Handler` with a handler module and no options or `do`
+  block raised `must provide a module or function handler`.
 - **Breaking** Phantom requires Elixir 1.19 or later, which the optional
   `:group` dependency requires.
 - **Breaking** In a cluster, what a client declares in `initialize` reaches
