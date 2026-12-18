@@ -320,6 +320,28 @@ defmodule Phantom.PlugTest do
       assert_receive {:conn, %{status: 200}}, 1_000
       refute_received {:response, 78, "message", _}
     end
+
+    test "notifications/cancelled sent with an id cancels nothing", context do
+      session_id = to_string(context.test)
+      request_tool("hanging_tool", %{}, session_id: session_id, id: 79)
+      assert_receive {:plug_conn, :sent}, 1_000
+      await_in_flight(session_id, 79)
+
+      :post
+      |> conn("/mcp", %{
+        jsonrpc: "2.0",
+        id: 80,
+        method: "notifications/cancelled",
+        params: %{requestId: 79, reason: "user cancelled"}
+      })
+      |> put_req_header("content-type", "application/json")
+      |> call(%{session_id: session_id})
+
+      assert_receive {:response, 80, "message", %{error: %{code: -32601}}}, 1_000
+      assert_receive {:conn, %{status: 200}}, 1_000
+      refute_receive {:conn, _}, 200
+      assert is_pid(Phantom.Tracker.in_flight(session_id, 79))
+    end
   end
 
   describe "stateless cancellation scope" do
@@ -502,7 +524,7 @@ defmodule Phantom.PlugTest do
       |> call()
 
       assert_connected(_conn)
-      assert_receive {:response, 1, "message", %{error: %{code: -32603}}}
+      assert_receive {:response, 1, "message", %{error: %{code: -32601}}}
       assert_receive {:response, nil, "closed", "finished"}
     end
 
@@ -1504,6 +1526,27 @@ defmodule Phantom.PlugTest do
       assert_receive {:conn, conn}
       assert conn.status == 202
       assert get_resp_header(conn, "mcp-session-id") == []
+    end
+
+    test "notifications/cancelled sent with an id gets method not found and 404" do
+      post_stateless(
+        %{
+          jsonrpc: "2.0",
+          id: 7,
+          method: "notifications/cancelled",
+          params: %{"requestId" => 123, "reason" => "test"}
+        },
+        [{"mcp-method", "notifications/cancelled"}]
+      )
+
+      assert_receive {:conn, conn}
+      assert conn.status == 404
+
+      assert JSON.decode!(conn.resp_body) == %{
+               "jsonrpc" => "2.0",
+               "id" => 7,
+               "error" => %{"code" => -32601, "message" => "Method not found"}
+             }
     end
 
     test "subscriptions/listen acknowledges and filters modern notifications" do

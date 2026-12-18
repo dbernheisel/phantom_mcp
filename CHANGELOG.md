@@ -20,8 +20,11 @@
 - Fix: A JSON-RPC batch that holds a notification or a client response no
   longer crashes the session with `FunctionClauseError` in
   `Phantom.Request.normalize_result/3`. Phantom sends nothing back for them,
-  as JSON-RPC requires, and answers the other requests in the batch. A
-  notification method sent with an id gets an internal error response.
+  as JSON-RPC requires, and answers the other requests in the batch.
+- Fix: A notification method sent with an `id`, such as
+  `notifications/cancelled` sent as a request, gets `-32601 Method not found`,
+  with `404 Not Found` under MCP `2026-07-28`, and cancels nothing. Over stdio
+  it got no answer.
 - Fix: Phantom compiles again without the optional `:mint` dependency. In
   0.9.0 `use Phantom.A2A.Agent` raised at compile time without Mint, and
   Phantom's own `Phantom.A2A.Bridge` uses it, so no project could compile

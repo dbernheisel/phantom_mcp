@@ -541,6 +541,20 @@ defmodule Phantom.StdioTest do
 
       assert [%{"id" => "barrier"}] = responses
     end
+
+    test "answers a notification method sent with an id with method not found" do
+      ctx = start_stdio()
+
+      send_request(ctx, %{
+        jsonrpc: "2.0",
+        id: 1,
+        method: "notifications/cancelled",
+        params: %{requestId: 123}
+      })
+
+      assert %{"id" => 1, "error" => %{"code" => -32601, "message" => "Method not found"}} =
+               read_response(ctx)
+    end
   end
 
   describe "async tool responses" do

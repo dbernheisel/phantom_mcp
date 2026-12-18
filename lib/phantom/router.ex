@@ -652,6 +652,13 @@ defmodule Phantom.Router do
         {:reply, %{}, session}
       end
 
+      # A notification has no id. With one, the message is a request, and no
+      # request has a notification's method.
+      def dispatch_method("notification" <> _, _params, %Request{id: id}, session)
+          when not is_nil(id) do
+        {:error, Request.not_found(), session}
+      end
+
       def dispatch_method(
             "notifications/cancelled",
             %{"requestId" => request_id},
