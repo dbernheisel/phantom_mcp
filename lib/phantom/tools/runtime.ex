@@ -580,7 +580,11 @@ defmodule Phantom.Tools.Runtime do
     do: if(String.valid?(value), do: value, else: inspect(value))
 
   def jsonify(value) when is_list(value), do: Enum.map(value, &jsonify/1)
-  def jsonify(%_{} = value), do: inspect(value)
+
+  def jsonify(%_{} = value) do
+    if String.Chars.impl_for(value), do: to_string(value), else: inspect(value)
+  end
+
   def jsonify(value) when is_map(value), do: Map.new(value, fn {k, v} -> {k, jsonify(v)} end)
   def jsonify(value), do: inspect(value)
 

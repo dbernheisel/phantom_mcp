@@ -340,9 +340,10 @@ defmodule Phantom.Tools.Runtime.Collect do
             error: nil
           }
 
-          if type == :supervisor and is_pid(child) and depth < opts.max_depth,
-            do: [row | walk(child, app, depth + 1, opts)],
-            else: [row]
+          if type == :supervisor and is_pid(child) and depth < opts.max_depth and
+               supervisor?(child),
+             do: [row | walk(child, app, depth + 1, opts)],
+             else: [row]
         end)
 
       {:error, reason} ->
@@ -363,11 +364,24 @@ defmodule Phantom.Tools.Runtime.Collect do
     end
   end
 
+  # Only an OTP supervisor answers :which_children; another process that a
+  # child spec calls a supervisor could crash on it. An exit reason can hold a
+  # process's state, so only its class is reported.
   defp which_children(supervisor, timeout) do
-    {:ok, :gen_server.call(supervisor, :which_children, timeout)}
+    if supervisor?(supervisor),
+      do: {:ok, :gen_server.call(supervisor, :which_children, timeout)},
+      else: {:error, "not an OTP supervisor"}
   catch
     :exit, {:timeout, _} -> {:error, "timed out listing children"}
-    :exit, reason -> {:error, "could not list children: #{inspect(reason)}"}
+    :exit, {:noproc, _} -> {:error, "no longer running"}
+    :exit, _reason -> {:error, "could not list children"}
+  end
+
+  defp supervisor?(pid) do
+    case Process.info(pid, {:dictionary, :"$initial_call"}) do
+      {_, {module, _, _}} -> module in [:supervisor, DynamicSupervisor]
+      _ -> false
+    end
   end
 
   defp supervisor_name(pid) do
