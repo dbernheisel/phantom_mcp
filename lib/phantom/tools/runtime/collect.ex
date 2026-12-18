@@ -1,0 +1,476 @@
+defmodule Phantom.Tools.Runtime.Collect do
+  @moduledoc false
+
+  # Runs on each observed node, called over `:erpc` in a process of its own.
+  # Reads metadata only: never process state, process dictionaries (beyond
+  # proc_lib's `$initial_call` and `$ancestors`) or ETS contents.
+  #
+  # Each collector returns `%{rows: rows, total: total, notes: notes}`, with
+  # rows already filtered, sorted and cut to `limit`.
+
+  @memory_counts ~w[process_count port_count atom_count ets_count allocated_bytes
+                    allocator_used_bytes run_queue]a
+
+  def memory(window_ms) do
+    low_priority()
+    first = memory_sample()
+
+    row =
+      if window_ms > 0 do
+        Process.sleep(window_ms)
+        second = memory_sample()
+        Map.put(second, :delta, memory_delta(first, second))
+      else
+        first
+      end
+
+    %{rows: [row], total: 1, notes: []}
+  end
+
+  def processes(opts) do
+    low_priority()
+    apps = applications_by_master()
+    {pids, notes} = cap(Process.list(), opts.max_collect, "processes")
+
+    rows =
+      sample(
+        pids,
+        &process_row(&1, apps),
+        opts.window_ms,
+        ~w[memory reductions message_queue_len]a
+      )
+
+    rows
+    |> Enum.filter(&process_match?(&1, opts))
+    |> group(opts.group_by, ~w[memory reductions message_queue_len]a)
+    |> finish(opts, notes)
+  end
+
+  def process(pid) do
+    items = [
+      :registered_name,
+      :initial_call,
+      {:dictionary, :"$initial_call"},
+      {:dictionary, :"$ancestors"},
+      :current_function,
+      :current_stacktrace,
+      :status,
+      :links,
+      :monitors,
+      :monitored_by,
+      :memory,
+      :heap_size,
+      :total_heap_size,
+      :reductions,
+      :message_queue_len,
+      :trap_exit,
+      :priority
+    ]
+
+    case Process.info(pid, items) do
+      nil ->
+        nil
+
+      info ->
+        info = Map.new(info)
+        ancestors = info |> Map.get({:dictionary, :"$ancestors"}) |> List.wrap()
+
+        %{
+          node: node(),
+          pid: pid,
+          registered_name: registered_name(info.registered_name),
+          initial_call: initial_call(info),
+          current_function: format_mfa(info.current_function),
+          current_stacktrace: Enum.map(info.current_stacktrace, &format_entry/1),
+          status: info.status,
+          application: application(pid),
+          ancestors: Enum.map(ancestors, &inspect/1),
+          supervisor: ancestors |> List.first() |> then(&(&1 && inspect(&1))),
+          links: Enum.map(info.links, &inspect/1),
+          monitors: Enum.map(info.monitors, fn {_kind, target} -> inspect(target) end),
+          monitored_by: Enum.map(info.monitored_by, &inspect/1),
+          memory: info.memory,
+          heap_size: info.heap_size,
+          total_heap_size: info.total_heap_size,
+          reductions: info.reductions,
+          message_queue_len: info.message_queue_len,
+          trap_exit: info.trap_exit,
+          priority: info.priority
+        }
+    end
+  end
+
+  def ets(opts) do
+    low_priority()
+    {tables, notes} = cap(:ets.all(), opts.max_collect, "tables")
+    rows = sample(tables, &table_row/1, opts.window_ms, ~w[size memory]a)
+
+    rows
+    |> Enum.filter(&contains?(&1.name, opts.name))
+    |> finish(opts, notes)
+  end
+
+  def ports(opts) do
+    low_priority()
+    {ports, notes} = cap(Port.list(), opts.max_collect, "ports")
+
+    ports
+    |> Enum.flat_map(&port_row/1)
+    |> Enum.filter(&contains?(&1.name, opts.name))
+    |> finish(opts, notes)
+  end
+
+  def supervisors(opts) do
+    low_priority()
+
+    rows =
+      for {app, _description, _vsn} <- Application.started_applications(),
+          opts.application in [nil, to_string(app)],
+          {top, _module} <- top_supervisor(app),
+          row <- walk(top, app, 0, opts) do
+        row
+      end
+
+    {rows, notes} = cap(rows, opts.max_collect, "children")
+    %{rows: Enum.take(rows, opts.limit), total: length(rows), notes: notes}
+  end
+
+  ## Memory
+
+  defp memory_sample do
+    {allocated, used} = allocator_totals()
+
+    %{
+      node: node(),
+      memory: Map.new(:erlang.memory()),
+      process_count: :erlang.system_info(:process_count),
+      process_limit: :erlang.system_info(:process_limit),
+      port_count: :erlang.system_info(:port_count),
+      port_limit: :erlang.system_info(:port_limit),
+      atom_count: :erlang.system_info(:atom_count),
+      atom_limit: :erlang.system_info(:atom_limit),
+      ets_count: :erlang.system_info(:ets_count),
+      ets_limit: :erlang.system_info(:ets_limit),
+      allocated_bytes: allocated,
+      allocator_used_bytes: used,
+      run_queue: :erlang.statistics(:total_run_queue_lengths_all),
+      uptime_ms: :erlang.statistics(:wall_clock) |> elem(0)
+    }
+  end
+
+  defp memory_delta(first, second) do
+    memory = Map.new(second.memory, fn {key, value} -> {key, value - first.memory[key]} end)
+    counts = Map.new(@memory_counts, &{&1, Map.fetch!(second, &1) - Map.fetch!(first, &1)})
+    Map.put(counts, :memory, memory)
+  end
+
+  # Memory taken from the OS in carriers, and the part of it in use by blocks.
+  defp allocator_totals do
+    for alloc <- :erlang.system_info(:alloc_util_allocators),
+        {:instance, _, props} <- List.wrap(:erlang.system_info({:allocator, alloc})),
+        {kind, stats} when kind in [:mbcs, :sbcs] <- props,
+        reduce: {0, 0} do
+      {allocated, used} -> {allocated + carriers_size(stats), used + blocks_size(stats)}
+    end
+  end
+
+  defp carriers_size(stats) do
+    case List.keyfind(stats, :carriers_size, 0) do
+      {:carriers_size, current, _, _} -> current
+      _ -> 0
+    end
+  end
+
+  defp blocks_size(stats) do
+    case List.keyfind(stats, :blocks, 0) do
+      {:blocks, types} when is_list(types) ->
+        for {_type, values} <- types, {:size, current, _, _} <- values, reduce: 0 do
+          sum -> sum + current
+        end
+
+      _ ->
+        0
+    end
+  end
+
+  ## Processes
+
+  defp process_row(pid, apps) do
+    items = [
+      :registered_name,
+      :initial_call,
+      {:dictionary, :"$initial_call"},
+      :current_function,
+      :status,
+      :group_leader,
+      :memory,
+      :reductions,
+      :message_queue_len
+    ]
+
+    case Process.info(pid, items) do
+      nil ->
+        nil
+
+      info ->
+        info = Map.new(info)
+
+        %{
+          node: node(),
+          pid: pid,
+          registered_name: registered_name(info.registered_name),
+          initial_call: initial_call(info),
+          current_function: format_mfa(info.current_function),
+          status: info.status,
+          application: apps |> Map.get(info.group_leader) |> then(&(&1 && to_string(&1))),
+          memory: info.memory,
+          reductions: info.reductions,
+          message_queue_len: info.message_queue_len
+        }
+    end
+  end
+
+  defp process_match?(row, opts) do
+    contains?(row.registered_name, opts.registered_name) and
+      contains?(row.initial_call, opts.initial_call) and
+      opts.application in [nil, row.application]
+  end
+
+  defp applications_by_master do
+    for {app, _, _} <- Application.started_applications(),
+        master <- [:application_controller.get_master(app)],
+        is_pid(master),
+        into: %{},
+        do: {master, app}
+  end
+
+  defp application(pid) do
+    case :application.get_application(pid) do
+      {:ok, app} -> to_string(app)
+      :undefined -> nil
+    end
+  end
+
+  defp initial_call(info) do
+    case Map.get(info, {:dictionary, :"$initial_call"}) do
+      {_, _, _} = mfa -> format_mfa(mfa)
+      _ -> format_mfa(info.initial_call)
+    end
+  end
+
+  defp registered_name([]), do: nil
+  defp registered_name(name), do: inspect(name)
+
+  ## ETS
+
+  defp table_row(table) do
+    case :ets.info(table) do
+      :undefined ->
+        nil
+
+      info ->
+        %{
+          node: node(),
+          name: inspect(info[:name]),
+          id: inspect(info[:id]),
+          owner: info[:owner],
+          heir: if(is_pid(info[:heir]), do: info[:heir]),
+          type: info[:type],
+          protection: info[:protection],
+          named_table: info[:named_table],
+          size: info[:size],
+          memory: info[:memory] * :erlang.system_info(:wordsize)
+        }
+    end
+  end
+
+  ## Ports
+
+  defp port_row(port) do
+    with [_ | _] = info <- Port.info(port),
+         {:queue_size, queue_size} <- Port.info(port, :queue_size) do
+      [
+        %{
+          node: node(),
+          port: port,
+          name: to_string(info[:name]),
+          owner: info[:connected],
+          os_pid: if(is_integer(info[:os_pid]), do: info[:os_pid]),
+          input: info[:input],
+          output: info[:output],
+          queue_size: queue_size,
+          local_address: address(:inet.sockname(port)),
+          peer_address: address(:inet.peername(port))
+        }
+      ]
+    else
+      _ -> []
+    end
+  end
+
+  defp address({:ok, {:local, path}}), do: to_string(path)
+  defp address({:ok, {ip, port}}) when is_tuple(ip), do: "#{:inet.ntoa(ip)}:#{port}"
+  defp address(_), do: nil
+
+  ## Supervisors
+
+  defp top_supervisor(app) do
+    with master when is_pid(master) <- :application_controller.get_master(app),
+         {top, module} when is_pid(top) <- :application_master.get_child(master) do
+      [{top, module}]
+    else
+      _ -> []
+    end
+  end
+
+  defp walk(supervisor, app, depth, opts) do
+    case which_children(supervisor, opts.timeout) do
+      {:ok, children} ->
+        Enum.flat_map(children, fn {id, child, type, modules} ->
+          row = %{
+            node: node(),
+            application: to_string(app),
+            supervisor: supervisor_name(supervisor),
+            depth: depth,
+            id: inspect(id),
+            pid: if(is_pid(child), do: child),
+            status: child_status(child),
+            type: type,
+            module: child_module(modules),
+            error: nil
+          }
+
+          if type == :supervisor and is_pid(child) and depth < opts.max_depth and
+               supervisor?(child),
+             do: [row | walk(child, app, depth + 1, opts)],
+             else: [row]
+        end)
+
+      {:error, reason} ->
+        [
+          %{
+            node: node(),
+            application: to_string(app),
+            supervisor: supervisor_name(supervisor),
+            depth: depth,
+            id: nil,
+            pid: nil,
+            status: nil,
+            type: nil,
+            module: nil,
+            error: reason
+          }
+        ]
+    end
+  end
+
+  # Only an OTP supervisor answers :which_children; another process that a
+  # child spec calls a supervisor could crash on it. An exit reason can hold a
+  # process's state, so only its class is reported.
+  defp which_children(supervisor, timeout) do
+    if supervisor?(supervisor),
+      do: {:ok, :gen_server.call(supervisor, :which_children, timeout)},
+      else: {:error, "not an OTP supervisor"}
+  catch
+    :exit, {:timeout, _} -> {:error, "timed out listing children"}
+    :exit, {:noproc, _} -> {:error, "no longer running"}
+    :exit, _reason -> {:error, "could not list children"}
+  end
+
+  defp supervisor?(pid) do
+    case Process.info(pid, {:dictionary, :"$initial_call"}) do
+      {_, {module, _, _}} -> module in [:supervisor, DynamicSupervisor]
+      _ -> false
+    end
+  end
+
+  defp supervisor_name(pid) do
+    case Process.info(pid, :registered_name) do
+      {:registered_name, name} when is_atom(name) -> inspect(name)
+      _ -> inspect(pid)
+    end
+  end
+
+  defp child_status(pid) when is_pid(pid), do: "running"
+  defp child_status(status), do: to_string(status)
+
+  defp child_module([module | _]), do: inspect(module)
+  defp child_module(_), do: nil
+
+  ## Shared
+
+  # Lowers the priority of the collecting process so it yields to the app.
+  defp low_priority, do: Process.flag(:priority, :low)
+
+  defp cap(items, max, what) do
+    case Enum.split(items, max) do
+      {kept, []} -> {kept, []}
+      {kept, _} -> {kept, ["Looked at the first #{max} #{what} only."]}
+    end
+  end
+
+  # One sample, or two `window_ms` apart with `<field>_delta` values for
+  # what was there in both.
+  defp sample(items, row_fun, 0, _fields) do
+    items |> Enum.map(row_fun) |> Enum.reject(&is_nil/1)
+  end
+
+  defp sample(items, row_fun, window_ms, fields) do
+    first = for item <- items, row <- List.wrap(row_fun.(item)), into: %{}, do: {item, row}
+    Process.sleep(window_ms)
+
+    for item <- items, before <- List.wrap(first[item]), row <- List.wrap(row_fun.(item)) do
+      Enum.reduce(fields, row, fn field, row ->
+        Map.put(row, delta_key(field), Map.fetch!(row, field) - Map.fetch!(before, field))
+      end)
+    end
+  end
+
+  defp group(rows, nil, _fields), do: rows
+
+  defp group(rows, by, fields) do
+    for {key, members} <- Enum.group_by(rows, &Map.fetch!(&1, by)) do
+      sums =
+        for field <- fields ++ Enum.map(fields, &delta_key/1),
+            Map.has_key?(hd(members), field),
+            into: %{},
+            do: {field, members |> Enum.map(&Map.fetch!(&1, field)) |> Enum.sum()}
+
+      Map.merge(sums, %{node: node(), key: key || "(none)", count: length(members)})
+    end
+  end
+
+  defp finish(rows, opts, notes) do
+    sorted =
+      case opts.order_by do
+        nil -> rows
+        field -> Enum.sort_by(rows, &Map.get(&1, field, 0), :desc)
+      end
+
+    %{rows: Enum.take(sorted, opts.limit), total: length(rows), notes: notes}
+  end
+
+  @doc false
+  def delta_key(:memory), do: :memory_delta
+  def delta_key(:reductions), do: :reductions_delta
+  def delta_key(:message_queue_len), do: :message_queue_len_delta
+  def delta_key(:size), do: :size_delta
+
+  defp contains?(_value, nil), do: true
+  defp contains?(nil, _filter), do: false
+  defp contains?(value, filter), do: String.contains?(value, filter)
+
+  def format_mfa({module, function, arity}) when is_integer(arity),
+    do: Exception.format_mfa(module, function, arity)
+
+  def format_mfa({module, function, args}) when is_list(args),
+    do: Exception.format_mfa(module, function, length(args))
+
+  def format_mfa(_), do: nil
+
+  # A stacktrace entry with its arguments, if any, replaced by their count.
+  defp format_entry({module, function, args, location}) when is_list(args),
+    do: format_entry({module, function, length(args), location})
+
+  defp format_entry(entry), do: Exception.format_stacktrace_entry(entry)
+end

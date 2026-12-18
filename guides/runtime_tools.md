@@ -1,0 +1,207 @@
+# Runtime Tools
+
+Phantom ships tools that let an agent look inside your running application.
+You mount them in your own router with `mount_runtime_tools` and
+`mount_dev_tools`, which add them as ordinary tools, and you decide who may
+call them.
+
+- `Phantom.Tools.Runtime` reads the running system: memory, processes, ETS
+  tables, ports, supervision trees and short traces, and evaluates code.
+  Its read-only tools are safe to mount in production behind your own
+  authorization.
+- `Phantom.Tools.Dev` helps while you build: docs and source locations for any
+  loaded module, recent logs, and SQL through your Ecto repo. Mount it in
+  development only.
+
+| Tool | Reads |
+| --- | --- |
+| `runtime_memory` | memory by category, counts against their limits, allocators, run queue, uptime |
+| `runtime_processes` | processes ranked by memory, reductions or message queue, filtered or grouped |
+| `runtime_process` | one process: initial call, stacktrace, links, monitors, ancestors |
+| `runtime_ets` | ETS tables with their size and memory |
+| `runtime_ports` | ports and sockets with their addresses and I/O counters |
+| `runtime_supervisors` | the applications' supervision trees |
+| `runtime_trace` | who sends to a process, calls per function, or a process's exits, for a short window |
+| `runtime_eval` | evaluates Elixir code on the node |
+| `get_docs` | docs for a module or function |
+| `get_source_location` | the file and line of a module or function |
+| `get_logs` | recent log lines |
+| `execute_sql` | runs SQL through an Ecto repo |
+
+## Development
+
+Mount both sets, and keep logs for `get_logs`:
+
+```elixir
+defmodule MyApp.MCP.Router do
+  use Phantom.Router, name: "MyApp", vsn: "1.0"
+
+  if Mix.env() == :dev do
+    mount_dev_tools repo: MyApp.Repo
+    mount_runtime_tools()
+  end
+end
+```
+
+```elixir
+# lib/my_app/application.ex
+children =
+  [
+    MyApp.Repo,
+    MyAppWeb.Endpoint
+  ] ++ if(Mix.env() == :dev, do: [Phantom.Tools.Dev.LogBuffer], else: [])
+```
+
+Each tool brings its description and schemas. With more than one repo, list
+them: `mount_dev_tools repo: [MyApp.Repo, MyApp.AnalyticsRepo]`. A call then
+picks one by name, such as `MyApp.AnalyticsRepo`, and gets the first if it
+names none. Without the `repo:` option, a call can name any loaded repo.
+
+Serve the router only on your machine in development, for example with
+`Phantom.Plug`'s default origin checks and your endpoint bound to localhost.
+
+## Production
+
+> #### At your own risk {: .error}
+>
+> An agent inspecting production can have severe consequences. Even
+> read-only tools add load to a live node, and what they return reaches the
+> model and whoever reads its output. Mount them in production only if you
+> accept that risk.
+
+In production, mount the read-only runtime tools and let only your staff use
+them. Authorize in `c:Phantom.Router.connect/2`, which runs on every request:
+`Phantom.Session.allow_tools/2` hides the tools a caller may not use and
+refuses calls to them.
+
+```elixir
+defmodule MyApp.MCP.Router do
+  use Phantom.Router, name: "MyApp", vsn: "1.0"
+
+  alias Phantom.Session
+
+  @runtime_tools ~w[runtime_memory runtime_processes runtime_process runtime_ets
+                    runtime_ports runtime_supervisors]
+
+  mount_runtime_tools only: [
+                        :runtime_memory,
+                        :runtime_processes,
+                        :runtime_process,
+                        :runtime_ets,
+                        :runtime_ports,
+                        :runtime_supervisors
+                      ]
+
+  # ... your other tools
+
+  def connect(session, conn) do
+    with {:ok, user} <- MyApp.Auth.verify_bearer(conn) do
+      session = Session.put_principal(session, "user:#{user.id}")
+      {:ok, if(user.staff?, do: session, else: hide_runtime_tools(session))}
+    end
+  end
+
+  defp hide_runtime_tools(session) do
+    tools =
+      for tool <- Phantom.Cache.list(nil, __MODULE__, :tools),
+          tool.name not in @runtime_tools,
+          do: tool.name
+
+    Session.allow_tools(session, tools)
+  end
+end
+```
+
+The read-only tools collect metadata only. They never read process state,
+process dictionaries, ETS contents or message contents. Their results are cut
+to a size, and say so in `truncated` and `notes`. Collection runs at low
+priority with a deadline.
+
+`runtime_trace` is read-only too, but it turns on tracing for up to its
+window, one trace at a time per node. Tracing every send or call costs the
+node something while it runs. Mount it in production when you'd otherwise
+reach for a remote console to trace.
+
+### `runtime_eval`
+
+> #### `runtime_eval` runs any code {: .warning}
+>
+> `runtime_eval` evaluates whatever code the agent sends, with the full power
+> of your application: it can read secrets, change data and stop the node.
+> Mount it only where you'd give the same people a remote console, and only
+> to callers you've authorized for that.
+
+It runs the code in a process of its own, stops it after `:timeout`
+(30 seconds by default), and returns the inspected result and anything the
+code printed.
+
+## Auditing
+
+Every tool call emits `[:phantom, :dispatch, :start]` telemetry with the
+session and the call's arguments. Attach a handler to record who called
+which runtime tool:
+
+```elixir
+defmodule MyApp.MCP.Audit do
+  require Logger
+
+  def attach do
+    :telemetry.attach("mcp-runtime-audit", [:phantom, :dispatch, :start], &__MODULE__.handle_event/4, nil)
+  end
+
+  def handle_event(_event, _measurements, %{method: "tools/call", params: params, session: session}, _config) do
+    with "runtime_" <> _ = name <- params["name"] do
+      Logger.notice("#{session.principal} called #{name}: #{inspect(params["arguments"])}")
+    end
+  end
+
+  def handle_event(_event, _measurements, _metadata, _config), do: :ok
+end
+```
+
+Call `MyApp.MCP.Audit.attach()` when your application starts.
+
+## Several nodes
+
+The collecting tools look at the node that serves the request by default. To
+look at others, a call names them in `nodes`, or passes `["all"]` for every
+connected node. Each row says which node it came from. A node that doesn't
+answer in time is listed in `errors`, and the call still returns the other
+nodes' rows. `runtime_process` follows the pid to its node. `runtime_trace` and
+`runtime_eval` run on the node that serves the request.
+
+## Options
+
+Options after `only:` apply to every tool mounted. To give a tool options of
+its own, list it with them in `only:`. Like any keyword list, they come after
+the plain names:
+
+```elixir
+mount_runtime_tools only: [
+                      :runtime_memory,
+                      :runtime_ets,
+                      runtime_processes: [max_rows: 500],
+                      runtime_eval: [timeout: 5_000]
+                    ]
+```
+
+Mounting tools on separate lines works too.
+
+See `Phantom.Tools.Runtime` and `Phantom.Tools.Dev` for every option.
+
+Each mounted tool is handled by a function the macro defines in your router,
+named after the tool, such as `runtime_memory/2`. To check something of your
+own before a tool runs, declare the tool yourself instead and call the
+built-in function from your handler:
+
+```elixir
+tool :runtime_eval, description: "Evaluates Elixir code. Staff only." do
+  field :code, :string, required: true
+end
+
+def runtime_eval(args, session) do
+  if MyApp.Auth.may_eval?(session.principal),
+    do: Phantom.Tools.Runtime.runtime_eval(args, session, timeout: 5_000),
+    else: {:reply, Phantom.Tool.error("Not allowed."), session}
+end
+```

@@ -1,5 +1,15 @@
 ## Unreleased
 
+- New: Runtime tools. `mount_runtime_tools` in your router adds tools that let
+  an agent inspect your running application: `runtime_memory`,
+  `runtime_processes`, `runtime_process`, `runtime_ets`, `runtime_ports`,
+  `runtime_supervisors`, `runtime_trace` and `runtime_eval`. All but
+  `runtime_eval` are read-only and collect metadata only, on one node or
+  several. `mount_dev_tools` adds `get_docs`, `get_source_location`,
+  `get_logs` and `execute_sql` for development. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
+- Fix: `tool :name, Handler` with a handler module and no options or `do`
+  block raised `must provide a module or function handler`.
 - **Breaking** Phantom requires Elixir 1.19 or later, which the optional
   `:group` dependency requires.
 - **Breaking** In a cluster, what a client declares in `initialize` reaches

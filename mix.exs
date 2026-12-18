@@ -126,6 +126,7 @@ defmodule Phantom.MixProject do
         "guides/elicitation.md",
         "guides/testing.md",
         "guides/deployment.md",
+        "guides/runtime_tools.md",
         "guides/protocol_support.md",
         "guides/tasks.md",
         "guides/skills.md",
@@ -138,7 +139,7 @@ defmodule Phantom.MixProject do
       groups_for_extras: [
         "Getting Started": ["README.md", "guides/getting_started.md"],
         Guides:
-          ~r"guides/(tools|prompts|resources|authentication|elicitation|testing|deployment)\.md",
+          ~r"guides/(tools|prompts|resources|authentication|elicitation|testing|deployment|runtime_tools)\.md",
         "MCP Extensions": ~r"guides/(tasks|skills|events|mcp_apps|oauth_client_credentials)\.md",
         A2A: ["guides/a2a.md"],
         Reference: ["guides/protocol_support.md", "CHANGELOG.md"]
@@ -146,12 +147,13 @@ defmodule Phantom.MixProject do
       groups_for_modules: [
         Infra: [Phantom.Plug, Phantom.Stdio, Phantom.Tracker, Phantom.Cache],
         MCP:
-          ~r/^Phantom\.(?!A2A|App|UI$|Tasks$|Skill$|Event|Cache|ErrorWrapper|Plug|Request|Router|Test|Tracker|Stdio)/,
+          ~r/^Phantom\.(?!A2A|App|UI$|Tasks$|Skill$|Event|Cache|ErrorWrapper|Plug|Request|Router|Test|Tracker|Stdio|Tools)/,
         "MCP Extension - Tasks": [Phantom.Tasks],
         "MCP Extension - UI": ~r/^Phantom\.(App|UI$)/,
         "MCP Extension - Skills": [Phantom.Skill],
         "MCP Extension - Events": ~r/^Phantom\.Event/,
-        A2A: ~r/^Phantom\.A2A/
+        A2A: ~r/^Phantom\.A2A/,
+        "Runtime Tools": ~r/^Phantom\.Tools/
       ],
       assets: %{"assets" => "assets"},
       before_closing_body_tag: %{html: @mermaidjs}

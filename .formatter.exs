@@ -12,6 +12,8 @@ locals_without_parens = [
   agent: 2,
   agent: 3,
   embed_skills: 1,
+  mount_runtime_tools: 1,
+  mount_dev_tools: 1,
   input_schema: 1,
   field: 2,
   field: 3,

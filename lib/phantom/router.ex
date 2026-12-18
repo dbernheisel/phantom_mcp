@@ -353,7 +353,11 @@ defmodule Phantom.Router do
           event: 1,
           event: 2,
           event: 3,
-          event: 4
+          event: 4,
+          mount_runtime_tools: 0,
+          mount_runtime_tools: 1,
+          mount_dev_tools: 0,
+          mount_dev_tools: 1
         ]
 
       require Phantom.ClientLogger
@@ -928,6 +932,12 @@ defmodule Phantom.Router do
   end
 
   defmacro tool(name, opts_or_handler) do
+    opts_or_handler =
+      case opts_or_handler do
+        {:__aliases__, _, _} -> Macro.expand(opts_or_handler, __CALLER__)
+        other -> other
+      end
+
     {handler, function, opts} =
       cond do
         is_list(opts_or_handler) ->
@@ -985,6 +995,45 @@ defmodule Phantom.Router do
       unquote(app_ast)
     end
   end
+
+  @doc """
+  Mount the built-in runtime tools, which let an agent inspect your running
+  application. See `Phantom.Tools.Runtime` and the
+  [Runtime Tools](runtime_tools.md) guide.
+
+  Each becomes an ordinary tool of the router. Mount all of them, or some:
+
+      mount_runtime_tools only: [:runtime_memory, :runtime_processes, :runtime_ets]
+
+  Any other option is passed to the tools, such as `:max_rows` or `:timeout`:
+
+      mount_runtime_tools only: [:runtime_eval], timeout: 5_000
+
+  Or give a tool options of its own in `:only`. Like any keyword list, they
+  come after the plain names:
+
+      mount_runtime_tools only: [:runtime_memory, runtime_eval: [timeout: 5_000]]
+
+  The router defines a function for each mounted tool, named after it, such
+  as `runtime_memory/2`.
+  """
+  defmacro mount_runtime_tools(opts \\ []),
+    do: Phantom.Tools.mount(Phantom.Tools.Runtime, opts, __CALLER__)
+
+  @doc """
+  Mount the built-in development tools: `get_docs`, `get_source_location`,
+  `get_logs` and `execute_sql`. See `Phantom.Tools.Dev` and the
+  [Runtime Tools](runtime_tools.md) guide.
+
+      if Mix.env() == :dev do
+        mount_dev_tools repo: MyApp.Repo
+      end
+
+  Takes `:only` and the options of `Phantom.Tools.Dev`, as
+  `mount_runtime_tools/1` does.
+  """
+  defmacro mount_dev_tools(opts \\ []),
+    do: Phantom.Tools.mount(Phantom.Tools.Dev, opts, __CALLER__)
 
   @doc """
   Define an event type that clients can subscribe to with the Events
