@@ -4,13 +4,10 @@ defmodule Phantom.SessionMeta do
   # the protocol versions with sessions. Every node keeps a copy, so a request
   # on any node finds it, no matter which streams are open. Each node's server
   # joins one Group process group, and writes reach the others through
-  # `Group.dispatch/3`. Without Group, the copy stays on this node.
+  # `Group.dispatch/3`.
 
   use GenServer
 
-  @compile {:no_warn_undefined, Group}
-
-  @available Code.ensure_loaded?(Group)
   @table __MODULE__
   @ttl :timer.hours(24)
   @sweep_interval :timer.minutes(1)
@@ -91,30 +88,25 @@ defmodule Phantom.SessionMeta do
 
   defp now, do: System.monotonic_time(:millisecond)
 
-  if @available do
-    @group Phantom.Group
-    @members "phantom/session-meta"
-    @rejoin_interval :timer.seconds(1)
+  @group Phantom.Group
+  @members "phantom/session-meta"
+  @rejoin_interval :timer.seconds(1)
 
-    defp join do
-      with {:ok, _pid, _ref} <- Group.monitor_generation(@group),
-           :ok <- Group.join(@group, @members) do
-        :ok
-      else
-        _ -> retry_join()
-      end
-    catch
-      :exit, _reason -> retry_join()
-    end
-
-    defp retry_join, do: Process.send_after(self(), :join, @rejoin_interval)
-
-    defp dispatch(message) do
-      if table?(), do: Group.dispatch(@group, @members, {__MODULE__, node(), message})
+  defp join do
+    with {:ok, _pid, _ref} <- Group.monitor_generation(@group),
+         :ok <- Group.join(@group, @members) do
       :ok
+    else
+      _ -> retry_join()
     end
-  else
-    defp join, do: :ok
-    defp dispatch(_message), do: :ok
+  catch
+    :exit, _reason -> retry_join()
+  end
+
+  defp retry_join, do: Process.send_after(self(), :join, @rejoin_interval)
+
+  defp dispatch(message) do
+    if table?(), do: Group.dispatch(@group, @members, {__MODULE__, node(), message})
+    :ok
   end
 end

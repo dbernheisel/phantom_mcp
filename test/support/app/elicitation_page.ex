@@ -61,7 +61,7 @@ defmodule Test.ElicitationPage do
       notify = Phantom.Request.elicitation_complete(elicitation_id)
 
       if elicitation.session_id,
-        do: Phantom.Tracker.cast_session(Test.PubSub, elicitation.session_id, {:notify, notify})
+        do: Phantom.Tracker.cast_session(elicitation.session_id, {:notify, notify})
 
       if elicitation.waiter,
         do: send(elicitation.waiter, {__MODULE__, :completed, elicitation_id})

@@ -28,9 +28,14 @@ defmodule Phantom.ClientLogger do
   def log_levels, do: @log_grades
 
   @doc false
-  def do_log(%Session{pubsub: nil, pid: nil}, _level_num, _name, _domain, _payload), do: :ok
-
   def do_log(%Session{} = session, level_num, level_name, domain, payload) do
+    if Session.tracked?(session) or is_pid(session.pid),
+      do: send_log(session, level_num, level_name, domain, payload)
+
+    :ok
+  end
+
+  defp send_log(session, level_num, level_name, domain, payload) do
     payload = if is_binary(payload), do: %{message: payload}, else: payload
 
     if Session.stateless?(session) do
@@ -46,18 +51,15 @@ defmodule Phantom.ClientLogger do
     else
       cast_log(session, {:log_legacy, level_num, level_name, domain, payload})
     end
-
-    :ok
   end
 
   # Logs go to the session stream, which holds the session's log level. A
   # node that has not learned of it from `Phantom.Tracker` yet reaches it
-  # through PubSub.
-  defp cast_log(%Session{pubsub: nil, pid: pid}, message), do: GenServer.cast(pid, message)
-
+  # through the streams subscribed to the session.
   defp cast_log(%Session{} = session, message) do
-    case Phantom.Tracker.get_session(session) do
-      nil -> Phantom.Tracker.cast_session(session.pubsub, session.id, message)
+    case Session.tracked?(session) && Phantom.Tracker.get_session(session) do
+      false -> GenServer.cast(session.pid, message)
+      nil -> Phantom.Tracker.cast_session(session.id, message)
       pid -> GenServer.cast(pid, message)
     end
   end

@@ -63,12 +63,14 @@ jobs:
       - name: Compile without optional dependencies
         run: mix compile --force --warnings-as-errors --no-optional-deps
 
-      # The step above still loads Mint: Tidewave, a dev and test dependency,
-      # needs Req, which needs Mint. This compiles Phantom as the only
-      # dependency of an empty project, with none of its optional dependencies.
-      - name: Compile as a dependency, without optional dependencies
+      # The step above still loads Mint and Phoenix.PubSub through the dev and
+      # test dependencies. These install Phantom as the only dependency of an
+      # empty project, with none of its optional dependencies, and send it
+      # requests: once as an app, once as a stdio escript that starts nothing.
+      - name: Run as a dependency, without optional dependencies
         run: |
-          elixir -e 'Mix.install([{:phantom_mcp, path: "."}], force: true)'
+          elixir test/smoke/as_dependency.exs
+          elixir test/smoke/stdio_escript.exs
 
       - name: Check for compile-time dependency cycles
         run: mix xref graph --format cycles --label compile-connected --fail-above 0

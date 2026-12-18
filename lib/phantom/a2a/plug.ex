@@ -785,11 +785,11 @@ defmodule Phantom.A2A.Plug do
             {:ok, %{"message" => Message.to_json(message)}}
 
           {:ok, %Task{} = task} ->
-            followed = follow_mcp(task.id, opts)
+            follow_mcp(task.id, opts)
             {task, adopted} = adopt_task(task, agent, ctx, opts)
 
             try do
-              with {:ok, task} <- await(task, agent, ctx, followed, opts) do
+              with {:ok, task} <- await(task, agent, ctx, opts) do
                 {:ok,
                  %{
                    "task" =>
@@ -820,9 +820,9 @@ defmodule Phantom.A2A.Plug do
              {:ok, [message], nil, nil}
 
            {:ok, %Task{} = task} ->
-             followed = follow_mcp(task.id, opts)
+             follow_mcp(task.id, opts)
              {task, adopted} = adopt_task(task, agent, ctx, opts)
-             start_following(task, adopted, followed)
+             {:ok, [task], task, adopted}
 
            error ->
              error
@@ -837,12 +837,11 @@ defmodule Phantom.A2A.Plug do
 
       {:stream, ctx.task_ref,
        fn ->
-         followed = follow_mcp(id, opts)
+         follow_mcp(id, opts)
 
          with {:ok, task} <- existing_task(id, agent, ctx, allow_terminal: true),
-              false <- Events.terminal?(task.status.state),
-              {:ok, _events, _task, _adopted} = started <- start_following(task, nil, followed) do
-           started
+              false <- Events.terminal?(task.status.state) do
+           {:ok, [task], task, nil}
          else
            true ->
              unfollow_mcp(id, opts)
@@ -1276,7 +1275,7 @@ defmodule Phantom.A2A.Plug do
 
   # Wait until the task finishes or needs the client, unless the client asked to
   # return at once: on published events, or by polling when they can't arrive.
-  defp await(task, agent, ctx, followed, opts) do
+  defp await(task, agent, ctx, opts) do
     if settled?(task) or ctx.configuration["returnImmediately"] == true do
       {:ok, task}
     else
@@ -1284,7 +1283,7 @@ defmodule Phantom.A2A.Plug do
         ref_task_id: ctx.task_ref.task_id,
         deadline: deadline(opts.blocking_timeout),
         poll:
-          if(is_nil(opts.pubsub) or followed == :unavailable,
+          if(is_nil(opts.pubsub),
             do: &agent.handler.get_task(&1, ctx)
           )
       }
@@ -1366,29 +1365,10 @@ defmodule Phantom.A2A.Plug do
   end
 
   # Listen for `Phantom.Tracker.notify_task_updated/1` on an MCP task.
-  defp follow_mcp(task_id, %{refetch: refetch}) when is_function(refetch) do
-    case Phantom.Tracker.subscribe_task(task_id) do
-      {:error, reason} when reason in [:tracker_not_in_supervision_tree, :not_available] ->
-        :unavailable
-
-      _tracked ->
-        :ok
-    end
-  end
+  defp follow_mcp(task_id, %{refetch: refetch}) when is_function(refetch),
+    do: Phantom.Tracker.subscribe_task(task_id)
 
   defp follow_mcp(_task_id, _opts), do: :ok
-
-  # Nothing would ever close a stream on an unfinished task nobody can follow.
-  defp start_following(task, adopted, :unavailable) do
-    if stream_done?(task) do
-      {:ok, [task], task, adopted}
-    else
-      if adopted, do: A2A.unsubscribe(adopted)
-      {:error, Error.unsupported_operation("Following this task needs Phantom.Tracker")}
-    end
-  end
-
-  defp start_following(task, adopted, :ok), do: {:ok, [task], task, adopted}
 
   defp unfollow_mcp(task_id, %{refetch: refetch}) when is_function(refetch),
     do: Phantom.Tracker.unsubscribe_task(task_id)

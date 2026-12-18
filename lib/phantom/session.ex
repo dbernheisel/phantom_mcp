@@ -38,6 +38,7 @@ defmodule Phantom.Session do
       ui: false
     },
     close_after_complete: true,
+    tracked: false,
     acknowledged_subscriptions: MapSet.new(),
     requests: %{},
     subscriptions: %{}
@@ -52,6 +53,7 @@ defmodule Phantom.Session do
           anonymous: boolean(),
           assigns: map(),
           close_after_complete: boolean(),
+          tracked: boolean(),
           id: binary(),
           last_event_id: String.t() | nil,
           pending_elicit: {Phantom.Elicit.t(), term()} | nil,
@@ -400,10 +402,11 @@ defmodule Phantom.Session do
   """
   @spec subscribe_to_resource(t(), Phantom.Router.resolved_resource() | String.t()) ::
           :ok | :error
-  def subscribe_to_resource(%__MODULE__{pubsub: nil}, _resource), do: :error
-
-  def subscribe_to_resource(session, resource),
-    do: session_call(session, {:subscribe_resource, resource})
+  def subscribe_to_resource(session, resource) do
+    if tracked?(session),
+      do: session_call(session, {:subscribe_resource, resource}),
+      else: :error
+  end
 
   @doc """
   Unsubscribe the session to a resource.
@@ -411,21 +414,21 @@ defmodule Phantom.Session do
   This is used by the MCP Router when the client requests to subscribe to the provided resource.
   """
   @spec unsubscribe_to_resource(t(), string_uri :: String.t()) :: :ok | :error
-  def unsubscribe_to_resource(%__MODULE__{pubsub: nil}, _uri), do: :error
-
-  def unsubscribe_to_resource(session, uri),
-    do: session_call(session, {:unsubscribe_resource, uri})
+  def unsubscribe_to_resource(session, uri) do
+    if tracked?(session),
+      do: session_call(session, {:unsubscribe_resource, uri}),
+      else: :error
+  end
 
   @doc false
   @spec listen(t(), String.t() | integer(), map()) :: {:ok, t()} | :error
-  def listen(%__MODULE__{pubsub: nil}, _subscription_id, _filter), do: :error
-
   def listen(%__MODULE__{} = session, subscription_id, filter)
       when (is_binary(subscription_id) or is_integer(subscription_id)) and is_map(filter) do
-    with {:ok, filter} <- normalize_subscription_filter(filter, session) do
+    with true <- tracked?(session),
+         {:ok, filter} <- normalize_subscription_filter(filter, session) do
       Phantom.Tracker.track_session(self(), session.id, session.client_info)
-      Phantom.Tracker.subscribe_session(session.pubsub, session.id)
-      Phantom.Tracker.subscribe_listen(session.pubsub, session.principal, subscription_id)
+      Phantom.Tracker.subscribe_session(session.id)
+      Phantom.Tracker.subscribe_listen(session.principal, subscription_id)
 
       session.router
       |> Phantom.Router.resolve_resources(session, Map.get(filter, "resourceSubscriptions", []))
@@ -456,6 +459,8 @@ defmodule Phantom.Session do
       )
 
       {:ok, session}
+    else
+      _untracked_or_invalid -> :error
     end
   end
 
@@ -473,17 +478,26 @@ defmodule Phantom.Session do
   Sets both for the current request for async tasks and the SSE stream
   """
   @spec set_log_level(t(), Request.t(), String.t()) :: :ok | :error
-  def set_log_level(%__MODULE__{pubsub: nil, pid: pid}, _request, level) when is_pid(pid),
-    do: GenServer.cast(pid, {:set_log_level, level})
+  def set_log_level(%__MODULE__{} = session, _request, level) do
+    cond do
+      tracked?(session) -> session_call(session, {:set_log_level, level})
+      is_pid(session.pid) -> GenServer.cast(session.pid, {:set_log_level, level})
+      true -> :error
+    end
+  end
 
-  def set_log_level(%__MODULE__{} = session, _request, level),
-    do: session_call(session, {:set_log_level, level})
+  @doc false
+  # Whether the session's streams are found through `Phantom.Tracker`. An HTTP
+  # session's streams run in other processes, on any node. A stdio or
+  # `Phantom.Test` session is served by its own process.
+  def tracked?(%__MODULE__{tracked: tracked}), do: tracked
 
   # Calls the session's stream process, wherever it runs. A node that has not
-  # learned of the stream from `Phantom.Tracker` yet reaches it through PubSub.
+  # learned of the stream from `Phantom.Tracker` yet reaches it through the
+  # streams subscribed to the session.
   defp session_call(%__MODULE__{} = session, message) do
     case Phantom.Tracker.get_session(session) do
-      nil -> Phantom.Tracker.call_session(session.pubsub, session.id, message)
+      nil -> Phantom.Tracker.call_session(session.id, message)
       pid -> GenServer.call(pid, message)
     end
   end
@@ -501,7 +515,7 @@ defmodule Phantom.Session do
   def cancel_request(%__MODULE__{} = session, request_id) do
     if stateless?(session) do
       Phantom.Event.Stream.cancel(session, request_id)
-      Phantom.Tracker.cast_listen(session.pubsub, session.principal, request_id, :finish)
+      Phantom.Tracker.cast_listen(session.principal, request_id, :finish)
     else
       case Phantom.Tracker.in_flight(session.id, request_id) do
         pid when is_pid(pid) -> GenServer.cast(pid, {:cancel_request, request_id})
@@ -608,8 +622,8 @@ defmodule Phantom.Session do
   pass to `notify_progress/4`. It is a JSON-safe map, so it can travel in job
   arguments, such as an Oban job's.
 
-  Returns `nil` when the client did not ask for progress or the session has
-  no PubSub, and `notify_progress/4` does nothing with `nil`.
+  Returns `nil` when the client did not ask for progress or Group is not
+  loaded, and `notify_progress/4` does nothing with `nil`.
 
       args = %{report_id: id, progress: Phantom.Session.progress_ref(session)}
 
@@ -617,19 +631,13 @@ defmodule Phantom.Session do
       Phantom.Session.notify_progress(args["progress"], 50, 100, "Halfway")
   """
   @spec progress_ref(t()) :: map() | nil
-  def progress_ref(%__MODULE__{pubsub: pubsub, request: %Request{id: request_id}} = session)
-      when is_atom(pubsub) and not is_nil(pubsub) do
+  def progress_ref(%__MODULE__{request: %Request{id: request_id}} = session) do
     case progress_token(session) do
       nil ->
         nil
 
       token ->
-        %{
-          "pubsub" => Atom.to_string(pubsub),
-          "session_id" => session.id,
-          "request_id" => request_id,
-          "progress_token" => token
-        }
+        %{"session_id" => session.id, "request_id" => request_id, "progress_token" => token}
     end
   end
 
@@ -651,9 +659,9 @@ defmodule Phantom.Session do
 
   def notify_progress(nil, _progress, _total, _message), do: :ok
 
+  # A ref made before 0.10 also names a PubSub, which is no longer needed.
   def notify_progress(
         %{
-          "pubsub" => pubsub,
           "session_id" => session_id,
           "request_id" => request_id,
           "progress_token" => token
@@ -662,9 +670,7 @@ defmodule Phantom.Session do
         total,
         message
       ) do
-    pubsub
-    |> String.to_existing_atom()
-    |> Phantom.Tracker.cast_request(
+    Phantom.Tracker.cast_request(
       session_id,
       request_id,
       {:progress, token, progress, total, message}
@@ -737,7 +743,7 @@ defmodule Phantom.Session do
     {request, ref} =
       Phantom.Elicit.prepare_request(state.session.id, tool_call_id, elicitation)
 
-    Phantom.Tracker.subscribe_client_response(state.session.pubsub, request.id)
+    Phantom.Tracker.subscribe_client_response(request.id)
 
     caller = %{from: from, request_id: request.id}
 
@@ -838,6 +844,11 @@ defmodule Phantom.Session do
   end
 
   def handle_cast({:notify, payload}, state), do: handle_cast({:send, payload}, state)
+
+  def handle_cast({:elicitation_complete, elicitation_id}, state) do
+    Phantom.Tracker.untrack_request(elicitation_id)
+    handle_cast({:send, Request.elicitation_complete(elicitation_id)}, state)
+  end
 
   def handle_cast({:send, payload}, state) do
     state = state.stream_fun.(state, nil, "message", payload)
@@ -1200,7 +1211,7 @@ defmodule Phantom.Session do
   end
 
   def handle_info({:phantom_client_response, request_id, response}, state) do
-    Phantom.Tracker.unsubscribe_client_response(state.session.pubsub, request_id)
+    Phantom.Tracker.unsubscribe_client_response(request_id)
     Phantom.Tracker.untrack_request(request_id)
     {:noreply, route_local_elicit_response({request_id, response}, state)}
   end
@@ -1343,7 +1354,7 @@ defmodule Phantom.Session do
       error = Request.error(request_id, Request.duplicate_request())
       state.stream_fun.(state, request_id, "message", error)
     else
-      Phantom.Tracker.subscribe_request(state.session.pubsub, state.session.id, request_id)
+      Phantom.Tracker.subscribe_request(state.session.id, request_id)
 
       state
       |> claim_in_flight(request_id)

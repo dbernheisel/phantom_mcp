@@ -210,8 +210,6 @@ defmodule Phantom.Test.NodeCase do
 
   @doc """
   Wait until a session is visible in the Tracker on a given node.
-  Polls `get_session` since Phoenix.Tracker's `handle_diff` uses
-  `direct_broadcast!` which only broadcasts to the local node.
   """
   def await_session_tracked(node, session_id, timeout \\ 5_000) do
     deadline = System.monotonic_time(:millisecond) + timeout
@@ -227,24 +225,18 @@ defmodule Phantom.Test.NodeCase do
   end
 
   defp do_await_resource(node, uri, deadline) do
-    result =
-      :rpc.call(node, Phoenix.Tracker, :get_by_key, [
-        Phantom.Tracker,
-        Phantom.Tracker.resource_subscription_topic(),
-        uri
-      ])
+    listeners = :rpc.call(node, Phantom.Tracker, :list_resource_listeners, [])
 
-    case result do
-      [{_, _} | _] ->
+    cond do
+      List.keymember?(listeners, uri, 0) ->
         :ok
 
-      _ ->
-        if System.monotonic_time(:millisecond) < deadline do
-          Process.sleep(50)
-          do_await_resource(node, uri, deadline)
-        else
-          raise "Resource #{uri} not visible on #{node} within timeout"
-        end
+      System.monotonic_time(:millisecond) < deadline ->
+        Process.sleep(50)
+        do_await_resource(node, uri, deadline)
+
+      true ->
+        raise "Resource #{uri} not visible on #{node} within timeout"
     end
   end
 

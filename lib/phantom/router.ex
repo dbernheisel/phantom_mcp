@@ -740,7 +740,7 @@ defmodule Phantom.Router do
       end
 
       def dispatch_method("resources/subscribe", %{"uri" => uri} = _params, _request, session) do
-        if is_nil(session.pubsub) do
+        if not Session.tracked?(session) do
           {:error, Request.not_found(), session}
         else
           resolved = Phantom.Router.resolve_resources(__MODULE__, session, [uri])
@@ -762,7 +762,7 @@ defmodule Phantom.Router do
       end
 
       def dispatch_method("resources/unsubscribe", %{"uri" => uri} = _params, request, session) do
-        if is_nil(session.pubsub) do
+        if not Session.tracked?(session) do
           {:error, Request.not_found(), session}
         else
           case Session.unsubscribe_to_resource(session, uri) do
@@ -816,13 +816,13 @@ defmodule Phantom.Router do
 
       def dispatch_method(_method, _params, %{id: request_id, response: %{} = response}, session)
           when is_binary(request_id) do
-        Phantom.Router.route_client_response(session.pubsub, request_id, response)
+        Phantom.Router.route_client_response(request_id, response)
         {:reply, nil, session}
       end
 
       def dispatch_method(_method, _params, %{id: request_id, error: %{} = error}, session)
           when is_binary(request_id) do
-        Phantom.Router.route_client_response(session.pubsub, request_id, {:error, error})
+        Phantom.Router.route_client_response(request_id, {:error, error})
         {:reply, nil, session}
       end
 
@@ -1937,7 +1937,7 @@ defmodule Phantom.Router do
   def resource_capability(capabilities, router, session) do
     if Enum.any?(Cache.list(session, router, :resource_templates)) do
       Map.put(capabilities, :resources, %{
-        subscribe: not is_nil(session.pubsub),
+        subscribe: Session.tracked?(session),
         listChanged: false
       })
     else
@@ -1946,10 +1946,10 @@ defmodule Phantom.Router do
   end
 
   @doc false
-  def logging_capability(capabilities, _router, %{pubsub: nil, pid: nil}), do: capabilities
-
-  def logging_capability(capabilities, _router, _session) do
-    Map.put(capabilities, :logging, %{})
+  def logging_capability(capabilities, _router, session) do
+    if Session.tracked?(session) or is_pid(session.pid),
+      do: Map.put(capabilities, :logging, %{}),
+      else: capabilities
   end
 
   @doc false
@@ -2009,7 +2009,7 @@ defmodule Phantom.Router do
   def events_capability(capabilities, router, session) do
     if Enum.any?(Cache.list(session, router, :events)) do
       extensions = Map.get(capabilities, :extensions, %{})
-      settings = %{listChanged: not is_nil(session.pubsub)}
+      settings = %{listChanged: Session.tracked?(session)}
       Map.put(capabilities, :extensions, Map.put(extensions, Phantom.Event.extension(), settings))
     else
       capabilities
@@ -2052,43 +2052,9 @@ defmodule Phantom.Router do
 
   @doc false
   # Deliver the client's response to a server-initiated request (a result
-  # map, or `{:error, error}`) to the process waiting on it. PubSub reaches it
-  # at once on any node; a Tracker lookup can miss an unreplicated request.
-  def route_client_response(nil, request_id, response) do
-    require Logger
-
-    case await_request_meta(request_id) do
-      %{type: :elicitation, reply_ref: ref, reply_pid: pid} when is_pid(pid) ->
-        Logger.debug("Routing elicitation response #{request_id} to #{inspect(pid)}")
-
-        send(pid, {:phantom_elicitation_response, ref, response})
-        Phantom.Tracker.untrack_request(request_id)
-
-      _ ->
-        Logger.debug("No tracked handler for response #{request_id}")
-    end
-  end
-
-  def route_client_response(pubsub, request_id, response),
-    do: Phantom.Tracker.cast_client_response(pubsub, request_id, response)
-
-  @doc false
-  # Wait for a tracked request to become visible via Tracker replication.
-  # In a distributed setup, the request may be tracked on one node but
-  # the response arrives on another before Phoenix.Tracker propagates.
-  def await_request_meta(request_id, retries \\ 20, interval \\ 100)
-  def await_request_meta(_request_id, 0, _interval), do: nil
-
-  def await_request_meta(request_id, retries, interval) do
-    case Phantom.Tracker.get_request_meta(request_id) do
-      nil ->
-        Process.sleep(interval)
-        await_request_meta(request_id, retries - 1, interval)
-
-      meta ->
-        meta
-    end
-  end
+  # map, or `{:error, error}`) to the process waiting on it, on any node.
+  def route_client_response(request_id, response),
+    do: Phantom.Tracker.cast_client_response(request_id, response)
 
   @doc """
   Reads the resource given its URI, primarily for embedded resources.

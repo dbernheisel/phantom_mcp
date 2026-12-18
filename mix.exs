@@ -14,6 +14,8 @@ defmodule Phantom.MixProject do
       escript: escript(Mix.env()),
       package: package(),
       start_permanent: Mix.env() == :prod,
+      # CI runs these with `elixir`, as a project that depends on Phantom.
+      test_ignore_filters: [~r"^test/smoke/"],
       version: "0.9.0",
       source_url: "https://github.com/dbernheisel/phantom_mcp"
     ]
@@ -55,8 +57,9 @@ defmodule Phantom.MixProject do
       # Phantom.Webhook.Client.Mint, the default client for A2A push
       # notifications and Events webhooks
       {:mint, "~> 1.10", optional: true},
-      # Events webhook deliveries, registered cluster-wide and handed off
-      {:group, "~> 0.3.2", optional: true},
+      # Phantom.Tracker, session metadata, events and webhook deliveries
+      # across the cluster
+      {:group, "~> 0.3.2"},
       # Phantom.A2A.Client
       {:req, "~> 0.5", optional: true},
       ## Test

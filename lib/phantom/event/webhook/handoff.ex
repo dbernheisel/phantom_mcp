@@ -23,8 +23,6 @@ defmodule Phantom.Event.Webhook.Handoff do
   alias Phantom.Event.Webhook
   alias Phantom.Event.Webhook.Delivery
 
-  @compile {:no_warn_undefined, Group}
-
   @group Phantom.Group
   @members "phantom/webhook-handoff"
   @node_gone [:nodedown, :peer_lease_expired]

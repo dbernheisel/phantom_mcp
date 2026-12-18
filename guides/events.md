@@ -129,9 +129,9 @@ Phantom.Event.emit(MyApp.MCP.Router, "incident.created",
 subscription to the type receives every event.
 
 Every node keeps the most recent events of each type in a buffer, 1,000 by
-default, and shares emitted events with the other nodes through the optional
-`{:group, "~> 0.3.2"}` dependency. A client can poll or stream from any node. A
-cursor older than the buffer, or than the client's `maxAgeMs`, is answered
+default, and shares emitted events with the other nodes through Group. A
+client can poll or stream from any node. A cursor older than the buffer, or
+than the client's `maxAgeMs`, is answered
 with `truncated: true` and the oldest events still kept. Events emitted
 while a node restarts are lost, as the spec allows for emit-only types.
 
@@ -242,7 +242,7 @@ use Phantom.Router,
 ```
 
 See `Phantom.Event.Webhook` for every option. Webhooks require the optional
-`{:mint, "~> 1.10"}` and `{:group, "~> 0.3.2"}` dependencies. In development,
+`{:mint, "~> 1.10"}` dependency. In development,
 `allow_private_webhook_urls: true` allows `http` and local URLs.
 
 ### Keeping subscriptions across restarts

@@ -4,6 +4,7 @@ defmodule Phantom.Test.Cluster do
 
   Spawns peer nodes via `:peer.start/1`, copies code paths and config,
   then starts PubSub, Phantom.Tracker, and a Bandit HTTP server on each.
+  Each node's Phantom application starts Group, which joins the cluster.
 
   Requires `epmd` to be running: `epmd -daemon`
   """
@@ -16,7 +17,8 @@ defmodule Phantom.Test.Cluster do
     |> Enum.map(&Task.await(&1, 30_000))
   end
 
-  defp spawn_node({node_host, opts}) do
+  @doc "Start one peer node, as `spawn/1` does, and return `{:ok, node}`."
+  def spawn_node({node_host, opts}) do
     cookie = :erlang.get_cookie()
 
     {:ok, _peer, node} =
@@ -34,7 +36,7 @@ defmodule Phantom.Test.Cluster do
     {:ok, node}
   end
 
-  defp spawn_node(node_host), do: spawn_node({node_host, []})
+  def spawn_node(node_host), do: spawn_node({node_host, []})
 
   defp rpc(node, module, function, args) do
     :rpc.block_call(node, module, function, args)
@@ -83,8 +85,7 @@ defmodule Phantom.Test.Cluster do
     rpc(node, Supervisor, :start_link, [
       [
         {Phoenix.PubSub, name: pubsub_name},
-        {Phantom.Tracker,
-         name: Phantom.Tracker, pubsub_server: pubsub_name, broadcast_period: 500},
+        {Phantom.Tracker, name: Phantom.Tracker, pubsub_server: pubsub_name},
         {Bandit,
          plug: {Phantom.Test.ClusterPlug, phantom_opts: plug_opts}, port: port, scheme: :http}
       ],

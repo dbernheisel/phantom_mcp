@@ -4,16 +4,9 @@ defmodule Phantom.ProgressRefTest do
   alias Phantom.Request
   alias Phantom.Session
 
-  @pubsub Phantom.ProgressRefTest.PubSub
-
-  setup do
-    start_supervised!({Phoenix.PubSub, name: @pubsub})
-    :ok
-  end
-
   defp session(params) do
     request = %Request{id: "req-1", method: "tools/call", params: params}
-    Session.new("session-1", pubsub: @pubsub, pid: self(), request: request)
+    Session.new("session-1", pid: self(), request: request)
   end
 
   describe "progress_ref/1" do
@@ -21,7 +14,6 @@ defmodule Phantom.ProgressRefTest do
       ref = Session.progress_ref(session(%{"_meta" => %{"progressToken" => "tok"}}))
 
       assert ref == %{
-               "pubsub" => "Elixir.Phantom.ProgressRefTest.PubSub",
                "session_id" => "session-1",
                "request_id" => "req-1",
                "progress_token" => "tok"
@@ -33,17 +25,12 @@ defmodule Phantom.ProgressRefTest do
     test "is nil when the client did not ask for progress" do
       assert Session.progress_ref(session(%{})) == nil
     end
-
-    test "is nil without PubSub" do
-      session = %{session(%{"_meta" => %{"progressToken" => "tok"}}) | pubsub: nil}
-      assert Session.progress_ref(session) == nil
-    end
   end
 
   describe "notify_progress/4 with a progress ref" do
-    test "reaches the request's stream through PubSub" do
+    test "reaches the request's stream" do
       ref = Session.progress_ref(session(%{"_meta" => %{"progressToken" => "tok"}}))
-      Phantom.Tracker.subscribe_request(@pubsub, "session-1", "req-1")
+      Phantom.Tracker.subscribe_request("session-1", "req-1")
 
       assert :ok = Session.notify_progress(ref, 50, 100, "Halfway")
       assert_receive {:"$gen_cast", {:progress, "tok", 50, 100, "Halfway"}}
@@ -56,10 +43,24 @@ defmodule Phantom.ProgressRefTest do
         |> JSON.encode!()
         |> JSON.decode!()
 
-      Phantom.Tracker.subscribe_request(@pubsub, "session-1", "req-1")
+      Phantom.Tracker.subscribe_request("session-1", "req-1")
 
       assert :ok = Session.notify_progress(ref, 1)
       assert_receive {:"$gen_cast", {:progress, 7, 1, nil, nil}}
+    end
+
+    test "accepts a ref that names a PubSub, as refs made before 0.10 do" do
+      ref = %{
+        "pubsub" => "Elixir.Phantom.ProgressRefTest.PubSub",
+        "session_id" => "session-1",
+        "request_id" => "req-1",
+        "progress_token" => "tok"
+      }
+
+      Phantom.Tracker.subscribe_request("session-1", "req-1")
+
+      assert :ok = Session.notify_progress(ref, 50, 100, "Halfway")
+      assert_receive {:"$gen_cast", {:progress, "tok", 50, 100, "Halfway"}}
     end
 
     test "does nothing for a nil ref" do
