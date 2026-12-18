@@ -170,13 +170,20 @@ nodes' rows. `runtime_process` follows the pid to its node. `runtime_trace` and
 
 ## Options
 
-Mount tools with different options by mounting them on separate lines:
+Options after `only:` apply to every tool mounted. To give a tool options of
+its own, list it with them in `only:`. Like any keyword list, they come after
+the plain names:
 
 ```elixir
-mount_runtime_tools only: [:runtime_memory, :runtime_ets]
-mount_runtime_tools only: [:runtime_processes], max_rows: 500
-mount_runtime_tools only: [:runtime_eval], timeout: 5_000
+mount_runtime_tools only: [
+                      :runtime_memory,
+                      :runtime_ets,
+                      runtime_processes: [max_rows: 500],
+                      runtime_eval: [timeout: 5_000]
+                    ]
 ```
+
+Mounting tools on separate lines works too.
 
 See `Phantom.Tools.Runtime` and `Phantom.Tools.Dev` for every option.
 

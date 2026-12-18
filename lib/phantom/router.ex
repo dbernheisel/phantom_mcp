@@ -1009,6 +1009,11 @@ defmodule Phantom.Router do
 
       mount_runtime_tools only: [:runtime_eval], timeout: 5_000
 
+  Or give a tool options of its own in `:only`. Like any keyword list, they
+  come after the plain names:
+
+      mount_runtime_tools only: [:runtime_memory, runtime_eval: [timeout: 5_000]]
+
   The router defines a function for each mounted tool, named after it, such
   as `runtime_memory/2`.
   """

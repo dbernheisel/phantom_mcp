@@ -17,7 +17,26 @@ defmodule Phantom.Tools do
     declarations = module.__tools__()
     {only, call_opts} = Keyword.pop(opts, :only, Keyword.keys(declarations))
 
-    case List.wrap(only) -- Keyword.keys(declarations) do
+    # Each entry is a tool name, or a name with options of its own:
+    # [:runtime_memory, runtime_processes: [max_rows: 500]]
+    tools =
+      Enum.map(List.wrap(only), fn
+        {name, tool_opts} when is_atom(name) and is_list(tool_opts) ->
+          {name, Keyword.merge(call_opts, tool_opts)}
+
+        name when is_atom(name) ->
+          {name, call_opts}
+
+        other ->
+          raise CompileError,
+            file: caller.file,
+            line: caller.line,
+            description:
+              "#{mount_name(module)} takes tool names or {name, options} in :only, " <>
+                "got: #{Macro.to_string(other)}"
+      end)
+
+    case Keyword.keys(tools) -- Keyword.keys(declarations) do
       [] ->
         :ok
 
@@ -30,13 +49,13 @@ defmodule Phantom.Tools do
               "It has #{inspect(Keyword.keys(declarations))}"
     end
 
-    for name <- List.wrap(only) do
+    for {name, tool_opts} <- tools do
       quote do
         unquote(Keyword.fetch!(declarations, name))
 
         @doc false
         def unquote(name)(args, session),
-          do: unquote(module).unquote(name)(args, session, unquote(call_opts))
+          do: unquote(module).unquote(name)(args, session, unquote(tool_opts))
       end
     end
   end

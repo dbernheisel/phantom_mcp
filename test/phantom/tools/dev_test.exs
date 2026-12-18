@@ -29,7 +29,7 @@ defmodule Phantom.Tools.DevTest do
   defmodule RepoRouter do
     use Phantom.Router, name: "DevRepo", vsn: "1.0"
 
-    mount_dev_tools(only: [:execute_sql], repo: Phantom.Tools.DevTest.FakeRepo, max_rows: 1)
+    mount_dev_tools only: [:execute_sql], repo: Phantom.Tools.DevTest.FakeRepo, max_rows: 1
   end
 
   import Phantom.Test

@@ -15,10 +15,13 @@ defmodule Phantom.Tools.RuntimeTest do
   defmodule CappedRouter do
     use Phantom.Router, name: "RuntimeCapped", vsn: "1.0"
 
-    mount_runtime_tools(only: [:runtime_processes], max_rows: 2)
-    mount_runtime_tools(only: [:runtime_ets], max_bytes: 400)
-    mount_runtime_tools(only: [:runtime_trace], max_events: 5)
-    mount_runtime_tools(only: [:runtime_eval], timeout: 100)
+    mount_runtime_tools only: [
+                          :runtime_processes,
+                          runtime_ets: [max_bytes: 1_000, max_rows: 100],
+                          runtime_trace: [max_events: 5],
+                          runtime_eval: [timeout: 100]
+                        ],
+                        max_rows: 2
   end
 
   defmodule Holder do
@@ -84,7 +87,7 @@ defmodule Phantom.Tools.RuntimeTest do
       assert_raise CompileError, ~r/no tools named \[:runtime_nope\]/, fn ->
         defmodule UnknownTool do
           use Phantom.Router, name: "Unknown", vsn: "1.0"
-          mount_runtime_tools(only: [:runtime_nope])
+          mount_runtime_tools only: [:runtime_nope]
         end
       end
     end
@@ -245,7 +248,8 @@ defmodule Phantom.Tools.RuntimeTest do
       assert %{truncated: true, notes: [_ | _], rows: rows} =
                capped |> call_tool(:runtime_ets) |> structured()
 
-      assert byte_size(JSON.encode!(rows)) <= 400
+      assert byte_size(JSON.encode!(rows)) <= 1_000
+      assert length(rows) > 2, "the tool's own max_rows should override the shared one"
     end
   end
 

@@ -4,13 +4,13 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
   defmodule Router do
     use Phantom.Router, name: "RuntimeDistributed", vsn: "1.0"
 
-    mount_runtime_tools(only: [:runtime_memory, :runtime_processes])
+    mount_runtime_tools only: [:runtime_memory, :runtime_processes]
   end
 
   defmodule ImpatientRouter do
     use Phantom.Router, name: "RuntimeImpatient", vsn: "1.0"
 
-    mount_runtime_tools(only: [:runtime_memory], timeout: 0)
+    mount_runtime_tools only: [:runtime_memory], timeout: 0
   end
 
   import Phantom.Test
