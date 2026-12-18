@@ -9,34 +9,16 @@ defmodule Phantom.Tools.RuntimeTest do
   defmodule Router do
     use Phantom.Router, name: "Runtime", vsn: "1.0"
 
-    tool :runtime_memory, Phantom.Tools.Runtime
-    tool :runtime_processes, Phantom.Tools.Runtime
-    tool :runtime_process, Phantom.Tools.Runtime
-    tool :runtime_ets, Phantom.Tools.Runtime
-    tool :runtime_ports, Phantom.Tools.Runtime
-    tool :runtime_supervisors, Phantom.Tools.Runtime
-    tool :runtime_trace, Phantom.Tools.Runtime
-    tool :runtime_eval, Phantom.Tools.Runtime
-  end
-
-  defmodule Capped do
-    defdelegate __phantom_tool__(function), to: Phantom.Tools.Runtime
-
-    def runtime_processes(args, session),
-      do: Runtime.runtime_processes(args, session, max_rows: 2)
-
-    def runtime_ets(args, session), do: Runtime.runtime_ets(args, session, max_bytes: 400)
-    def runtime_trace(args, session), do: Runtime.runtime_trace(args, session, max_events: 5)
-    def runtime_eval(args, session), do: Runtime.runtime_eval(args, session, timeout: 100)
+    mount_runtime_tools()
   end
 
   defmodule CappedRouter do
     use Phantom.Router, name: "RuntimeCapped", vsn: "1.0"
 
-    tool :runtime_processes, Phantom.Tools.RuntimeTest.Capped
-    tool :runtime_ets, Phantom.Tools.RuntimeTest.Capped
-    tool :runtime_trace, Phantom.Tools.RuntimeTest.Capped
-    tool :runtime_eval, Phantom.Tools.RuntimeTest.Capped
+    mount_runtime_tools(only: [:runtime_processes], max_rows: 2)
+    mount_runtime_tools(only: [:runtime_ets], max_bytes: 400)
+    mount_runtime_tools(only: [:runtime_trace], max_events: 5)
+    mount_runtime_tools(only: [:runtime_eval], timeout: 100)
   end
 
   defmodule Holder do
@@ -79,7 +61,7 @@ defmodule Phantom.Tools.RuntimeTest do
   end
 
   describe "declarations" do
-    test "a bare declaration lists with a description and input schema" do
+    test "every tool lists with a description and schemas" do
       tools = Router.__phantom__(:info).tools
 
       for name <- @runtime_tools do
@@ -90,6 +72,20 @@ defmodule Phantom.Tools.RuntimeTest do
 
         assert %Phantom.Tool.JSONSchema{} = tool.input_schema
         assert %Phantom.Tool.JSONSchema{} = tool.output_schema
+      end
+    end
+
+    test "only mounts the tools named" do
+      assert CappedRouter.__phantom__(:info).tools |> Enum.map(& &1.name) |> Enum.sort() ==
+               ~w[runtime_ets runtime_eval runtime_processes runtime_trace]
+    end
+
+    test "an unknown tool name doesn't compile" do
+      assert_raise CompileError, ~r/no tools named \[:runtime_nope\]/, fn ->
+        defmodule UnknownTool do
+          use Phantom.Router, name: "Unknown", vsn: "1.0"
+          mount_runtime_tools(only: [:runtime_nope])
+        end
       end
     end
 

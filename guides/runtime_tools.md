@@ -1,8 +1,9 @@
 # Runtime Tools
 
 Phantom ships tools that let an agent look inside your running application.
-You mount them in your own router, as ordinary tools, and decide who may call
-them.
+You mount them in your own router with `mount_runtime_tools` and
+`mount_dev_tools`, which add them as ordinary tools, and you decide who may
+call them.
 
 - `Phantom.Tools.Runtime` reads the running system: memory, processes, ETS
   tables, ports, supervision trees and short traces, and evaluates code.
@@ -36,17 +37,8 @@ defmodule MyApp.MCP.Router do
   use Phantom.Router, name: "MyApp", vsn: "1.0"
 
   if Mix.env() == :dev do
-    tool :get_docs, Phantom.Tools.Dev
-    tool :get_source_location, Phantom.Tools.Dev
-    tool :get_logs, Phantom.Tools.Dev
-    tool :execute_sql, Phantom.Tools.Dev
-
-    tool :runtime_memory, Phantom.Tools.Runtime
-    tool :runtime_processes, Phantom.Tools.Runtime
-    tool :runtime_process, Phantom.Tools.Runtime
-    tool :runtime_ets, Phantom.Tools.Runtime
-    tool :runtime_supervisors, Phantom.Tools.Runtime
-    tool :runtime_eval, Phantom.Tools.Runtime
+    mount_dev_tools repo: MyApp.Repo
+    mount_runtime_tools()
   end
 end
 ```
@@ -60,9 +52,8 @@ children =
   ] ++ if(Mix.env() == :dev, do: [Phantom.Tools.Dev.LogBuffer], else: [])
 ```
 
-Each tool brings its own description and schemas, so a bare `tool` line is
-enough. `execute_sql` takes the repo as an argument, such as `MyApp.Repo`;
-see [Options](#options) to fix it to one.
+Each tool brings its description and schemas. Without the `repo:` option,
+`execute_sql` takes the repo as an argument of the call, such as `MyApp.Repo`.
 
 Serve the router only on your machine in development, for example with
 `Phantom.Plug`'s default origin checks and your endpoint bound to localhost.
@@ -90,12 +81,14 @@ defmodule MyApp.MCP.Router do
   @runtime_tools ~w[runtime_memory runtime_processes runtime_process runtime_ets
                     runtime_ports runtime_supervisors]
 
-  tool :runtime_memory, Phantom.Tools.Runtime
-  tool :runtime_processes, Phantom.Tools.Runtime
-  tool :runtime_process, Phantom.Tools.Runtime
-  tool :runtime_ets, Phantom.Tools.Runtime
-  tool :runtime_ports, Phantom.Tools.Runtime
-  tool :runtime_supervisors, Phantom.Tools.Runtime
+  mount_runtime_tools only: [
+                        :runtime_memory,
+                        :runtime_processes,
+                        :runtime_process,
+                        :runtime_ets,
+                        :runtime_ports,
+                        :runtime_supervisors
+                      ]
 
   # ... your other tools
 
@@ -177,47 +170,29 @@ nodes' rows. `runtime_process` follows the pid to its node. `runtime_trace` and
 
 ## Options
 
-To change a tool's limits, point it at a function of your own that passes
-options, and delegate `__phantom_tool__/1` to keep the tool's description and
-schemas:
+Mount tools with different options by mounting them on separate lines:
 
 ```elixir
-defmodule MyApp.MCP.Introspection do
-  defdelegate __phantom_tool__(function), to: Phantom.Tools.Runtime
+mount_runtime_tools only: [:runtime_memory, :runtime_ets]
+mount_runtime_tools only: [:runtime_processes], max_rows: 500
+mount_runtime_tools only: [:runtime_eval], timeout: 5_000
+```
 
-  def runtime_processes(args, session),
-    do: Phantom.Tools.Runtime.runtime_processes(args, session, max_rows: 500)
+See `Phantom.Tools.Runtime` and `Phantom.Tools.Dev` for every option.
 
-  def runtime_eval(args, session),
-    do: Phantom.Tools.Runtime.runtime_eval(args, session, timeout: 5_000)
+Each mounted tool is handled by a function the macro defines in your router,
+named after the tool, such as `runtime_memory/2`. To check something of your
+own before a tool runs, declare the tool yourself instead and call the
+built-in function from your handler:
+
+```elixir
+tool :runtime_eval, description: "Evaluates Elixir code. Staff only." do
+  field :code, :string, required: true
+end
+
+def runtime_eval(args, session) do
+  if MyApp.Auth.may_eval?(session.principal),
+    do: Phantom.Tools.Runtime.runtime_eval(args, session, timeout: 5_000),
+    else: {:reply, Phantom.Tool.error("Not allowed."), session}
 end
 ```
-
-```elixir
-tool :runtime_processes, MyApp.MCP.Introspection
-tool :runtime_eval, MyApp.MCP.Introspection
-```
-
-The module must not be the router itself: a router's tools are built while
-it compiles, before its own functions exist.
-
-The same works for `Phantom.Tools.Dev`, for example to fix the repo:
-
-```elixir
-defmodule MyApp.MCP.DevTools do
-  defdelegate __phantom_tool__(function), to: Phantom.Tools.Dev
-
-  def execute_sql(args, session),
-    do: Phantom.Tools.Dev.execute_sql(args, session, repo: MyApp.Repo)
-end
-```
-
-See `Phantom.Tools.Runtime` and `Phantom.Tools.Dev` for every option. A wrapper
-is also where to add a check of your own before calling the built-in tool.
-
-## Tools of your own
-
-The built-in tools describe themselves with `__phantom_tool__/1`, and any
-module can do the same. It takes the function name and returns the fields of
-`Phantom.Tool.build/1`, such as `:description` and `:input_schema`. What the
-router declares wins over what the module returns.

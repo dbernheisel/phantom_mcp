@@ -163,21 +163,9 @@ defmodule Phantom.Tool do
   - `:idempotent` If `true`, calling the tool repeatedly with the same arguments has no additional effect (only meaningful when `:read_only` is `false`).
   - `:open_world` If `true`, the tool may interact with an "open world" of external entities.
 
-  ## Defaults from the handler
-
-  A handler module can describe its own tools by exporting
-  `__phantom_tool__/1`. It takes the function name and returns the fields
-  above as a keyword list. A field the router doesn't give is taken from it,
-  so a bare declaration is enough:
-
-      tool :runtime_memory, Phantom.Tools.Runtime
-
-  A field the router gives wins. The router's own module can't supply
-  defaults this way, because it's still being compiled when its tools are
-  built.
   """
   def build(attrs) do
-    attrs = attrs |> Map.new() |> put_handler_defaults()
+    attrs = Map.new(attrs)
 
     {annotation_attrs, attrs} =
       Map.split(attrs, ~w[title idempotent destructive read_only open_world]a)
@@ -197,26 +185,6 @@ defmodule Phantom.Tool do
         icons: build_icons(attrs[:icons]),
         ui: build_ui(ui_attrs)
     }
-  end
-
-  defp put_handler_defaults(%{handler: handler, function: function} = attrs)
-       when is_atom(handler) and is_atom(function) do
-    if handler_defaults?(handler) do
-      handler.__phantom_tool__(function)
-      |> Map.new()
-      |> Map.merge(attrs, fn _key, default, given ->
-        if is_nil(given), do: default, else: given
-      end)
-    else
-      attrs
-    end
-  end
-
-  defp put_handler_defaults(attrs), do: attrs
-
-  defp handler_defaults?(handler) do
-    not Module.open?(handler) and match?({:module, _}, Code.ensure_compiled(handler)) and
-      function_exported?(handler, :__phantom_tool__, 1)
   end
 
   defp build_icons(nil), do: nil

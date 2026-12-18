@@ -2,31 +2,20 @@ defmodule Phantom.Tools.Dev do
   @moduledoc """
   Tools for an agent working on your application in development: docs and
   source locations for any loaded module, recent logs, and SQL through your
-  Ecto repo. Mount them in your router in development only:
+  Ecto repo. Mount them in your router, in development only, with
+  `Phantom.Router.mount_dev_tools/1`:
 
       if Mix.env() == :dev do
-        tool :get_docs, Phantom.Tools.Dev
-        tool :get_source_location, Phantom.Tools.Dev
-        tool :get_logs, Phantom.Tools.Dev
-        tool :execute_sql, Phantom.Tools.Dev
+        mount_dev_tools repo: MyApp.Repo
       end
 
   `get_logs` needs `Phantom.Tools.Dev.LogBuffer` in your supervision tree.
-  `execute_sql` runs through the repo the call names, or the one you pass as
-  an option; Phantom doesn't depend on Ecto.
+  `execute_sql` runs through the repo you pass as an option, or else the one
+  the call names; Phantom doesn't depend on Ecto.
 
   See the [Runtime Tools](runtime_tools.md) guide.
 
   ## Options
-
-  As with `Phantom.Tools.Runtime`, pass options from a function of your own:
-
-      defmodule MyApp.MCP.Dev do
-        defdelegate __phantom_tool__(function), to: Phantom.Tools.Dev
-
-        def execute_sql(args, session),
-          do: Phantom.Tools.Dev.execute_sql(args, session, repo: MyApp.Repo)
-      end
 
   - `:repo` - for `execute_sql`, the Ecto repo to use. When it's set, the
     call can't name another.
@@ -34,11 +23,8 @@ defmodule Phantom.Tools.Dev do
   - `:buffer` - for `get_logs`, the name of the `Phantom.Tools.Dev.LogBuffer`.
   """
 
-  alias Phantom.Tool.JSONSchema
   alias Phantom.Tools.Dev.LogBuffer
   alias Phantom.Tools.Runtime
-
-  @levels ~w[emergency alert critical error warning notice info debug]
 
   ## Tools
 
@@ -113,136 +99,132 @@ defmodule Phantom.Tools.Dev do
     end
   end
 
-  ## Specs
+  ## Declarations
 
   @doc false
-  def __phantom_tool__(:get_docs) do
-    [
-      description: """
-      Documentation for a module or function in this application or any of \
-      its dependencies, for the versions loaded. Takes a reference such as \
-      MyApp.Accounts, MyApp.Accounts.get_user or MyApp.Accounts.get_user/1, \
-      or :lists.reverse/1 for Erlang.\
-      """,
-      read_only: true,
-      input_schema: reference_schema()
-    ]
-  end
+  # The tool declarations that `Phantom.Router.mount_dev_tools/1` expands.
+  def __tools__ do
+    reference =
+      quote do
+        field :reference, :string,
+          required: true,
+          description: "A module, Module.function or Module.function/arity."
+      end
 
-  def __phantom_tool__(:get_source_location) do
     [
-      description: """
-      The file and line where a module or function is defined, in this \
-      application or any of its dependencies. Takes a reference such as \
-      MyApp.Accounts or MyApp.Accounts.get_user/1. Use it instead of searching \
-      for a definition.\
-      """,
-      read_only: true,
-      input_schema: reference_schema(),
-      output_schema: %{
-        type: "object",
-        required: [:locations],
-        properties: %{
-          locations: %{
-            type: "array",
-            items: %{
+      get_docs:
+        quote do
+          tool :get_docs,
+            description: """
+            Documentation for a module or function in this application or any of \
+            its dependencies, for the versions loaded. Takes a reference such as \
+            MyApp.Accounts, MyApp.Accounts.get_user or MyApp.Accounts.get_user/1, \
+            or :lists.reverse/1 for Erlang.\
+            """,
+            read_only: true do
+            unquote(reference)
+          end
+        end,
+      get_source_location:
+        quote do
+          tool :get_source_location,
+            description: """
+            The file and line where a module or function is defined, in this \
+            application or any of its dependencies. Takes a reference such as \
+            MyApp.Accounts or MyApp.Accounts.get_user/1. Use it instead of searching \
+            for a definition.\
+            """,
+            read_only: true,
+            output_schema: %{
               type: "object",
-              required: [:file],
+              required: [:locations],
               properties: %{
-                file: %{type: "string"},
-                line: %{type: ["integer", "null"]},
-                function: %{type: ["string", "null"]}
+                locations: %{
+                  type: "array",
+                  items: %{
+                    type: "object",
+                    required: [:file],
+                    properties: %{
+                      file: %{type: "string"},
+                      line: %{type: ["integer", "null"]},
+                      function: %{type: ["string", "null"]}
+                    }
+                  }
+                }
+              }
+            } do
+            unquote(reference)
+          end
+        end,
+      get_logs:
+        quote do
+          tool :get_logs,
+            description: """
+            Recent log lines from the running application, oldest first: what \
+            happened during a request, errors and warnings. Filter by level and text.\
+            """,
+            read_only: true,
+            output_schema: %{
+              type: "object",
+              required: [:lines],
+              properties: %{
+                lines: %{
+                  type: "array",
+                  items: %{
+                    type: "object",
+                    required: [:time, :level, :message],
+                    properties: %{
+                      time: %{type: "string"},
+                      level: %{type: "string"},
+                      message: %{type: "string"},
+                      module: %{type: ["string", "null"]}
+                    }
+                  }
+                }
+              }
+            } do
+            field :level, :string,
+              enum: ~w[emergency alert critical error warning notice info debug],
+              description: "Only lines at this level or more severe."
+
+            field :grep, :string, description: "Only lines containing this text, ignoring case."
+
+            field :tail, :integer,
+              minimum: 1,
+              description: "The newest lines to return at most. Default 50."
+          end
+        end,
+      execute_sql:
+        quote do
+          tool :execute_sql,
+            description: """
+            Runs a SQL query through the application's Ecto repo and returns the \
+            columns and rows. Pass values as arguments ($1, $2... or ?, depending on \
+            the database) rather than in the query. It can change data.\
+            """,
+            read_only: false,
+            destructive: true,
+            input_schema: %{
+              type: "object",
+              required: [:query],
+              properties: %{
+                query: %{type: "string", description: "The SQL query."},
+                arguments: %{type: "array", description: "Values for the query's parameters."},
+                repo: %{type: "string", description: "The Ecto repo module, such as MyApp.Repo."}
+              }
+            },
+            output_schema: %{
+              type: "object",
+              required: [:columns, :rows, :truncated],
+              properties: %{
+                columns: %{type: "array", items: %{type: "string"}},
+                rows: %{type: "array", items: %{type: "array"}},
+                num_rows: %{type: ["integer", "null"]},
+                truncated: %{type: "boolean"}
               }
             }
-          }
-        }
-      }
+        end
     ]
-  end
-
-  def __phantom_tool__(:get_logs) do
-    [
-      description: """
-      Recent log lines from the running application, oldest first: what \
-      happened during a request, errors and warnings. Filter by level and text.\
-      """,
-      read_only: true,
-      input_schema:
-        JSONSchema.build_from_fields([
-          JSONSchema.build_field(:level, :string,
-            enum: @levels,
-            description: "Only lines at this level or more severe."
-          ),
-          JSONSchema.build_field(:grep, :string,
-            description: "Only lines containing this text, ignoring case."
-          ),
-          JSONSchema.build_field(:tail, :integer,
-            minimum: 1,
-            description: "The newest lines to return at most. Default 50."
-          )
-        ]),
-      output_schema: %{
-        type: "object",
-        required: [:lines],
-        properties: %{
-          lines: %{
-            type: "array",
-            items: %{
-              type: "object",
-              required: [:time, :level, :message],
-              properties: %{
-                time: %{type: "string"},
-                level: %{type: "string"},
-                message: %{type: "string"},
-                module: %{type: ["string", "null"]}
-              }
-            }
-          }
-        }
-      }
-    ]
-  end
-
-  def __phantom_tool__(:execute_sql) do
-    [
-      description: """
-      Runs a SQL query through the application's Ecto repo and returns the \
-      columns and rows. Pass values as arguments ($1, $2... or ?, depending on \
-      the database) rather than in the query. It can change data.\
-      """,
-      read_only: false,
-      destructive: true,
-      input_schema: %{
-        type: "object",
-        required: [:query],
-        properties: %{
-          query: %{type: "string", description: "The SQL query."},
-          arguments: %{type: "array", description: "Values for the query's parameters."},
-          repo: %{type: "string", description: "The Ecto repo module, such as MyApp.Repo."}
-        }
-      },
-      output_schema: %{
-        type: "object",
-        required: [:columns, :rows, :truncated],
-        properties: %{
-          columns: %{type: "array", items: %{type: "string"}},
-          rows: %{type: "array", items: %{type: "array"}},
-          num_rows: %{type: ["integer", "null"]},
-          truncated: %{type: "boolean"}
-        }
-      }
-    ]
-  end
-
-  def __phantom_tool__(_function), do: []
-
-  defp reference_schema do
-    JSONSchema.build_from_fields([
-      JSONSchema.build_field(:reference, :string,
-        required: true,
-        description: "A module, Module.function or Module.function/arity."
-      )
-    ])
   end
 
   defp error(message, session), do: {:reply, Phantom.Tool.error(message), session}

@@ -2,14 +2,13 @@ defmodule Phantom.Tools.Runtime do
   @moduledoc """
   Tools that let an agent look inside your running application: memory,
   processes, ETS tables, ports, supervision trees, short traces, and code
-  evaluation. Mount the ones you want in your router as ordinary tools:
+  evaluation. Mount them in your router with
+  `Phantom.Router.mount_runtime_tools/1`:
 
-      tool :runtime_memory, Phantom.Tools.Runtime
-      tool :runtime_processes, Phantom.Tools.Runtime
+      mount_runtime_tools only: [:runtime_memory, :runtime_processes]
 
-  Each comes with its description and schemas (see `Phantom.Tool.build/1`),
-  so a bare declaration is enough. See the [Runtime Tools](runtime_tools.md)
-  guide for which to mount where, and how to limit them to your staff.
+  See the [Runtime Tools](runtime_tools.md) guide for which to mount where,
+  and how to limit them to your staff.
 
   All of them except `runtime_eval` are read-only and collect metadata only:
   never process state, process dictionaries, ETS contents or message
@@ -20,19 +19,9 @@ defmodule Phantom.Tools.Runtime do
 
   ## Options
 
-  To change a limit, point the tool at a function of your own that passes
-  options, and delegate `__phantom_tool__/1` to keep the descriptions and
-  schemas:
+  Pass options to `mount_runtime_tools/1`:
 
-      defmodule MyApp.MCP.Runtime do
-        defdelegate __phantom_tool__(function), to: Phantom.Tools.Runtime
-
-        def runtime_processes(args, session),
-          do: Phantom.Tools.Runtime.runtime_processes(args, session, max_rows: 500)
-      end
-
-      # in the router
-      tool :runtime_processes, MyApp.MCP.Runtime
+      mount_runtime_tools only: [:runtime_processes], max_rows: 500
 
   - `:max_rows` - rows returned at most. Default `100`.
   - `:max_bytes` - JSON size of the rows returned at most. Default `50_000`.
@@ -47,7 +36,6 @@ defmodule Phantom.Tools.Runtime do
     Default `10_000`.
   """
 
-  alias Phantom.Tool.JSONSchema
   alias Phantom.Tools.Runtime.Collect
   alias Phantom.Tools.Runtime.Trace
 
@@ -208,252 +196,219 @@ defmodule Phantom.Tools.Runtime do
     end
   end
 
-  ## Specs
+  ## Declarations
 
-  @doc false
-  def __phantom_tool__(:runtime_memory) do
-    [
-      description: """
-      Memory of the running application by category (processes, binary, ETS, \
-      code, atoms...), process, port, atom and ETS counts against their limits, \
-      memory taken from the OS by the allocators against what is in use, the \
-      run queue and uptime. With window_ms, also the change over that window.\
-      """,
-      read_only: true,
-      input_schema: fields([nodes_field(), window_field()]),
-      output_schema: rows_schema(%{memory: %{type: "object"}, process_count: int()})
-    ]
-  end
-
-  def __phantom_tool__(:runtime_processes) do
-    [
-      description: """
-      Processes ranked by memory, reductions or message queue length, \
-      optionally filtered by registered name, initial call or application, or \
-      grouped by one of those with counts and sums. With window_ms, ranks by \
-      the change over that window (*_delta fields), which finds what is busy \
-      or growing now.\
-      """,
-      read_only: true,
-      input_schema:
-        fields([
-          JSONSchema.build_field(:order_by, :string,
-            enum: ~w[memory reductions message_queue_len],
-            description: "What to rank by. Default memory."
-          ),
-          JSONSchema.build_field(:group_by, :string,
-            enum: ~w[initial_call registered_name application],
-            description: "Group processes by this field, with counts and sums."
-          ),
-          JSONSchema.build_field(:registered_name, :string,
-            description: "Only processes whose registered name contains this."
-          ),
-          JSONSchema.build_field(:initial_call, :string,
-            description: "Only processes whose initial call contains this, such as MyApp.Worker."
-          ),
-          JSONSchema.build_field(:application, :string,
-            description: "Only processes of this application."
-          ),
-          limit_field(),
-          window_field(),
-          nodes_field()
-        ]),
-      output_schema: rows_schema(%{node: str()})
-    ]
-  end
-
-  def __phantom_tool__(:runtime_process) do
-    [
-      description: """
-      One process in detail: registered name, initial call, current function \
-      and stacktrace (without arguments), status, links, monitors, ancestors, \
-      supervisor, memory and message queue length. Never its state.\
-      """,
-      read_only: true,
-      input_schema:
-        fields([
-          JSONSchema.build_field(:process, :string,
-            required: true,
-            description: "A pid such as <0.123.0>, or a registered name such as MyApp.Worker."
-          ),
-          JSONSchema.build_field(:node, :string,
-            description: "The node to look up a registered name on. Default this node."
-          )
-        ]),
-      output_schema:
-        rows_schema(%{pid: str(), initial_call: nullable_str(), current_stacktrace: strs()})
-    ]
-  end
-
-  def __phantom_tool__(:runtime_ets) do
-    [
-      description: """
-      ETS tables with their name, owner, type, protection, size and memory, \
-      ranked by memory or size. Never their contents. With window_ms, also \
-      size and memory changes over that window, which finds growing tables.\
-      """,
-      read_only: true,
-      input_schema:
-        fields([
-          JSONSchema.build_field(:order_by, :string,
-            enum: ~w[memory size],
-            description: "What to rank by. Default memory."
-          ),
-          JSONSchema.build_field(:name, :string,
-            description: "Only tables whose name contains this."
-          ),
-          limit_field(),
-          window_field(),
-          nodes_field()
-        ]),
-      output_schema: rows_schema(%{name: str(), owner: str(), size: int(), memory: int()})
-    ]
-  end
-
-  def __phantom_tool__(:runtime_ports) do
-    [
-      description: """
-      Ports and sockets with their owner process, local and peer address, \
-      queue size and I/O byte counters.\
-      """,
-      read_only: true,
-      input_schema:
-        fields([
-          JSONSchema.build_field(:order_by, :string,
-            enum: ~w[queue_size input output],
-            description: "What to rank by. Default queue_size."
-          ),
-          JSONSchema.build_field(:name, :string,
-            description: "Only ports whose driver name contains this, such as tcp."
-          ),
-          limit_field(),
-          nodes_field()
-        ]),
-      output_schema: rows_schema(%{name: str(), local_address: nullable_str()})
-    ]
-  end
-
-  def __phantom_tool__(:runtime_supervisors) do
-    [
-      description: """
-      The running applications' supervision trees: each supervisor's children \
-      with their id, pid, type, status and depth.\
-      """,
-      read_only: true,
-      input_schema:
-        fields([
-          JSONSchema.build_field(:application, :string,
-            description: "Only this application, such as my_app."
-          ),
-          JSONSchema.build_field(:max_depth, :integer,
-            minimum: 0,
-            description: "How deep to walk. Default 10."
-          ),
-          limit_field(),
-          nodes_field()
-        ]),
-      output_schema: rows_schema(%{application: str(), depth: int()})
-    ]
-  end
-
-  def __phantom_tool__(:runtime_trace) do
-    [
-      description: """
-      A short trace on this node, one at a time. Mode messages_to counts who \
-      sends messages to a process and what kind (never their contents). Mode \
-      calls counts calls and time per function of a module. Mode exits reports \
-      what a process starts, links to and how it exits.\
-      """,
-      read_only: true,
-      input_schema:
-        fields([
-          JSONSchema.build_field(:mode, :string,
-            required: true,
-            enum: ~w[messages_to calls exits],
-            description: "What to trace."
-          ),
-          JSONSchema.build_field(:process, :string,
-            description: "For messages_to and exits: a pid or registered name."
-          ),
-          JSONSchema.build_field(:module, :string,
-            description: "For calls: the module, such as MyApp.Repo."
-          ),
-          JSONSchema.build_field(:window_ms, :integer,
-            minimum: 1,
-            description: "How long to trace, in milliseconds. Default 1000."
-          )
-        ]),
-      output_schema: rows_schema(%{node: str()})
-    ]
-  end
-
-  def __phantom_tool__(:runtime_eval) do
-    [
-      description: """
-      Evaluates Elixir code on this node and returns the inspected result and \
-      anything it printed. It can change the running system. Prefer the other \
-      runtime tools to look around.\
-      """,
-      read_only: false,
-      destructive: true,
-      input_schema:
-        fields([
-          JSONSchema.build_field(:code, :string, required: true, description: "Elixir code.")
-        ]),
-      output_schema: %{
-        type: "object",
-        required: [:result, :output],
-        properties: %{result: str(), output: str()}
-      }
-    ]
-  end
-
-  def __phantom_tool__(_function), do: []
-
-  defp fields(fields), do: JSONSchema.build_from_fields(fields)
-
-  defp nodes_field do
-    JSONSchema.build_field(:nodes, {:array, :string},
-      description:
-        ~s|Node names to look at, or ["all"] for every connected node. Default this node.|
-    )
-  end
-
-  defp window_field do
-    JSONSchema.build_field(:window_ms, :integer,
-      minimum: 0,
-      description: "Sample twice this many milliseconds apart and report the changes."
-    )
-  end
-
-  defp limit_field do
-    JSONSchema.build_field(:limit, :integer, minimum: 1, description: "Rows to return at most.")
-  end
-
-  defp rows_schema(row_properties) do
-    %{
-      type: "object",
-      required: [:rows, :truncated, :notes, :errors],
-      properties: %{
-        rows: %{type: "array", items: %{type: "object", properties: row_properties}},
-        truncated: %{type: "boolean"},
-        notes: strs(),
-        errors: %{
-          type: "array",
-          items: %{
-            type: "object",
-            required: [:node, :error],
-            properties: %{node: str(), error: str()}
-          }
+  # What every collecting tool returns.
+  @rows_schema %{
+    type: "object",
+    required: [:rows, :truncated, :notes, :errors],
+    properties: %{
+      rows: %{type: "array", items: %{type: "object"}},
+      truncated: %{type: "boolean"},
+      notes: %{type: "array", items: %{type: "string"}},
+      errors: %{
+        type: "array",
+        items: %{
+          type: "object",
+          required: [:node, :error],
+          properties: %{node: %{type: "string"}, error: %{type: "string"}}
         }
       }
     }
-  end
+  }
 
-  defp str, do: %{type: "string"}
-  defp nullable_str, do: %{type: ["string", "null"]}
-  defp int, do: %{type: "integer"}
-  defp strs, do: %{type: "array", items: %{type: "string"}}
+  @doc false
+  # The tool declarations that `Phantom.Router.mount_runtime_tools/1` expands.
+  def __tools__ do
+    rows_schema = Macro.escape(@rows_schema)
+
+    nodes =
+      quote do
+        field :nodes, {:array, :string},
+          description:
+            ~s|Node names to look at, or ["all"] for every connected node. Default this node.|
+      end
+
+    window =
+      quote do
+        field :window_ms, :integer,
+          minimum: 0,
+          description: "Sample twice this many milliseconds apart and report the changes."
+      end
+
+    limit =
+      quote do
+        field :limit, :integer, minimum: 1, description: "Rows to return at most."
+      end
+
+    [
+      runtime_memory:
+        quote do
+          tool :runtime_memory,
+            description: """
+            Memory of the running application by category (processes, binary, ETS, \
+            code, atoms...), process, port, atom and ETS counts against their limits, \
+            memory taken from the OS by the allocators against what is in use, the \
+            run queue and uptime. With window_ms, also the change over that window.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            unquote(nodes)
+            unquote(window)
+          end
+        end,
+      runtime_processes:
+        quote do
+          tool :runtime_processes,
+            description: """
+            Processes ranked by memory, reductions or message queue length, \
+            optionally filtered by registered name, initial call or application, or \
+            grouped by one of those with counts and sums. With window_ms, ranks by \
+            the change over that window (*_delta fields), which finds what is busy \
+            or growing now.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :order_by, :string,
+              enum: ~w[memory reductions message_queue_len],
+              description: "What to rank by. Default memory."
+
+            field :group_by, :string,
+              enum: ~w[initial_call registered_name application],
+              description: "Group processes by this field, with counts and sums."
+
+            field :registered_name, :string,
+              description: "Only processes whose registered name contains this."
+
+            field :initial_call, :string,
+              description:
+                "Only processes whose initial call contains this, such as MyApp.Worker."
+
+            field :application, :string, description: "Only processes of this application."
+            unquote(limit)
+            unquote(window)
+            unquote(nodes)
+          end
+        end,
+      runtime_process:
+        quote do
+          tool :runtime_process,
+            description: """
+            One process in detail: registered name, initial call, current function \
+            and stacktrace (without arguments), status, links, monitors, ancestors, \
+            supervisor, memory and message queue length. Never its state.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :process, :string,
+              required: true,
+              description: "A pid such as <0.123.0>, or a registered name such as MyApp.Worker."
+
+            field :node, :string,
+              description: "The node to look up a registered name on. Default this node."
+          end
+        end,
+      runtime_ets:
+        quote do
+          tool :runtime_ets,
+            description: """
+            ETS tables with their name, owner, type, protection, size and memory, \
+            ranked by memory or size. Never their contents. With window_ms, also \
+            size and memory changes over that window, which finds growing tables.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :order_by, :string,
+              enum: ~w[memory size],
+              description: "What to rank by. Default memory."
+
+            field :name, :string, description: "Only tables whose name contains this."
+            unquote(limit)
+            unquote(window)
+            unquote(nodes)
+          end
+        end,
+      runtime_ports:
+        quote do
+          tool :runtime_ports,
+            description: """
+            Ports and sockets with their owner process, local and peer address, \
+            queue size and I/O byte counters.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :order_by, :string,
+              enum: ~w[queue_size input output],
+              description: "What to rank by. Default queue_size."
+
+            field :name, :string,
+              description: "Only ports whose driver name contains this, such as tcp."
+
+            unquote(limit)
+            unquote(nodes)
+          end
+        end,
+      runtime_supervisors:
+        quote do
+          tool :runtime_supervisors,
+            description: """
+            The running applications' supervision trees: each supervisor's children \
+            with their id, pid, type, status and depth.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :application, :string, description: "Only this application, such as my_app."
+            field :max_depth, :integer, minimum: 0, description: "How deep to walk. Default 10."
+            unquote(limit)
+            unquote(nodes)
+          end
+        end,
+      runtime_trace:
+        quote do
+          tool :runtime_trace,
+            description: """
+            A short trace on this node, one at a time. Mode messages_to counts who \
+            sends messages to a process and what kind (never their contents). Mode \
+            calls counts calls and time per function of a module. Mode exits reports \
+            what a process starts, links to and how it exits.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :mode, :string,
+              required: true,
+              enum: ~w[messages_to calls exits],
+              description: "What to trace."
+
+            field :process, :string,
+              description: "For messages_to and exits: a pid or registered name."
+
+            field :module, :string, description: "For calls: the module, such as MyApp.Repo."
+
+            field :window_ms, :integer,
+              minimum: 1,
+              description: "How long to trace, in milliseconds. Default 1000."
+          end
+        end,
+      runtime_eval:
+        quote do
+          tool :runtime_eval,
+            description: """
+            Evaluates Elixir code on this node and returns the inspected result and \
+            anything it printed. It can change the running system. Prefer the other \
+            runtime tools to look around.\
+            """,
+            read_only: false,
+            destructive: true,
+            output_schema: %{
+              type: "object",
+              required: [:result, :output],
+              properties: %{result: %{type: "string"}, output: %{type: "string"}}
+            } do
+            field :code, :string, required: true, description: "Elixir code."
+          end
+        end
+    ]
+  end
 
   ## Collection
 
