@@ -20,6 +20,17 @@ defmodule Phantom.Tools.DevTest do
     end
   end
 
+  defmodule OtherRepo do
+    def query(_sql, _params, _opts), do: {:ok, %{columns: ["other"], rows: [], num_rows: 0}}
+  end
+
+  defmodule MultiRepoRouter do
+    use Phantom.Router, name: "DevRepos", vsn: "1.0"
+
+    mount_dev_tools only: [:execute_sql],
+                    repo: [Phantom.Tools.DevTest.FakeRepo, Phantom.Tools.DevTest.OtherRepo]
+  end
+
   defmodule Router do
     use Phantom.Router, name: "Dev", vsn: "1.0"
 
@@ -37,6 +48,7 @@ defmodule Phantom.Tools.DevTest do
   setup do
     Phantom.Test.start(router: Router)
     Phantom.Test.start(router: RepoRouter)
+    Phantom.Test.start(router: MultiRepoRouter)
     {:ok, session: build_session(Router), repo_session: build_session(RepoRouter)}
   end
 
@@ -180,6 +192,25 @@ defmodule Phantom.Tools.DevTest do
                  repo: inspect(FakeRepo)
                })
                |> structured()
+    end
+
+    test "with several repos, uses the first unless the call names another" do
+      session = build_session(MultiRepoRouter)
+
+      assert %{columns: ["sql" | _]} =
+               session |> call_tool(:execute_sql, %{query: "SELECT 1"}) |> structured()
+
+      assert %{columns: ["other"]} =
+               session
+               |> call_tool(:execute_sql, %{query: "SELECT 1", repo: inspect(OtherRepo)})
+               |> structured()
+    end
+
+    test "a call can't name a repo the options don't list" do
+      MultiRepoRouter
+      |> build_session()
+      |> call_tool(:execute_sql, %{query: "SELECT 1", repo: "MyApp.SecretRepo"})
+      |> assert_tool_error(~r/MyApp.SecretRepo isn't one of/)
     end
 
     test "without a repo it errors cleanly", %{session: session} do

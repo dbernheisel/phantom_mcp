@@ -17,8 +17,10 @@ defmodule Phantom.Tools.Dev do
 
   ## Options
 
-  - `:repo` - for `execute_sql`, the Ecto repo to use. When it's set, the
-    call can't name another.
+  - `:repo` - for `execute_sql`, the Ecto repo to use, or a list of them.
+    With a list, the call picks one by name and gets the first if it names
+    none. When it's set, the call can't name a repo it doesn't list. Without
+    it, the call names any loaded repo.
   - `:max_rows` - for `execute_sql`, rows returned at most. Default `100`.
   - `:buffer` - for `get_logs`, the name of the `Phantom.Tools.Dev.LogBuffer`.
   """
@@ -210,7 +212,11 @@ defmodule Phantom.Tools.Dev do
               properties: %{
                 query: %{type: "string", description: "The SQL query."},
                 arguments: %{type: "array", description: "Values for the query's parameters."},
-                repo: %{type: "string", description: "The Ecto repo module, such as MyApp.Repo."}
+                repo: %{
+                  type: "string",
+                  description:
+                    "The Ecto repo module to use, such as MyApp.Repo, when the app has more than one."
+                }
               }
             },
             output_schema: %{
@@ -430,7 +436,20 @@ defmodule Phantom.Tools.Dev do
     end
   end
 
-  defp repo(repo, _name), do: {:ok, repo}
+  defp repo(repo, name) when is_atom(repo), do: repo([repo], name)
+  defp repo([first | _], nil), do: {:ok, first}
+
+  defp repo(repos, name) when is_list(repos) do
+    case Enum.find(repos, &(inspect(&1) == name or Atom.to_string(&1) == name)) do
+      nil ->
+        {:error,
+         "#{name} isn't one of the repos this tool may use: " <>
+           Enum.map_join(repos, ", ", &inspect/1) <> "."}
+
+      repo ->
+        {:ok, repo}
+    end
+  end
 
   defp query(repo, query, arguments) do
     case repo.query(query, arguments, []) do

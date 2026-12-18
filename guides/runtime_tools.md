@@ -52,8 +52,10 @@ children =
   ] ++ if(Mix.env() == :dev, do: [Phantom.Tools.Dev.LogBuffer], else: [])
 ```
 
-Each tool brings its description and schemas. Without the `repo:` option,
-`execute_sql` takes the repo as an argument of the call, such as `MyApp.Repo`.
+Each tool brings its description and schemas. With more than one repo, list
+them: `mount_dev_tools repo: [MyApp.Repo, MyApp.AnalyticsRepo]`. A call then
+picks one by name, such as `MyApp.AnalyticsRepo`, and gets the first if it
+names none. Without the `repo:` option, a call can name any loaded repo.
 
 Serve the router only on your machine in development, for example with
 `Phantom.Plug`'s default origin checks and your endpoint bound to localhost.
