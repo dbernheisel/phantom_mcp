@@ -3,7 +3,7 @@ defmodule Phantom.Tracker do
   Track open streams so that notifications and requests can be sent to clients.
 
   Phantom.Tracker runs on [Group](https://hex.pm/packages/group), which
-  `Phantom.Application` starts as `Phantom.Group` when `:group` is a
+  Phantom's application starts as `Phantom.Group` when `:group` is a
   dependency. Nodes connected by Erlang distribution share what it tracks.
 
   For example, a request may need to elicit more input from the client, so the
