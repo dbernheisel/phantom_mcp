@@ -26,13 +26,12 @@ Phantom implements these MCP requests on your behalf:
   them by default. To disable, return `allow_resource_templates(session, [])`
   in `connect/2`.
 - `resources/read` dispatches the request to your handler.
-- `resources/subscribe` and `resources/unsubscribe` are available if the
-  router is configured with `pubsub`. See
-  [Resources](resources.md#subscriptions).
+- `resources/subscribe` and `resources/unsubscribe` are available over
+  Streamable HTTP. See [Resources](resources.md#subscriptions).
 - `completion/complete` dispatches the request to the completion function for
   the given prompt or resource template.
-- `logging/setLevel` is available if the router is configured with `pubsub`.
-  Send logs to the client with `Phantom.ClientLogger`, such as
+- `logging/setLevel` is available. Send logs to the client with
+  `Phantom.ClientLogger`, such as
   `Phantom.ClientLogger.info(session, %{message: "Indexing"}, "search")`; see
   [log levels](https://modelcontextprotocol.io/specification/2025-03-26/server/utilities/logging#log-levels).
 - `elicitation/create` requests input from the client to complete a request

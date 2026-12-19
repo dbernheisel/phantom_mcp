@@ -83,7 +83,6 @@ defmodule Phantom.EventsTest do
 
   setup do
     start_supervised({Phoenix.PubSub, name: Test.PubSub})
-    start_supervised({Phantom.Tracker, [name: Phantom.Tracker, pubsub_server: Test.PubSub]})
     PT.start(router: Router)
 
     on_exit(fn ->
@@ -144,7 +143,7 @@ defmodule Phantom.EventsTest do
 
   describe "server/discover" do
     test "advertises the extension with listChanged" do
-      session = PT.build_session(Router, protocol_version: @version, pubsub: Test.PubSub)
+      session = PT.build_session(Router, protocol_version: @version)
 
       request = %{PT.build_request("server/discover") | meta: session.request.meta}
       session = %{session | pid: self(), request: request}

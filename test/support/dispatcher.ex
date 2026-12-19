@@ -3,7 +3,6 @@ defmodule Phantom.TestDispatcher do
   import Plug.Test
 
   @opts Phantom.Plug.init(
-          pubsub: Test.PubSub,
           router: Test.MCP.Router,
           validate_origin: false
         )

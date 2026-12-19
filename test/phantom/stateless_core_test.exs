@@ -313,16 +313,6 @@ defmodule Phantom.StatelessCoreTest do
   # The end-to-end cross-node version lives in
   # test/phantom/distributed_test.exs.
   describe "re-entry: `{:noreply, Session.elicit(..., state: ...)}`" do
-    setup do
-      start_supervised({Phoenix.PubSub, name: Test.StatelessReentry.PubSub})
-
-      start_supervised(
-        {Phantom.Tracker, [name: Phantom.Tracker, pubsub_server: Test.StatelessReentry.PubSub]}
-      )
-
-      :ok
-    end
-
     test "dispatcher returns serializable state, then re-applies the handler on any node" do
       session = build_session()
       request = build_request(%{"protocolVersion" => "2026-07-28"}, "elicit_demo", %{"q" => "hi"})

@@ -71,7 +71,6 @@ defmodule Phantom.EventWebhookTest do
 
   setup do
     start_supervised({Phoenix.PubSub, name: Test.PubSub})
-    start_supervised({Phantom.Tracker, [name: Phantom.Tracker, pubsub_server: Test.PubSub]})
 
     on_exit(fn ->
       :persistent_term.erase({Router, :revoked})

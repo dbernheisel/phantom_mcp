@@ -1,6 +1,5 @@
 defmodule Phantom.Plug do
   @default_opts [
-    pubsub: nil,
     origins: ["http://localhost:4000"],
     validate_origin: true,
     validate_session: false,
@@ -48,9 +47,7 @@ defmodule Phantom.Plug do
     scope "/mcp" do
       pipe_through :mcp
 
-      forward "/", Phantom.Plug,
-        router: MyApp.MCPRouter,
-        pubsub: MyApp.PubSub
+      forward "/", Phantom.Plug, router: MyApp.MCPRouter
     end
   end
   ```
@@ -72,10 +69,7 @@ defmodule Phantom.Plug do
 
     forward "/mcp",
         to: Phantom.Plug,
-        init_opts: [
-          router: MyApp.MCP.Router,
-          pubsub: MyApp.PubSub
-        ]
+        init_opts: [router: MyApp.MCP.Router]
   end
   ```
 
@@ -180,8 +174,12 @@ defmodule Phantom.Plug do
     rebinding requests that a browser sends with an attacker's `Host`.
   - `:session_timeout` - Session timeout in milliseconds (default: 30s)
   - `:max_request_size` - Maximum request size in bytes (default: 1MB)
+  - `:pubsub` - Deprecated, and does nothing: streams and subscriptions run on
+    Group. Phantom 0.11 removes it.
   """
   def init(opts) do
+    Phantom.Deprecation.pubsub("Phantom.Plug", opts[:pubsub])
+
     @default_opts
     |> Keyword.merge(opts)
     |> Map.new()
@@ -219,7 +217,7 @@ defmodule Phantom.Plug do
 
     session =
       Session.new(session_id,
-        pubsub: opts.pubsub,
+        pubsub: opts[:pubsub],
         tracked: true,
         transport_pid: conn.owner,
         pid: self(),
@@ -287,22 +285,22 @@ defmodule Phantom.Plug do
   # A session id the server did not issue (or terminated) is answered with
   # 404 so the client initializes again. `initialize` itself starts a session,
   # and requests without a session id are not checked.
-  defp validate_session({:ok, session} = result, conn, %{validate_session: true} = opts) do
+  defp validate_session({:ok, session} = result, conn, %{validate_session: true}) do
     session_id = get_req_header(conn, "mcp-session-id") |> List.first()
 
     cond do
       is_nil(session_id) or conn.private.phantom.modern -> result
       conn.body_params["method"] == "initialize" -> result
-      known_session?(session.id, opts.pubsub) -> result
+      known_session?(session.id) -> result
       true -> {:not_found, "Session not found"}
     end
   end
 
   defp validate_session(result, _conn, _opts), do: result
 
-  # Without the table (an escript), sessions cannot be told apart. With a
-  # pubsub, another node's `initialize` may not have replicated here yet.
-  defp known_session?(session_id, pubsub, retries \\ 5) do
+  # Without the table (an escript), sessions cannot be told apart. Another
+  # node's `initialize` may not have replicated here yet.
+  defp known_session?(session_id, retries \\ 5) do
     cond do
       not Phantom.SessionMeta.available?() ->
         true
@@ -310,12 +308,12 @@ defmodule Phantom.Plug do
       Phantom.SessionMeta.get(session_id) ->
         true
 
-      is_nil(pubsub) or retries == 0 ->
+      retries == 0 ->
         false
 
       true ->
         Process.sleep(20)
-        known_session?(session_id, pubsub, retries - 1)
+        known_session?(session_id, retries - 1)
     end
   end
 
@@ -1167,7 +1165,7 @@ defmodule Phantom.Plug do
     try do
       Session.start_loop(
         conn: conn,
-        pubsub: opts.pubsub,
+        pubsub: opts[:pubsub],
         continue_fun: &continue/1,
         session: conn.private.phantom.session,
         timeout: opts.session_timeout,

@@ -147,9 +147,10 @@ return `allow_resource_templates(session, [])` to disable them.
 
 ## Subscriptions
 
-Clients can subscribe to a resource and be notified when it changes. This
-needs a `pubsub` configured on `Phantom.Plug` and `Phantom.Tracker` running;
-see [Deployment](deployment.md#persistent-streams).
+Clients can subscribe to a resource and be notified when it changes.
+Subscriptions are offered over Streamable HTTP, not stdio. Phantom tracks them
+with Group, so nodes connected by Erlang distribution share them; see
+[Deployment](deployment.md#persistent-streams).
 
 For bulk writes, collect the changed URIs in your application and notify
 Phantom once. This lets Phantom group the resources by subscribed session and

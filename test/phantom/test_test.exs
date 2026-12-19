@@ -4,11 +4,9 @@ defmodule Phantom.TestTest do
   import Phantom.Test
 
   setup do
-    start_supervised!({Phoenix.PubSub, name: TestFramework.PubSub})
+    Phantom.Test.start(router: Test.MCP.Router)
 
-    Phantom.Test.start(router: Test.MCP.Router, pubsub: TestFramework.PubSub)
-
-    {:ok, session: build_session(Test.MCP.Router, pubsub: TestFramework.PubSub)}
+    {:ok, session: build_session(Test.MCP.Router)}
   end
 
   describe "call_tool/3" do
@@ -164,13 +162,72 @@ defmodule Phantom.TestTest do
     end
   end
 
+  describe "build_session/2 acts like an HTTP session" do
+    defmodule StreamHandler do
+      alias Phantom.Session
+
+      def stream_tool(_params, session) do
+        level = Session.set_log_level(session, session.request, "info")
+        subscribe = Session.subscribe_to_resource(session, "test:///text/1")
+        {:reply, Phantom.Tool.text("#{level} #{subscribe}"), session}
+      end
+    end
+
+    test "advertises resource subscriptions, list-changed notices and logging" do
+      session = build_session(Test.MCP.Router)
+      request = build_request("server/discover")
+
+      assert {:reply, %{capabilities: capabilities}, _session} =
+               Test.MCP.Router.dispatch_method(["server/discover", %{}, request, session])
+
+      assert capabilities.resources.subscribe
+      assert capabilities.logging == %{}
+      assert %{listChanged: true} = capabilities.extensions[Phantom.Event.extension()]
+    end
+
+    test "answers logging/setLevel and resources/subscribe from the test process at once" do
+      session = build_session(Test.MCP.Router)
+      set_level = build_request("logging/setLevel")
+      subscribe = build_request("resources/subscribe")
+
+      assert {:reply, %{}, _session} =
+               Test.MCP.Router.dispatch_method([
+                 "logging/setLevel",
+                 %{"level" => "info"},
+                 set_level,
+                 session
+               ])
+
+      assert {:reply, %{}, _session} =
+               Test.MCP.Router.dispatch_method([
+                 "resources/subscribe",
+                 %{"uri" => "test:///text/1"},
+                 subscribe,
+                 session
+               ])
+
+      assert :ok = Phantom.Session.subscribe_to_resource(session, "test:///text/1")
+    end
+
+    test "sets the log level and subscribes to resources from a handler at once" do
+      Phantom.Cache.add_tool(Test.MCP.Router, %{
+        name: "stream_tool",
+        handler: StreamHandler,
+        function: :stream_tool,
+        description: "sets the log level and subscribes to a resource"
+      })
+
+      Test.MCP.Router
+      |> build_session()
+      |> call_tool(:stream_tool, %{})
+      |> assert_tool_text("ok ok")
+    end
+  end
+
   describe "build_session/2 allow-lists" do
     test "filtered tool is invisible to dispatcher", %{session: _} do
       session =
-        build_session(Test.MCP.Router,
-          pubsub: TestFramework.PubSub,
-          allowed_tools: ["echo_tool"]
-        )
+        build_session(Test.MCP.Router, allowed_tools: ["echo_tool"])
 
       session
       |> call_tool(:with_error_tool, %{})
@@ -213,7 +270,6 @@ defmodule Phantom.TestTest do
       {:ok,
        session:
          build_session(Test.MCP.Router,
-           pubsub: TestFramework.PubSub,
            protocol_version: "2026-07-28",
            log_level: "debug"
          )}

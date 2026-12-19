@@ -35,16 +35,13 @@ defmodule Phantom.Test do
         end
       end
 
-  ## PubSub
+  ## Sessions
 
-  `Phantom.Tracker` runs on Group, which Phantom starts. Pass `:pubsub` to
-  `build_session/2` for a session that finds its streams through
-  `Phantom.Tracker`, as an HTTP session does:
-
-      Phantom.Test.build_session(MyApp.MCP.Router, pubsub: MyApp.PubSub)
-
-  Side-channel assertions (`assert_progress_seen/1`, `assert_client_log_seen/1`)
-  work without PubSub: they read messages cast directly to the test process.
+  A session from `build_session/2` acts like an HTTP one: it advertises
+  resource subscriptions, list-changed notices and logging. The test process
+  stands in for the session's stream, so side-channel assertions
+  (`assert_progress_seen/1`, `assert_client_log_seen/1`) read what is sent to
+  it.
   """
 
   import ExUnit.Assertions
@@ -75,6 +72,10 @@ defmodule Phantom.Test do
     :respond
   ]
 
+  # What a handler asks of the session's stream, which the test process
+  # stands in for.
+  @stream_calls [:set_log_level, :subscribe_resource, :unsubscribe_resource]
+
   defmodule TimeoutError do
     @moduledoc "Raised when a blocking dispatcher does not receive a response in time."
     defexception [:message]
@@ -85,28 +86,20 @@ defmodule Phantom.Test do
 
   Options:
     * `:router` - required. The MCP router module.
-    * `:pubsub` - optional. Phoenix.PubSub server name. Raises when
-      `:phoenix_pubsub` isn't loaded; Phantom doesn't use it otherwise.
+    * `:pubsub` - deprecated, and does nothing. Phantom 0.11 removes it.
   """
   @spec start(keyword()) :: :ok
   def start(opts) do
     router = Keyword.fetch!(opts, :router)
+    Phantom.Deprecation.pubsub("Phantom.Test.start/1", opts[:pubsub])
     Cache.register(router)
-
-    case Keyword.get(opts, :pubsub) do
-      nil ->
-        :ok
-
-      pubsub ->
-        listen!(pubsub)
-    end
   end
 
   @doc """
   Build a `Phantom.Session` for use with the blocking dispatchers below.
 
   The session's `:pid` is wired during dispatch — you do not need to set
-  it. Options:
+  it. The calling process stands in for the session's stream. Options:
 
     * `:id` - session id (default: a fresh UUIDv7)
     * `:assigns` - session assigns (default: `%{}`)
@@ -114,8 +107,7 @@ defmodule Phantom.Test do
       `Phantom.Session.put_principal/2` sets it
     * `:allowed_tools` / `:allowed_prompts` / `:allowed_resource_templates`
       - allow-lists, like in `c:Phantom.Router.connect/2`.
-    * `:pubsub` - attach a pubsub server to the session. The session then
-      finds its streams through `Phantom.Tracker`, as an HTTP session does.
+    * `:pubsub` - deprecated, and does nothing. Phantom 0.11 removes it.
     * `:client_capabilities` - override the default capabilities map.
       Defaults to `%{elicitation: %{"url" => %{}}, sampling: %{}, roots: %{}}`
       so both form-mode and url-mode elicitation are supported in tests.
@@ -127,13 +119,14 @@ defmodule Phantom.Test do
   """
   @spec build_session(module(), keyword()) :: Session.t()
   def build_session(router, opts \\ []) do
+    Phantom.Deprecation.pubsub("Phantom.Test.build_session/2", opts[:pubsub])
     capabilities = Keyword.get(opts, :client_capabilities, default_capabilities())
 
     session =
       Session.new(opts[:id],
         router: router,
         pubsub: opts[:pubsub],
-        tracked: not is_nil(opts[:pubsub]),
+        tracked: true,
         assigns: opts[:assigns] || %{},
         principal: opts[:principal],
         allowed_tools: opts[:allowed_tools],
@@ -141,6 +134,9 @@ defmodule Phantom.Test do
         allowed_resource_templates: opts[:allowed_resource_templates],
         client_capabilities: capabilities
       )
+
+    # This process stands in for the session's stream.
+    Phantom.Tracker.subscribe_session(session.id)
 
     case opts[:protocol_version] do
       nil ->
@@ -601,6 +597,10 @@ defmodule Phantom.Test do
         GenServer.reply(from, response)
         await_response(request_id, timeout, deadline)
 
+      {:"$gen_call", from, call} when elem(call, 0) in @stream_calls ->
+        GenServer.reply(from, :ok)
+        await_response(request_id, timeout, deadline)
+
       {:"$gen_cast", {:send, payload}} ->
         send(self(), {:phantom_test_progress, payload})
         await_response(request_id, timeout, deadline)
@@ -674,19 +674,6 @@ defmodule Phantom.Test do
     after
       0 -> :ok
     end
-  end
-
-  defp listen!(pubsub) do
-    if not Code.ensure_loaded?(Phoenix.PubSub), do: raise_no_pubsub()
-    :ignore = Phantom.Tracker.start_link(pubsub_server: pubsub)
-    :ok
-  end
-
-  defp raise_no_pubsub do
-    raise """
-    Phantom.Test.start/1 received `:pubsub` but `:phoenix_pubsub` is not
-    loaded. Add `{:phoenix_pubsub, "~> 2.0"}` to your test dependencies.
-    """
   end
 
   defp stringify_keys(map) when is_map(map) do
