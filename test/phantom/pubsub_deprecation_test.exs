@@ -10,6 +10,10 @@ defmodule Phantom.PubSubDeprecationTest do
   # be captured too.
   defp warning(where, pubsub), do: "`pubsub: #{inspect(pubsub)}` on #{where} is deprecated"
 
+  setup ctx do
+    Phantom.Test.Warnings.forget_on_exit(ctx.test)
+  end
+
   describe "Phantom.Plug" do
     test "warns that pubsub: is deprecated", ctx do
       log =

@@ -130,6 +130,7 @@ defmodule Phantom.StdioTest do
 
   describe "pubsub:" do
     test "starts and warns that the option is deprecated", ctx do
+      Phantom.Test.Warnings.forget_on_exit(ctx.test)
       log = capture_log(fn -> start_stdio(pubsub: ctx.test) end)
 
       assert log =~ "`pubsub: #{inspect(ctx.test)}` on Phantom.Stdio is deprecated"

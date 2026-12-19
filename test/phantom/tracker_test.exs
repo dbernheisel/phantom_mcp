@@ -122,6 +122,8 @@ defmodule Phantom.TrackerTest do
   end
 
   test "still starts as a child, and warns that the child is deprecated", ctx do
+    Phantom.Test.Warnings.forget_on_exit(ctx.test)
+
     log =
       capture_log(fn ->
         assert {:ok, :undefined} =
