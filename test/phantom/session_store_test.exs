@@ -7,7 +7,6 @@ defmodule Phantom.SessionStoreTest do
 
   setup context do
     start_supervised({Phoenix.PubSub, name: Test.PubSub})
-    start_supervised({Phantom.Tracker, [name: Phantom.Tracker, pubsub_server: Test.PubSub]})
     Phantom.Cache.register(Test.MCP.Router)
 
     dir = Path.join(System.tmp_dir!(), "phantom-sessions-#{System.unique_integer([:positive])}")

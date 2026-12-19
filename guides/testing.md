@@ -77,13 +77,9 @@ end
 ## Progress and logs
 
 `assert_progress_seen/1` and `assert_client_log_seen/1` assert on the
-notifications a handler sent, without PubSub. Features that need PubSub,
-such as resource subscriptions and list-changed notifications across nodes,
-are opt-in:
-
-```elixir
-Phantom.Test.start(router: MyApp.MCP.Router, pubsub: MyApp.PubSub)
-```
+notifications a handler sent. A session from `build_session/2` acts like an
+HTTP one: it advertises resource subscriptions, list-changed notifications
+and logging.
 
 ## Over HTTP
 

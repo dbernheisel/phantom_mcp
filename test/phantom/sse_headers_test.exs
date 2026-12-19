@@ -15,7 +15,6 @@ defmodule Phantom.SSEHeadersTest do
 
   setup_all do
     start_supervised({Phoenix.PubSub, name: Test.PubSub})
-    start_supervised({Phantom.Tracker, [name: Phantom.Tracker, pubsub_server: Test.PubSub]})
     Phantom.Cache.register(Test.MCP.Router)
 
     start_supervised(

@@ -15,7 +15,6 @@ defmodule Phantom.PlugTest do
 
   setup do
     start_supervised({Phoenix.PubSub, name: Test.PubSub})
-    start_supervised({Phantom.Tracker, [name: Phantom.Tracker, pubsub_server: Test.PubSub]})
     Phantom.Cache.register(Test.MCP.Router)
     :ok
   end
@@ -686,6 +685,29 @@ defmodule Phantom.PlugTest do
       refute_receive {:response, 1, _, _}
     end
 
+    test "a session whose metadata arrives just after the request is accepted", context do
+      session_id = to_string(context.test)
+
+      # Another node's `initialize` reaches this node a moment later.
+      replicate_soon = fn conn ->
+        spawn(fn ->
+          Process.sleep(to_timeout(millisecond: 10))
+          Phantom.SessionMeta.put(session_id, %{client_info: %{}, client_capabilities: %{}})
+        end)
+
+        conn
+      end
+
+      request_ping(
+        session_id: session_id,
+        validate_session: true,
+        before_call: replicate_soon
+      )
+
+      assert_receive {:conn, conn}, 500
+      assert conn.status == 200
+    end
+
     test "a GET with an unknown session id returns 404", context do
       request_sse_stream(session_id: to_string(context.test), validate_session: true)
 
@@ -1293,7 +1315,6 @@ defmodule Phantom.PlugTest do
 
       opts =
         Phantom.Plug.init(
-          pubsub: Test.PubSub,
           router: Test.MCP.Router,
           validate_origin: false
         )
@@ -1326,7 +1347,6 @@ defmodule Phantom.PlugTest do
 
       opts =
         Phantom.Plug.init(
-          pubsub: Test.PubSub,
           router: Test.MCP.Router,
           validate_origin: false
         )

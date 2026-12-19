@@ -109,7 +109,6 @@ defmodule Phantom.Test.Conformance do
 
     plug_opts = [
       router: Phantom.Conformance.MCP.Router,
-      pubsub: Phantom.Test.PubSub,
       hosts: ["localhost", "127.0.0.1", "[::1]"],
       origins:
         for(

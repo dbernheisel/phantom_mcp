@@ -15,11 +15,28 @@
 - **Breaking** `Phantom.Tracker` runs on Group instead of `Phoenix.Tracker`,
   and what a client declares in `initialize` reaches the other nodes through
   Group instead of PubSub. GET streams, resource subscriptions and list-change
-  notices no longer need `pubsub:` or a `Phantom.Tracker` child; both are
-  still accepted and do nothing. Group uses Erlang distribution, so nodes that
-  cluster only through a PubSub adapter such as Redis must also connect with
-  Erlang distribution. `Phantom.Stdio` starts Phantom's application, for
-  escripts built with `app: nil`.
+  notices no longer need `pubsub:` or a `Phantom.Tracker` child. Group uses
+  Erlang distribution, so nodes that cluster only through a PubSub adapter
+  such as Redis must also connect with Erlang distribution. `Phantom.Stdio`
+  starts Phantom's application, for escripts built with `app: nil`.
+- **Breaking** Nodes on 0.9 and 0.10 don't share streams, so during a rolling
+  deploy a request may not reach its session's stream on a node of the other
+  version. A job queued on 0.10 with a `Phantom.Session.progress_ref/1` raises
+  on a 0.9 node, which expects the ref to name a PubSub.
+- Deprecated: `pubsub:` on `Phantom.Plug`, `Phantom.Stdio`,
+  `Phantom.Test.start/1` and `Phantom.Test.build_session/2`, and the
+  `{Phantom.Tracker, pubsub_server: ...}` child. They do nothing and log a
+  warning once. Phantom 0.11 removes them. `Phantom.A2A.Plug` still uses
+  `pubsub:`. A progress ref made before 0.10, which names a PubSub, still
+  delivers progress.
+- **Breaking** A session from `Phantom.Test.build_session/2` acts like an HTTP
+  one without `pubsub:`: it advertises resource subscriptions, list-changed
+  notifications and logging. A handler that sets the log level or subscribes
+  to a resource from it gets `:ok` at once instead of waiting 5 seconds for
+  `:error`.
+- Fix: With `validate_session: true`, a request for a session that another
+  node has just initialized is no longer answered `404 Not Found` before the
+  session reaches this node. Phantom waited for it only with `pubsub:`.
 - **Breaking** Set a session's principal with `Phantom.Session.put_principal/2`
   instead of `session.assigns[:request_state_principal]`. `requestState` and
   `subscriptions/listen` read it from `session.principal`.

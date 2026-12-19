@@ -18,7 +18,6 @@ defmodule Test.PlugRouter do
     to: Phantom.Plug,
     init_opts: [
       validate_origin: false,
-      pubsub: Test.PubSub,
       router: Test.MCP.Router
     ]
 

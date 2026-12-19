@@ -181,6 +181,7 @@ defmodule Phantom.Stdio do
     timeout = Keyword.get(opts, :session_timeout, :infinity)
 
     configure_logger(Keyword.get(opts, :log, :stderr))
+    Phantom.Deprecation.pubsub("Phantom.Stdio", pubsub)
 
     # An escript built with `app: nil` starts no applications, and
     # Phantom.Tracker needs Group running.

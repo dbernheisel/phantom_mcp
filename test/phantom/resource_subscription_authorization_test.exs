@@ -60,7 +60,6 @@ defmodule Phantom.ResourceSubscriptionAuthorizationTest do
   setup do
     Process.register(self(), @listener)
     start_supervised({Phoenix.PubSub, name: Test.PubSub})
-    start_supervised({Phantom.Tracker, [name: Phantom.Tracker, pubsub_server: Test.PubSub]})
     Phantom.Cache.register(Router)
 
     on_exit(fn ->

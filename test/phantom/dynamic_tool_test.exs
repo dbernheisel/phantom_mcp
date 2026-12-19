@@ -43,7 +43,6 @@ defmodule Phantom.DynamicToolTest do
   setup do
     Cache.register(TestRouter)
     start_supervised({Phoenix.PubSub, name: Test.PubSub})
-    start_supervised({Phantom.Tracker, [name: Phantom.Tracker, pubsub_server: Test.PubSub]})
     :ok
   end
 

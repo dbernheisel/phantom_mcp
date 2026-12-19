@@ -12,6 +12,7 @@ defmodule Phantom.StdioTest do
   use ExUnit.Case
 
   import ExUnit.CaptureIO
+  import ExUnit.CaptureLog
 
   alias Phantom.MockIO
 
@@ -124,6 +125,20 @@ defmodule Phantom.StdioTest do
       spec = Phantom.Stdio.child_spec(router: Test.MCP.Router)
       assert spec.id == Phantom.Stdio
       assert spec.start == {Phantom.Stdio, :start_link, [[router: Test.MCP.Router]]}
+    end
+  end
+
+  describe "pubsub:" do
+    test "starts and warns that the option is deprecated", ctx do
+      log = capture_log(fn -> start_stdio(pubsub: ctx.test) end)
+
+      assert log =~ "pubsub:"
+      assert log =~ "Phantom.Stdio"
+      assert log =~ "0.11"
+    end
+
+    test "is not needed, so doesn't warn when left out" do
+      refute capture_log(fn -> start_stdio() end) =~ "deprecated"
     end
   end
 

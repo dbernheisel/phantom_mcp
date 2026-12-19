@@ -1,6 +1,8 @@
 defmodule Phantom.TrackerTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   alias Phantom.Tracker
 
   defp unique(prefix), do: "#{prefix}-#{System.unique_integer([:positive])}"
@@ -119,11 +121,16 @@ defmodule Phantom.TrackerTest do
     end
   end
 
-  test "Phantom.Tracker still starts as a child" do
-    start_supervised!({Phoenix.PubSub, name: Phantom.TrackerTest.PubSub})
+  test "still starts as a child, and warns that the child is deprecated", ctx do
+    log =
+      capture_log(fn ->
+        assert {:ok, :undefined} =
+                 start_supervised({Tracker, name: Tracker, pubsub_server: ctx.test})
+      end)
 
-    assert {:ok, :undefined} =
-             start_supervised({Tracker, name: Tracker, pubsub_server: Phantom.TrackerTest.PubSub})
+    assert log =~ "Phantom.Tracker"
+    assert log =~ "deprecated"
+    assert log =~ "0.11"
   end
 
   defp wait_until(fun, attempts \\ 50) do

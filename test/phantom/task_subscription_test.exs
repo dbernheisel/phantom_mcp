@@ -57,7 +57,6 @@ defmodule Phantom.TaskSubscriptionTest do
 
   setup do
     start_supervised({Phoenix.PubSub, name: Test.PubSub})
-    start_supervised({Phantom.Tracker, [name: Phantom.Tracker, pubsub_server: Test.PubSub]})
     Phantom.Cache.register(Router)
     Phantom.Cache.register(CustomRouter)
     :persistent_term.put({Router, :owners}, %{"alice-1" => "alice", "bob-1" => "bob"})

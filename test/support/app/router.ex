@@ -11,7 +11,6 @@ defmodule Test.Router do
 
     forward "/", Phantom.Plug,
       router: Test.MCP.Router,
-      pubsub: Test.PubSub,
       validate_origin: false
   end
 

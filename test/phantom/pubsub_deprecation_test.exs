@@ -1,0 +1,76 @@
+defmodule Phantom.PubSubDeprecationTest do
+  use ExUnit.Case, async: true
+
+  import ExUnit.CaptureLog
+
+  alias Phantom.Session
+
+  # Each test names its own PubSub, since each option and value warns once.
+
+  describe "Phantom.Plug" do
+    test "warns that pubsub: is deprecated", ctx do
+      log =
+        capture_log(fn ->
+          opts = Phantom.Plug.init(router: Test.MCP.Router, pubsub: ctx.test)
+          assert opts.router == Test.MCP.Router
+        end)
+
+      assert log =~ "pubsub:"
+      assert log =~ "Phantom.Plug"
+      assert log =~ "0.11"
+    end
+
+    test "warns once, though Phoenix may call init/1 on every request", ctx do
+      log =
+        capture_log(fn ->
+          Phantom.Plug.init(router: Test.MCP.Router, pubsub: ctx.test)
+          Phantom.Plug.init(router: Test.MCP.Router, pubsub: ctx.test)
+        end)
+
+      assert [_before, _after] = String.split(log, "Phantom.Plug")
+    end
+
+    test "doesn't warn without pubsub:" do
+      refute capture_log(fn -> Phantom.Plug.init(router: Test.MCP.Router) end) =~ "deprecated"
+    end
+  end
+
+  test "Phantom.A2A.Plug doesn't warn about pubsub:, which it still uses", ctx do
+    log = capture_log(fn -> Phantom.A2A.Plug.init(router: Test.MCP.Router, pubsub: ctx.test) end)
+    refute log =~ "deprecated"
+  end
+
+  describe "Phantom.Test" do
+    test "start/1 warns that pubsub: is deprecated", ctx do
+      log =
+        capture_log(fn ->
+          assert :ok = Phantom.Test.start(router: Test.MCP.Router, pubsub: ctx.test)
+        end)
+
+      assert log =~ "pubsub:"
+      assert log =~ "Phantom.Test.start/1"
+      assert log =~ "0.11"
+    end
+
+    test "build_session/2 warns that pubsub: is deprecated", ctx do
+      log =
+        capture_log(fn ->
+          assert %Session{} = Phantom.Test.build_session(Test.MCP.Router, pubsub: ctx.test)
+        end)
+
+      assert log =~ "pubsub:"
+      assert log =~ "Phantom.Test.build_session/2"
+      assert log =~ "0.11"
+    end
+
+    test "doesn't warn without pubsub:" do
+      log =
+        capture_log(fn ->
+          Phantom.Test.start(router: Test.MCP.Router)
+          Phantom.Test.build_session(Test.MCP.Router)
+        end)
+
+      refute log =~ "deprecated"
+    end
+  end
+end

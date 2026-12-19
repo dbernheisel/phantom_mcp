@@ -31,7 +31,15 @@ defmodule Phantom.Tracker do
   @doc false
   # Group needs no process of its own here. The child remains so existing
   # supervision trees keep starting.
-  def start_link(_opts), do: :ignore
+  def start_link(opts) do
+    Phantom.Deprecation.warn_once(__MODULE__, opts[:pubsub_server], """
+    The `Phantom.Tracker` child is deprecated and starts nothing: Phantom \
+    starts Group itself. Remove it from your supervision tree. Phantom 0.11 \
+    removes it.\
+    """)
+
+    :ignore
+  end
 
   @doc "Track a request in the calling process"
   def track_request(pid, request_id, meta \\ %{}) when pid == self(),
