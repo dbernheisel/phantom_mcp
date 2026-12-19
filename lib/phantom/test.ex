@@ -99,7 +99,7 @@ defmodule Phantom.Test do
   Build a `Phantom.Session` for use with the blocking dispatchers below.
 
   The session's `:pid` is wired during dispatch — you do not need to set
-  it. Options:
+  it. The calling process stands in for the session's stream. Options:
 
     * `:id` - session id (default: a fresh UUIDv7)
     * `:assigns` - session assigns (default: `%{}`)
@@ -134,6 +134,9 @@ defmodule Phantom.Test do
         allowed_resource_templates: opts[:allowed_resource_templates],
         client_capabilities: capabilities
       )
+
+    # This process stands in for the session's stream.
+    Phantom.Tracker.subscribe_session(session.id)
 
     case opts[:protocol_version] do
       nil ->

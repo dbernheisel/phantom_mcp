@@ -128,9 +128,8 @@ defmodule Phantom.TrackerTest do
                  start_supervised({Tracker, name: Tracker, pubsub_server: ctx.test})
       end)
 
-    assert log =~ "Phantom.Tracker"
-    assert log =~ "deprecated"
-    assert log =~ "0.11"
+    assert log =~ "The `Phantom.Tracker` child is deprecated and starts nothing"
+    assert log =~ "Phantom 0.11 removes it"
   end
 
   defp wait_until(fun, attempts \\ 50) do

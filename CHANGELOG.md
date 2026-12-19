@@ -31,9 +31,9 @@
   delivers progress.
 - **Breaking** A session from `Phantom.Test.build_session/2` acts like an HTTP
   one without `pubsub:`: it advertises resource subscriptions, list-changed
-  notifications and logging. A handler that sets the log level or subscribes
-  to a resource from it gets `:ok` at once instead of waiting 5 seconds for
-  `:error`.
+  notifications and logging. Setting the log level or subscribing to a
+  resource with it, from a handler or from the test, returns `:ok` at once
+  instead of `:error` after 5 seconds.
 - Fix: With `validate_session: true`, a request for a session that another
   node has just initialized is no longer answered `404 Not Found` before the
   session reaches this node. Phantom waited for it only with `pubsub:`.

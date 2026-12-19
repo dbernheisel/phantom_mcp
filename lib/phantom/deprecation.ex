@@ -22,8 +22,9 @@ defmodule Phantom.Deprecation do
 
   def pubsub(where, pubsub) do
     warn_once({where, :pubsub}, pubsub, """
-    `pubsub:` on #{where} is deprecated and does nothing: Phantom tracks \
-    streams with Group. Remove it. Phantom 0.11 removes the option.\
+    `pubsub: #{inspect(pubsub)}` on #{where} is deprecated and does nothing: \
+    Phantom tracks streams with Group. Remove it. Phantom 0.11 removes the \
+    option.\
     """)
   end
 end

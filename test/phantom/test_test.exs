@@ -185,7 +185,31 @@ defmodule Phantom.TestTest do
       assert %{listChanged: true} = capabilities.extensions[Phantom.Event.extension()]
     end
 
-    test "sets the log level and subscribes to resources at once" do
+    test "answers logging/setLevel and resources/subscribe from the test process at once" do
+      session = build_session(Test.MCP.Router)
+      set_level = build_request("logging/setLevel")
+      subscribe = build_request("resources/subscribe")
+
+      assert {:reply, %{}, _session} =
+               Test.MCP.Router.dispatch_method([
+                 "logging/setLevel",
+                 %{"level" => "info"},
+                 set_level,
+                 session
+               ])
+
+      assert {:reply, %{}, _session} =
+               Test.MCP.Router.dispatch_method([
+                 "resources/subscribe",
+                 %{"uri" => "test:///text/1"},
+                 subscribe,
+                 session
+               ])
+
+      assert :ok = Phantom.Session.subscribe_to_resource(session, "test:///text/1")
+    end
+
+    test "sets the log level and subscribes to resources from a handler at once" do
       Phantom.Cache.add_tool(Test.MCP.Router, %{
         name: "stream_tool",
         handler: StreamHandler,

@@ -157,11 +157,6 @@ defmodule Phantom.A2A.BridgeTasksTest do
     start_supervised!({Agent, fn -> :ets.new(__MODULE__, [:named_table, :public, :set]) end})
     start_supervised!({Phoenix.PubSub, name: Phantom.A2A.BridgeTasksTest.PubSub})
 
-    start_supervised!(
-      {Phantom.Tracker,
-       [name: Phantom.Tracker, pubsub_server: Phantom.A2A.BridgeTasksTest.PubSub]}
-    )
-
     :ok
   end
 

@@ -26,20 +26,22 @@ defmodule Phantom.Tracker do
   def available?, do: true
 
   @doc false
-  def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}}
-
-  @doc false
-  # Group needs no process of its own here. The child remains so existing
-  # supervision trees keep starting.
-  def start_link(opts) do
+  # Warned here, in the process building the supervision tree, rather than in
+  # the supervisor that calls `start_link/1`.
+  def child_spec(opts) do
     Phantom.Deprecation.warn_once(__MODULE__, opts[:pubsub_server], """
     The `Phantom.Tracker` child is deprecated and starts nothing: Phantom \
     starts Group itself. Remove it from your supervision tree. Phantom 0.11 \
     removes it.\
     """)
 
-    :ignore
+    %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}}
   end
+
+  @doc false
+  # Group needs no process of its own here. The child remains so existing
+  # supervision trees keep starting.
+  def start_link(_opts), do: :ignore
 
   @doc "Track a request in the calling process"
   def track_request(pid, request_id, meta \\ %{}) when pid == self(),
@@ -154,6 +156,11 @@ defmodule Phantom.Tracker do
 
   @doc false
   def subscribe_session(session_id), do: join("session", session_id)
+
+  @doc false
+  # Whether the calling process is subscribed to the session, as its stream.
+  def session_subscriber?(session_id),
+    do: List.keymember?(members(group("session", session_id)), self(), 0)
 
   @doc false
   def call_session(session_id, message, timeout \\ 5_000)

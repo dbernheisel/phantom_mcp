@@ -132,13 +132,12 @@ defmodule Phantom.StdioTest do
     test "starts and warns that the option is deprecated", ctx do
       log = capture_log(fn -> start_stdio(pubsub: ctx.test) end)
 
-      assert log =~ "pubsub:"
-      assert log =~ "Phantom.Stdio"
-      assert log =~ "0.11"
+      assert log =~ "`pubsub: #{inspect(ctx.test)}` on Phantom.Stdio is deprecated"
+      assert log =~ "Phantom 0.11 removes the option"
     end
 
     test "is not needed, so doesn't warn when left out" do
-      refute capture_log(fn -> start_stdio() end) =~ "deprecated"
+      refute capture_log(fn -> start_stdio() end) =~ "` on Phantom.Stdio is deprecated"
     end
   end
 

@@ -404,7 +404,7 @@ defmodule Phantom.Session do
           :ok | :error
   def subscribe_to_resource(session, resource) do
     if tracked?(session),
-      do: session_call(session, {:subscribe_resource, resource}),
+      do: update_stream(session, {:subscribe_resource, resource}),
       else: :error
   end
 
@@ -416,7 +416,7 @@ defmodule Phantom.Session do
   @spec unsubscribe_to_resource(t(), string_uri :: String.t()) :: :ok | :error
   def unsubscribe_to_resource(session, uri) do
     if tracked?(session),
-      do: session_call(session, {:unsubscribe_resource, uri}),
+      do: update_stream(session, {:unsubscribe_resource, uri}),
       else: :error
   end
 
@@ -480,7 +480,7 @@ defmodule Phantom.Session do
   @spec set_log_level(t(), Request.t(), String.t()) :: :ok | :error
   def set_log_level(%__MODULE__{} = session, _request, level) do
     cond do
-      tracked?(session) -> session_call(session, {:set_log_level, level})
+      tracked?(session) -> update_stream(session, {:set_log_level, level})
       is_pid(session.pid) -> GenServer.cast(session.pid, {:set_log_level, level})
       true -> :error
     end
@@ -491,6 +491,14 @@ defmodule Phantom.Session do
   # session's streams run in other processes, on any node. A stdio or
   # `Phantom.Test` session is served by its own process.
   def tracked?(%__MODULE__{tracked: tracked}), do: tracked
+
+  # A process subscribed to its own session, as a `Phantom.Test` process is,
+  # is the session's stream and cannot call itself.
+  defp update_stream(%__MODULE__{} = session, message) do
+    if Phantom.Tracker.session_subscriber?(session.id),
+      do: GenServer.cast(self(), message),
+      else: session_call(session, message)
+  end
 
   # Calls the session's stream process, wherever it runs. A node that has not
   # learned of the stream from `Phantom.Tracker` yet reaches it through the
