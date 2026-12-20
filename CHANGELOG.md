@@ -1,15 +1,5 @@
 ## Unreleased
 
-- New: Runtime tools. `mount_runtime_tools` in your router adds tools that let
-  an agent inspect your running application: `runtime_memory`,
-  `runtime_processes`, `runtime_process`, `runtime_ets`, `runtime_ports`,
-  `runtime_supervisors`, `runtime_trace` and `runtime_eval`. All but
-  `runtime_eval` are read-only and collect metadata only, on one node or
-  several. `mount_dev_tools` adds `get_docs`, `get_source_location`,
-  `get_logs` and `execute_sql` for development. See the
-  [Runtime Tools](guides/runtime_tools.md) guide.
-- Fix: `tool :name, Handler` with a handler module and no options or `do`
-  block raised `must provide a module or function handler`.
 - **Breaking** Phantom depends on [Group](https://hex.pm/packages/group)
   and requires Elixir 1.19 or later, which Group requires.
 - **Breaking** `Phantom.Tracker` runs on Group instead of `Phoenix.Tracker`,
@@ -19,45 +9,30 @@
   Erlang distribution, so nodes that cluster only through a PubSub adapter
   such as Redis must also connect with Erlang distribution. `Phantom.Stdio`
   starts Phantom's application, for escripts built with `app: nil`.
-- **Breaking** Nodes on 0.9 and 0.10 don't share streams, so during a rolling
+- **Deployment note** Nodes on 0.9 and 0.10 don't share streams, so during a rolling
   deploy a request may not reach its session's stream on a node of the other
   version. A job queued on 0.10 with a `Phantom.Session.progress_ref/1` raises
   on a 0.9 node, which expects the ref to name a PubSub.
-- Deprecated: `pubsub:` on `Phantom.Plug`, `Phantom.Stdio`,
-  `Phantom.Test.start/1` and `Phantom.Test.build_session/2`, and the
-  `{Phantom.Tracker, pubsub_server: ...}` child. They do nothing and log a
-  warning once. Phantom 0.11 removes them. `Phantom.A2A.Plug` still uses
-  `pubsub:`. A progress ref made before 0.10, which names a PubSub, still
-  delivers progress.
-- **Breaking** A session from `Phantom.Test.build_session/2` acts like an HTTP
-  one without `pubsub:`: it advertises resource subscriptions, list-changed
+- **Breaking (Tests)** A session from `Phantom.Test.build_session/2` acts like an HTTP
+  one without `pubsub`: it advertises resource subscriptions, list-changed
   notifications and logging. Setting the log level or subscribing to a
   resource with it, from a handler or from the test, returns `:ok` at once
   instead of `:error` after 5 seconds.
-- Fix: With `validate_session: true`, a request for a session that another
-  node has just initialized is no longer answered `404 Not Found` before the
-  session reaches this node. Phantom waited for it only with `pubsub:`.
-- **Breaking** Set a session's principal with `Phantom.Session.put_principal/2`
+- **Breaking (A2A) ** Set a session's principal with `Phantom.Session.put_principal/2`
   instead of `session.assigns[:request_state_principal]`. `requestState` and
   `subscriptions/listen` read it from `session.principal`.
-- **Breaking** A JSON-RPC batch over Streamable HTTP from a client whose
+- **Breaking (aligning with spec)** A JSON-RPC batch over Streamable HTTP from a client whose
   `MCP-Protocol-Version` is `2025-06-18` or `2025-11-25` gets
   `400 Bad Request`, since MCP 2025-06-18 removed batching. Batches without
   the header, or on `2024-11-05` and `2025-03-26`, are still accepted.
-- Fix: A batch of only notifications and responses gets `202 Accepted` with
-  no body, as MCP 2025-03-26 requires, instead of an SSE stream.
-- Fix: A JSON-RPC batch that holds a notification or a client response no
-  longer crashes the session with `FunctionClauseError` in
-  `Phantom.Request.normalize_result/3`. Phantom sends nothing back for them,
-  as JSON-RPC requires, and answers the other requests in the batch.
-- Fix: A notification method sent with an `id`, such as
-  `notifications/cancelled` sent as a request, gets `-32601 Method not found`,
-  with `404 Not Found` under MCP `2026-07-28`, and cancels nothing. Over stdio
-  it got no answer.
-- Fix: Phantom compiles again without the optional `:mint` dependency. In
-  0.9.0 `use Phantom.A2A.Agent` raised at compile time without Mint, and
-  Phantom's own `Phantom.A2A.Bridge` uses it, so no project could compile
-  Phantom without Mint. `use Phantom.A2A.Agent` no longer checks for Mint.
+- New: Runtime tools. `mount_runtime_tools` in your router adds tools that let
+  an agent inspect your running application: `runtime_memory`,
+  `runtime_processes`, `runtime_process`, `runtime_ets`, `runtime_ports`,
+  `runtime_supervisors`, `runtime_trace` and `runtime_eval`. All but
+  `runtime_eval` are read-only and collect metadata only, on one node or
+  several. `mount_dev_tools` adds `get_docs`, `get_source_location`,
+  `get_logs` and `execute_sql` for development. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
 - New: `Phantom.Webhook.Client`, a behaviour for the HTTP client that
   `Phantom.Webhook` posts with. `Phantom.Webhook.Client.Mint` is the default
   and posts as `Phantom.Webhook.post/3` did. Set your own with
@@ -76,6 +51,31 @@
   `remove_event/2` change event types at runtime, and `Phantom.Test` gains
   `list_events`, `poll_events`, `subscribe_events`, and
   `unsubscribe_events`. See the [Events](guides/events.md) guide.
+- Fix: `tool :name, Handler` with a handler module and no options or `do`
+  block raised `must provide a module or function handler`.
+- Deprecated: `pubsub:` on `Phantom.Plug`, `Phantom.Stdio`,
+  `Phantom.Test.start/1` and `Phantom.Test.build_session/2`, and the
+  `{Phantom.Tracker, pubsub_server: ...}` child. They do nothing and log a
+  warning once. Phantom 0.11 removes them. `Phantom.A2A.Plug` still uses
+  `pubsub:`. A progress ref made before 0.10, which names a PubSub, still
+  delivers progress.
+- Fix: With `validate_session: true`, a request for a session that another
+  node has just initialized is no longer answered `404 Not Found` before the
+  session reaches this node. Phantom waited for it only with `pubsub:`.
+- Fix: A batch of only notifications and responses gets `202 Accepted` with
+  no body, as MCP 2025-03-26 requires, instead of an SSE stream.
+- Fix: A JSON-RPC batch that holds a notification or a client response no
+  longer crashes the session with `FunctionClauseError` in
+  `Phantom.Request.normalize_result/3`. Phantom sends nothing back for them,
+  as JSON-RPC requires, and answers the other requests in the batch.
+- Fix: A notification method sent with an `id`, such as
+  `notifications/cancelled` sent as a request, gets `-32601 Method not found`,
+  with `404 Not Found` under MCP `2026-07-28`, and cancels nothing. Over stdio
+  it got no answer.
+- Fix: Phantom compiles again without the optional `:mint` dependency. In
+  0.9.0 `use Phantom.A2A.Agent` raised at compile time without Mint, and
+  Phantom's own `Phantom.A2A.Bridge` uses it, so no project could compile
+  Phantom without Mint. `use Phantom.A2A.Agent` no longer checks for Mint.
 
 ## 0.9.0 (2026-11-30)
 
