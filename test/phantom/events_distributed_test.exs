@@ -2,7 +2,6 @@ defmodule Phantom.EventsDistributedTest do
   use Phantom.Test.NodeCase
 
   @node1 :"node1@127.0.0.1"
-  @node1_port 4101
   @node2_port 4102
   @meta %{
     "io.modelcontextprotocol/protocolVersion" => "2026-07-28",
