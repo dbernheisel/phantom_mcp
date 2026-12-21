@@ -1,8 +1,8 @@
 defmodule Phantom.Tools.Runtime do
   @moduledoc """
   Tools that let an agent look inside your running application: memory,
-  processes, ETS tables, ports, supervision trees, short traces, and code
-  evaluation. Mount them in your router with
+  processes, ETS tables, ports, supervision trees, short traces, recent
+  errors, and code evaluation. Mount them in your router with
   `Phantom.Router.mount_runtime_tools/1`:
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes]
@@ -33,16 +33,21 @@ defmodule Phantom.Tools.Runtime do
   - `:max_window_ms` - the longest `window_ms` a call may ask for. Default
     `10_000`.
   - `:max_events` - trace events collected at most by `runtime_trace` and
-    `runtime_call_latency`. Default `10_000`.
+    `runtime_call_latency`, and errors kept at most by `runtime_errors` while
+    it listens. Default `10_000`.
   - `:endpoint` - for `runtime_eval`, the Phoenix endpoint whose code
     reloader recompiles changed code before the code runs. Default: the
     endpoint serving the request.
+  - `:buffer` - for `runtime_errors`, the name of the
+    `Phantom.Tools.Runtime.ErrorBuffer`. Default
+    `Phantom.Tools.Runtime.ErrorBuffer`.
   """
 
   @compile {:no_warn_undefined, Phoenix.CodeReloader}
 
   alias Phantom.Tools.Dev.LogBuffer
   alias Phantom.Tools.Runtime.Collect
+  alias Phantom.Tools.Runtime.ErrorBuffer
   alias Phantom.Tools.Runtime.Trace
 
   @defaults [
@@ -55,6 +60,9 @@ defmodule Phantom.Tools.Runtime do
   ]
 
   @eval_timeout 30_000
+
+  # How long runtime_errors listens on a node without an ErrorBuffer.
+  @listen_ms 1_000
 
   ## Tools
 
@@ -193,6 +201,27 @@ defmodule Phantom.Tools.Runtime do
     else
       {:error, message} -> {:reply, Phantom.Tool.error(message), session}
     end
+  end
+
+  @doc "Errors logged, grouped by who failed and why, with the latest crash's stacktrace."
+  def runtime_errors(args, session, opts \\ []) do
+    opts = merge(opts, args)
+    {window, notes} = if args["window_ms"], do: window(args, opts), else: {nil, []}
+    order_by = field(args["order_by"] || "last_at")
+
+    collect_opts = %{
+      buffer: Keyword.get(opts, :buffer, ErrorBuffer),
+      window_ms: window,
+      default_window_ms: min(@listen_ms, opts[:max_window_ms]),
+      max_events: opts[:max_events],
+      order_by: order_by,
+      limit: limit(args, opts)
+    }
+
+    args
+    |> on_nodes(opts, :errors, [collect_opts], window || collect_opts.default_window_ms)
+    |> sort(order_by)
+    |> reply(session, opts, notes)
   end
 
   @doc """
@@ -431,6 +460,35 @@ defmodule Phantom.Tools.Runtime do
               description: "Rows at most, the summary among them, shared between the sections."
           end
         end,
+      runtime_errors:
+        quote do
+          tool :runtime_errors,
+            description: """
+            Errors the application logged, grouped by who failed (registered name, \
+            process label or initial call) and why (the exception or exit reason, or \
+            the logged message), each with its count, first and last time, where it \
+            failed and the latest crash's stacktrace. Never a process's state or last \
+            message. Reads the errors kept by Phantom.Tools.Runtime.ErrorBuffer, or \
+            without one, listens for window_ms.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :window_ms, :integer,
+              minimum: 0,
+              description: """
+              How long to wait for new errors, in milliseconds. Default 0 with an \
+              ErrorBuffer, else 1000.\
+              """
+
+            field :order_by, :string,
+              enum: ~w[last_at count],
+              description:
+                "What to rank by: the latest first, or the most often. Default last_at."
+
+            unquote(limit)
+            unquote(nodes)
+          end
+        end,
       runtime_eval:
         quote do
           tool :runtime_eval,
@@ -473,7 +531,7 @@ defmodule Phantom.Tools.Runtime do
 
   @fields Map.new(
             ~w[memory reductions message_queue_len size queue_size input output
-               initial_call registered_name application]a,
+               initial_call registered_name application last_at count]a,
             &{to_string(&1), &1}
           )
 

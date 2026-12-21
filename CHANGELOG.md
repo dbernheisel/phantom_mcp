@@ -17,6 +17,12 @@
   what Phantom logs and what the built-in tools log while they run.
 - New: `Phantom.Session` has the `endpoint` that served the request, from
   `Phantom.Plug`. Runtime and dev tools take an `endpoint:` option.
+- New: `runtime_errors`, a runtime tool that groups the errors your
+  application logged by who failed and why, with counts, first and last
+  times, and the latest crash's stacktrace. Add
+  `Phantom.Tools.Runtime.ErrorBuffer` to your supervision tree to keep errors
+  between calls; without it, the tool listens for `window_ms`. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
 
 ## 0.10.0-rc.0 (2026-12-20)
 

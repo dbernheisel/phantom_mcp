@@ -8,6 +8,11 @@ defmodule Phantom.Tools.Runtime.Collect do
   # Each collector returns `%{rows: rows, total: total, notes: notes}`, with
   # rows already filtered, sorted and cut to `limit`.
 
+  alias Phantom.Tools.Runtime.ErrorBuffer
+
+  # runtime_errors' temporary buffer, while it listens on a node without one.
+  @window_buffer Phantom.Tools.Runtime.ErrorBuffer.Window
+
   @memory_counts ~w[process_count port_count atom_count ets_count allocated_bytes
                     allocator_used_bytes run_queue]a
 
@@ -133,6 +138,17 @@ defmodule Phantom.Tools.Runtime.Collect do
 
     {rows, notes} = cap(rows, opts.max_collect, "children")
     %{rows: Enum.take(rows, opts.limit), total: length(rows), notes: notes}
+  end
+
+  # Reads this node's ErrorBuffer after `window_ms`, or else listens that long
+  # with a temporary one linked to this process, so a killed call removes its
+  # logger handler too.
+  def errors(opts) do
+    low_priority()
+
+    if :ets.whereis(opts.buffer) == :undefined,
+      do: listen(opts),
+      else: buffered_errors(opts)
   end
 
   ## Memory
@@ -312,6 +328,71 @@ defmodule Phantom.Tools.Runtime.Collect do
   defp address({:ok, {ip, port}}) when is_tuple(ip), do: "#{:inet.ntoa(ip)}:#{port}"
   defp address(_), do: nil
 
+  ## Errors
+
+  defp buffered_errors(opts) do
+    Process.sleep(opts.window_ms || 0)
+
+    case ErrorBuffer.read(opts.buffer) do
+      {:ok, read} -> group_errors(read, opts, kept_note(read))
+      :error -> %{rows: [], total: 0, notes: ["The ErrorBuffer on #{node()} stopped."]}
+    end
+  end
+
+  defp listen(%{window_ms: 0} = opts), do: %{rows: [], total: 0, notes: [no_buffer_note(opts, 0)]}
+
+  defp listen(opts) do
+    window = opts.window_ms || opts.default_window_ms
+
+    case ErrorBuffer.start_link(name: @window_buffer, max_errors: opts.max_events) do
+      {:ok, pid} ->
+        Process.sleep(window)
+        {:ok, read} = ErrorBuffer.read(@window_buffer)
+        GenServer.stop(pid)
+        group_errors(read, opts, [no_buffer_note(opts, window) | kept_note(read)])
+
+      {:error, {:already_started, _pid}} ->
+        note = "runtime_errors is already listening on #{node()}. Try again when it ends."
+        %{rows: [], total: 0, notes: [note, no_buffer_note(opts, 0)]}
+    end
+  end
+
+  defp no_buffer_note(opts, window) do
+    "No #{inspect(opts.buffer)} runs on #{node()}, so only errors logged in the " <>
+      "#{window} ms it listened are here. Add Phantom.Tools.Runtime.ErrorBuffer to " <>
+      "your supervision tree to keep them."
+  end
+
+  defp kept_note(%{logged: logged, max: max}) when logged > max,
+    do: ["#{node()} logged #{logged} errors; the buffer keeps the latest #{max}."]
+
+  defp kept_note(_read), do: []
+
+  defp group_errors(%{errors: errors}, opts, notes) do
+    errors
+    |> Enum.group_by(&{&1.who, &1.where, &1.why_key})
+    |> Enum.map(fn {_key, [first | _] = group} ->
+      latest = List.last(group)
+
+      %{
+        node: node(),
+        who: latest.who,
+        where: latest.where,
+        why: latest.why,
+        level: latest.level,
+        count: length(group),
+        processes: group |> Enum.uniq_by(& &1.pid) |> length(),
+        first_at: timestamp(first.time),
+        last_at: timestamp(latest.time),
+        stacktrace: latest.stacktrace
+      }
+    end)
+    |> finish(opts, notes)
+  end
+
+  defp timestamp(microseconds),
+    do: microseconds |> DateTime.from_unix!(:microsecond) |> DateTime.to_iso8601()
+
   ## Supervisors
 
   defp top_supervisor(app) do
@@ -469,8 +550,8 @@ defmodule Phantom.Tools.Runtime.Collect do
   def format_mfa(_), do: nil
 
   # A stacktrace entry with its arguments, if any, replaced by their count.
-  defp format_entry({module, function, args, location}) when is_list(args),
+  def format_entry({module, function, args, location}) when is_list(args),
     do: format_entry({module, function, length(args), location})
 
-  defp format_entry(entry), do: Exception.format_stacktrace_entry(entry)
+  def format_entry(entry), do: Exception.format_stacktrace_entry(entry)
 end

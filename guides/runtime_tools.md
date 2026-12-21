@@ -6,7 +6,8 @@ You mount them in your own router with `mount_runtime_tools` and
 call them.
 
 - `Phantom.Tools.Runtime` reads the running system: memory, processes, ETS
-  tables, ports, supervision trees and short traces, and evaluates code.
+  tables, ports, supervision trees, short traces and recent errors, and
+  evaluates code.
   Its read-only tools are safe to mount in production behind your own
   authorization.
 - `Phantom.Tools.Dev` helps while you build: docs and source locations for any
@@ -23,6 +24,7 @@ call them.
 | `runtime_supervisors` | the applications' supervision trees |
 | `runtime_trace` | who sends to a process, calls per function, or a process's exits, for a short window |
 | `runtime_call_latency` | one GenServer over a short window: each message's mailbox wait and handling time, its callers, how busy it was |
+| `runtime_errors` | errors logged, grouped by who failed and why, with the latest crash's stacktrace |
 | `runtime_eval` | evaluates Elixir code on the node, after reloading changed code |
 | `get_docs` | docs for a module or function |
 | `get_source_location` | the file and line of a module or function, or a dependency's folder |
@@ -96,7 +98,8 @@ defmodule MyApp.MCP.Router do
   alias Phantom.Session
 
   @runtime_tools ~w[runtime_memory runtime_processes runtime_process runtime_ets
-                    runtime_ports runtime_supervisors runtime_call_latency]
+                    runtime_ports runtime_supervisors runtime_call_latency
+                    runtime_errors]
 
   mount_runtime_tools only: [
                         :runtime_memory,
@@ -105,7 +108,8 @@ defmodule MyApp.MCP.Router do
                         :runtime_ets,
                         :runtime_ports,
                         :runtime_supervisors,
-                        :runtime_call_latency
+                        :runtime_call_latency,
+                        :runtime_errors
                       ]
 
   # ... your other tools
@@ -132,6 +136,26 @@ The read-only tools collect metadata only. They never read process state,
 process dictionaries, ETS contents or message contents. Their results are cut
 to a size, and say so in `truncated` and `notes`. Collection runs at low
 priority with a deadline.
+
+`runtime_errors` returns what your application logged at `:error` and above:
+the exception's message or the logged message, cut to 500 characters, with
+where it was logged and the stacktrace without arguments. It never shows a
+crash report's state or last message, and an exit reason shows only its
+class, such as `:timeout in GenServer.call/3`. Treat its results as you'd
+treat your error logs. To see errors logged before the call, add
+`Phantom.Tools.Runtime.ErrorBuffer` to your supervision tree:
+
+```elixir
+children = [
+  # ...
+  Phantom.Tools.Runtime.ErrorBuffer
+]
+```
+
+It keeps the latest 500 errors (`:max_errors`) in a fixed number of slots,
+through a `:logger` handler that runs only for errors, in the process that
+logged them. Without it, `runtime_errors` listens for `window_ms` (one second
+by default), one call at a time per node, and removes its handler afterwards.
 
 `runtime_trace` is read-only too, but it turns on tracing for up to its
 window, one trace at a time per node. Tracing every send or call costs the

@@ -4,7 +4,7 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
   defmodule Router do
     use Phantom.Router, name: "RuntimeDistributed", vsn: "1.0"
 
-    mount_runtime_tools only: [:runtime_memory, :runtime_processes]
+    mount_runtime_tools only: [:runtime_memory, :runtime_processes, :runtime_errors]
   end
 
   defmodule ImpatientRouter do
@@ -40,6 +40,36 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
 
     assert [_ | _] = rows
     assert Enum.all?(rows, &(&1.node == @node1))
+  end
+
+  test "runtime_errors listens on each named node" do
+    node1 = String.to_atom(@node1)
+
+    Task.start_link(fn ->
+      await_listening(node1)
+      :erpc.call(node1, :logger, :error, [~c"failed on node1"])
+    end)
+
+    assert %{structuredContent: %{rows: rows, errors: []}} =
+             Router
+             |> build_session()
+             |> call_tool(:runtime_errors, %{nodes: [@node1, @node2], window_ms: 1_000},
+               timeout: 10_000
+             )
+
+    assert [%{node: @node1, why: "failed on node1"}] = rows
+  end
+
+  defp await_listening(node) do
+    unless Phantom.Tools.Runtime.ErrorBuffer.Window in :erpc.call(
+             node,
+             :logger,
+             :get_handler_ids,
+             []
+           ) do
+      Process.sleep(5)
+      await_listening(node)
+    end
   end
 
   test "a node that doesn't answer in time is a per-node error, not a failed call" do
