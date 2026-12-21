@@ -45,8 +45,8 @@ defmodule Phantom.Tools.RuntimeObanDistributedTest do
     start_supervised!({Oban, instance.(:here)})
 
     node1 = String.to_atom(@node1)
-    there = :erpc.call(node1, ObanRepo, :start_unlinked, [repo, instance.(:there)])
-    on_exit(fn -> Process.exit(there, :shutdown) end)
+    there = :erpc.call(node1, ObanRepo, :start_held, [repo, instance.(:there)])
+    on_exit(fn -> ObanRepo.stop_held(there) end)
 
     job =
       ObanRepo.insert!(%Oban.Job{
@@ -87,12 +87,12 @@ defmodule Phantom.Tools.RuntimeObanDistributedTest do
     node1 = String.to_atom(@node1)
 
     there =
-      :erpc.call(node1, ObanRepo, :start_unlinked, [
+      :erpc.call(node1, ObanRepo, :start_held, [
         repo,
         [queues: [there: 1], shutdown_grace_period: 10] ++ oban
       ])
 
-    on_exit(fn -> Process.exit(there, :shutdown) end)
+    on_exit(fn -> ObanRepo.stop_held(there) end)
 
     :erpc.call(node1, Oban.Notifier, :notify, [Oban, :insert, %{queue: "there"}])
 
