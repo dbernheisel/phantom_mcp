@@ -6,7 +6,8 @@ You mount them in your own router with `mount_runtime_tools` and
 call them.
 
 - `Phantom.Tools.Runtime` reads the running system: memory, processes, ETS
-  tables, ports, supervision trees, short traces and recent errors, and
+  tables, ports, supervision trees, short traces, recent errors and a Phoenix
+  application's endpoints, routes, LiveViews, channels and PubSub topics, and
   evaluates code.
   Its read-only tools are safe to mount in production behind your own
   authorization.
@@ -25,6 +26,7 @@ call them.
 | `runtime_trace` | who sends to a process, calls per function, or a process's exits, for a short window |
 | `runtime_call_latency` | one GenServer over a short window: each message's mailbox wait and handling time, its callers, how busy it was |
 | `runtime_errors` | errors logged, grouped by who failed and why, with the latest crash's stacktrace |
+| `runtime_phoenix` | a Phoenix application's endpoints, unreachable routes, LiveViews by view, channels by module, or PubSub subscribers by topic |
 | `runtime_eval` | evaluates Elixir code on the node, after reloading changed code |
 | `get_docs` | docs for a module or function |
 | `get_source_location` | the file and line of a module or function, or a dependency's folder |
@@ -99,7 +101,7 @@ defmodule MyApp.MCP.Router do
 
   @runtime_tools ~w[runtime_memory runtime_processes runtime_process runtime_ets
                     runtime_ports runtime_supervisors runtime_call_latency
-                    runtime_errors]
+                    runtime_errors runtime_phoenix]
 
   mount_runtime_tools only: [
                         :runtime_memory,
@@ -109,7 +111,8 @@ defmodule MyApp.MCP.Router do
                         :runtime_ports,
                         :runtime_supervisors,
                         :runtime_call_latency,
-                        :runtime_errors
+                        :runtime_errors,
+                        :runtime_phoenix
                       ]
 
   # ... your other tools
@@ -133,7 +136,8 @@ end
 ```
 
 The read-only tools collect metadata only. They never read process state,
-process dictionaries, ETS contents or message contents. Their results are cut
+process dictionaries, ETS contents or message contents, except that
+`runtime_phoenix` sizes a few LiveViews' assigns (below). Their results are cut
 to a size, and say so in `truncated` and `notes`. Collection runs at low
 priority with a deadline.
 
@@ -158,6 +162,32 @@ It keeps the latest 500 errors (`:max_errors`) in a fixed number of slots,
 through a `:logger` handler that runs only for errors, in the process that
 logged them. Without it, `runtime_errors` listens for `window_ms` (one second
 by default), one call at a time per node, and removes its handler afterwards.
+
+`runtime_phoenix` is read-only. It reports an endpoint's settings from an
+allow-list, never its `secret_key_base`, salts or session options, and a
+route's action but not a forwarded plug's options. It
+counts PubSub subscribers by topic with IDs and tokens masked, since a topic
+can hold a secret, such as the session token in `phx.gen.auth`'s
+`users_sessions:` topics: `room:lobby` stays, `room:123` and
+`users_sessions:<token>` show as `room:*` and `users_sessions:*`. Only parts
+that look like names stay; see `Phantom.Tools.Runtime.mask_topic/1`. Pass
+your own function as `:mask_topic` to show more or less. It finds LiveViews
+and channels by the process label Phoenix 1.8 and LiveView 1.1 give them,
+reading only that key of each process dictionary; with older versions both
+lists are empty. To show which
+assigns hold the largest LiveView of each of the first few views, it reads
+that process's state with `:sys.get_state` and half of `:timeout` to answer,
+and reports assign names and their sizes as encoded, never their values.
+That pauses the LiveView while its state is copied into a short-lived process.
+The `:max_assigns` option, `3` by default, caps how many LiveViews it reads;
+`max_assigns: 0` never reads state. It works when Phoenix is loaded and
+otherwise says so in `notes`.
+
+An unreachable route is one an earlier route answers for every request it
+would match, as Phoenix itself decides for a sample request. The check can
+miss a route that only a trailing glob, a `forward` or `match :*` hides
+behind a narrower earlier route, and it lists a route that differs from an
+earlier one only by its host scope.
 
 `runtime_trace` is read-only too, but it turns on tracing for up to its
 window, one trace at a time per node. Tracing every send or call costs the

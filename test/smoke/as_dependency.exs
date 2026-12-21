@@ -24,6 +24,8 @@ defmodule Smoke.Router do
   resource "smoke:///notes/:id", :note, mime_type: "text/plain"
 
   def note(%{"id" => id}, session), do: {:reply, Phantom.Resource.text("note #{id}"), session}
+
+  mount_runtime_tools only: [:runtime_phoenix]
 end
 
 defmodule Smoke.Endpoint do
@@ -116,6 +118,18 @@ defmodule Smoke.AsDependencyTest do
     |> Phantom.Test.build_session()
     |> Phantom.Test.call_tool(:echo, %{text: "test"})
     |> Phantom.Test.assert_tool_text("test")
+  end
+
+  test "runtime_phoenix says Phoenix isn't loaded" do
+    Phantom.Test.start(router: Smoke.Router)
+    session = Phantom.Test.build_session(Smoke.Router)
+
+    for show <- ~w[endpoints unreachable_routes live_views channels pubsub] do
+      assert %{structuredContent: %{rows: [], errors: [], notes: [note]}} =
+               Phantom.Test.call_tool(session, :runtime_phoenix, %{show: show})
+
+      assert note =~ "isn't loaded"
+    end
   end
 
   defp post_json(body, session_id \\ nil) do
