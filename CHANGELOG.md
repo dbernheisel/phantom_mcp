@@ -24,6 +24,12 @@
   `Phantom.Tools.Runtime.ErrorBuffer` to your supervision tree to keep errors
   between calls; without it, the tool listens for `window_ms`. See the
   [Runtime Tools](guides/runtime_tools.md) guide.
+- New: the `runtime_phoenix` runtime tool shows a Phoenix application's
+  endpoints and their settings, routes an earlier route makes unreachable,
+  LiveViews by view with their memory and growth and the assigns that hold the
+  largest, channels by module, and PubSub subscribers by topic, with IDs and
+  tokens in topics masked (`:mask_topic` takes your own function). See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
 
 ## 0.10.0-rc.0 (2026-12-20)
 

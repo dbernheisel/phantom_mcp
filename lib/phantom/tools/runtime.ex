@@ -2,7 +2,8 @@ defmodule Phantom.Tools.Runtime do
   @moduledoc """
   Tools that let an agent look inside your running application: memory,
   processes, ETS tables, ports, supervision trees, short traces, recent
-  errors, and code evaluation. Mount them in your router with
+  errors, a Phoenix application's endpoints, routes, LiveViews, channels and
+  PubSub topics, and code evaluation. Mount them in your router with
   `Phantom.Router.mount_runtime_tools/1`:
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes]
@@ -12,7 +13,9 @@ defmodule Phantom.Tools.Runtime do
 
   All of them except `runtime_eval` are read-only and collect metadata only:
   never process state, process dictionaries, ETS contents or message
-  contents. Results are cut to a size and say so in `truncated` and `notes`.
+  contents. The one exception: `runtime_phoenix` reads the state of a few
+  LiveViews to report the names and sizes of their assigns, never their
+  values (see `:max_assigns`). Results are cut to a size and say so in `truncated` and `notes`.
   Collection runs at low priority, with a deadline, on this node or, when
   the call names them in `nodes`, on connected nodes over `:erpc`. A node that
   doesn't answer is reported in `errors` instead of failing the call.
@@ -41,6 +44,13 @@ defmodule Phantom.Tools.Runtime do
   - `:buffer` - for `runtime_errors`, the name of the
     `Phantom.Tools.Runtime.ErrorBuffer`. Default
     `Phantom.Tools.Runtime.ErrorBuffer`.
+  - `:max_assigns` - how many LiveViews `runtime_phoenix` reads the state of,
+    with `:sys.get_state` and half of `:timeout` to answer, to size their
+    assigns. Default `3`. `0` never reads state.
+  - `:mask_topic` - the function `runtime_phoenix` passes each PubSub topic
+    through, to group topics and hide IDs and tokens in them. Default
+    `mask_topic/1`. Give a remote capture, such as `&MyApp.MCP.mask_topic/1`,
+    so it reaches other nodes.
   """
 
   @compile {:no_warn_undefined, Phoenix.CodeReloader}
@@ -48,6 +58,7 @@ defmodule Phantom.Tools.Runtime do
   alias Phantom.Tools.Dev.LogBuffer
   alias Phantom.Tools.Runtime.Collect
   alias Phantom.Tools.Runtime.ErrorBuffer
+  alias Phantom.Tools.Runtime.PhoenixCollect
   alias Phantom.Tools.Runtime.Trace
 
   @defaults [
@@ -56,7 +67,8 @@ defmodule Phantom.Tools.Runtime do
     max_collect: 100_000,
     timeout: 5_000,
     max_window_ms: 10_000,
-    max_events: 10_000
+    max_events: 10_000,
+    max_assigns: 3
   ]
 
   @eval_timeout 30_000
@@ -223,6 +235,45 @@ defmodule Phantom.Tools.Runtime do
     |> sort(order_by)
     |> reply(session, opts, notes)
   end
+
+  @doc "A Phoenix application's endpoints, unreachable routes, LiveViews, channels or PubSub topics."
+  def runtime_phoenix(%{"show" => show} = args, session, opts \\ []) do
+    opts = merge(opts, args)
+    {window, notes} = window(args, opts)
+
+    collect_opts = %{
+      name: args["name"],
+      limit: limit(args, opts),
+      window_ms: window,
+      max_collect: opts[:max_collect],
+      max_assigns: opts[:max_assigns],
+      mask_topic: Keyword.get(opts, :mask_topic, &PhoenixCollect.mask_topic/1),
+      timeout: opts[:timeout]
+    }
+
+    args
+    |> on_nodes(opts, {PhoenixCollect, phoenix_collector(show)}, [collect_opts], window)
+    |> sort(phoenix_order(show, window))
+    |> reply(session, opts, notes)
+  end
+
+  @doc """
+  Masks the IDs and tokens in a PubSub topic, as `runtime_phoenix` shows it.
+
+  Splits the topic on `:` and keeps a part only when it looks like a name:
+  lowercase letters, `_`, `-` or `.`, starting with a letter, at most 32
+  long, and not a LiveView id (`phx-...`). Every other part, such as an ID, a
+  UUID, a token or an email address, shows as `*`.
+
+      iex> Phantom.Tools.Runtime.mask_topic("room:123")
+      "room:*"
+
+      iex> Phantom.Tools.Runtime.mask_topic("room:lobby")
+      "room:lobby"
+
+  Pass your own function as `:mask_topic` to show more or less.
+  """
+  defdelegate mask_topic(topic), to: PhoenixCollect
 
   @doc """
   Evaluates Elixir code on this node and returns the result and its output.
@@ -490,6 +541,35 @@ defmodule Phantom.Tools.Runtime do
             unquote(nodes)
           end
         end,
+      runtime_phoenix:
+        quote do
+          tool :runtime_phoenix,
+            description: """
+            A Phoenix application, one view at a time. Show endpoints for each \
+            endpoint's URL, listeners, origin check, PubSub server and sockets (never \
+            its secrets). Show unreachable_routes for routes an earlier route always \
+            matches first. Show live_views for LiveView processes by view with their \
+            memory, and for the largest of the biggest views, which assigns hold it \
+            (names and sizes, never values); with window_ms, memory growth. Show \
+            channels for channel processes by module, and pubsub for subscribers by \
+            topic, with IDs and tokens in topics masked as *, such as room:*.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :show, :string,
+              required: true,
+              enum: ~w[endpoints unreachable_routes live_views channels pubsub],
+              description: "What to show."
+
+            field :name, :string,
+              description:
+                "Only endpoints, routers, views, channel modules or masked topics whose name contains this."
+
+            unquote(limit)
+            unquote(window)
+            unquote(nodes)
+          end
+        end,
       runtime_eval:
         quote do
           tool :runtime_eval,
@@ -542,13 +622,28 @@ defmodule Phantom.Tools.Runtime do
   defp order_by(name, 0), do: field(name)
   defp order_by(name, _window), do: Collect.delta_key(field(name))
 
+  @phoenix_collectors Map.new(
+                        ~w[endpoints unreachable_routes live_views channels pubsub]a,
+                        &{to_string(&1), &1}
+                      )
+
+  defp phoenix_collector(show), do: Map.fetch!(@phoenix_collectors, show)
+
+  defp phoenix_order("live_views", 0), do: :memory
+  defp phoenix_order("live_views", _window), do: :memory_delta
+  defp phoenix_order("channels", _window), do: :count
+  defp phoenix_order("pubsub", _window), do: :subscribers
+  defp phoenix_order(_show, _window), do: nil
+
   defp on_nodes(args, opts, function, function_args, window) do
     {nodes, errors} = resolve_nodes(args["nodes"])
+
+    {module, function} = collector(function)
 
     results =
       if nodes == [],
         do: [],
-        else: :erpc.multicall(nodes, Collect, function, function_args, opts[:timeout] + window)
+        else: :erpc.multicall(nodes, module, function, function_args, opts[:timeout] + window)
 
     nodes
     |> Enum.zip(results)
@@ -565,6 +660,9 @@ defmodule Phantom.Tools.Runtime do
         %{acc | errors: acc.errors ++ [%{node: to_string(node), error: format_error(error)}]}
     end)
   end
+
+  defp collector({module, function}), do: {module, function}
+  defp collector(function), do: {Collect, function}
 
   defp resolve_nodes(nil), do: {[node()], []}
   defp resolve_nodes([]), do: {[node()], []}
@@ -587,6 +685,8 @@ defmodule Phantom.Tools.Runtime do
     do: Exception.format_banner(:error, reason)
 
   defp format_error({kind, reason}), do: Exception.format_banner(kind, reason)
+
+  defp sort(result, nil), do: result
 
   defp sort(result, field),
     do: %{result | rows: Enum.sort_by(result.rows, &Map.get(&1, field, 0), :desc)}
