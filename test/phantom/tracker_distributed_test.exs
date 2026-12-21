@@ -27,7 +27,7 @@ defmodule Phantom.TrackerDistributedTest do
     for node <- [node(), @node2] do
       await_replicated(fn -> on(node, :get_session, [session_id]) == pid end)
       assert {session_id, %{"name" => "remote", pid: pid}} in on(node, :list_sessions, [])
-      assert on(node, :get_request, [request_id]) == pid
+      await_replicated(fn -> on(node, :get_request, [request_id]) == pid end)
       assert on(node, :get_request, [Integer.to_string(request_id)]) == nil
     end
   end
