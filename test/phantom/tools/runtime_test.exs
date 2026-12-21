@@ -477,8 +477,11 @@ defmodule Phantom.Tools.RuntimeTest do
       # The last of three calls sent together waits for the two before it.
       assert wait >= 30_000
 
-      assert %{busy_percent: busy, handled: 3, queued_before: 0} = section(rows, "summary")
-      assert busy > 10
+      assert %{busy_percent: busy, window_ms: window, handled: 3, queued_before: 0} =
+               section(rows, "summary")
+
+      # Busy for at least the three 20 ms calls, give or take rounding.
+      assert busy * window / 100 >= 55
     end
 
     test "reports casts and other messages by kind", %{session: session} do
@@ -503,8 +506,8 @@ defmodule Phantom.Tools.RuntimeTest do
 
       rows =
         trace_latency(session, server, fn ->
-          busy = Task.async(fn -> for _ <- 1..3, do: GenServer.call(server, {:work, 10}) end)
-          idle = Task.async(fn -> GenServer.call(server, {:work, 1}) end)
+          busy = Task.async(fn -> for _ <- 1..3, do: GenServer.call(server, {:work, 20}) end)
+          idle = Task.async(fn -> GenServer.call(server, {:work, 0}) end)
           send(parent, {:callers, busy.pid, idle.pid})
           Task.await_many([busy, idle])
         end)
@@ -516,7 +519,7 @@ defmodule Phantom.Tools.RuntimeTest do
                callers
 
       assert {first, second} == {inspect(busy), inspect(idle)}
-      assert total >= 30_000
+      assert total >= 60_000
     end
 
     test "counts what was queued before the trace without misattributing it",
@@ -540,10 +543,9 @@ defmodule Phantom.Tools.RuntimeTest do
       assert %{count: 1, handle_max_us: handle} = row(rows, "messages", "cast :fresh")
       assert handle < 50_000
 
-      refute Enum.any?(
-               rows,
-               &(&1[:request] in ["call :hold", "cast :queued"] or &1[:request] =~ "info")
-             )
+      requests = for %{request: request} <- rows, do: request
+      refute "call :hold" in requests or "cast :queued" in requests
+      refute Enum.any?(requests, &String.starts_with?(&1, "info "))
     end
 
     test "never shows the state or message contents", %{session: session} do
