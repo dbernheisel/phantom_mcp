@@ -23,8 +23,9 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
   defmodule Crasher do
     use GenServer
 
-    def init(secret), do: {:ok, secret}
-    def handle_call(:boom, _from, _secret), do: raise(ArgumentError, "boom")
+    def init(state), do: {:ok, state}
+    def handle_call(:boom, _from, state), do: raise(ArgumentError, "boom #{state.token}")
+    def handle_call(:missing_key, _from, state), do: {:reply, state.missing, state}
   end
 
   import Phantom.Test
@@ -41,10 +42,10 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
     content
   end
 
-  defp crash(name, secret) do
-    {:ok, pid} = GenServer.start(Crasher, secret, name: name)
+  defp crash(name, secret, request \\ :boom) do
+    {:ok, pid} = GenServer.start(Crasher, %{token: secret}, name: name)
     ref = Process.monitor(pid)
-    catch_exit(GenServer.call(pid, :boom))
+    catch_exit(GenServer.call(pid, request))
     assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 5_000
   end
 
@@ -63,13 +64,29 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
 
       assert %{count: 2, node: node, why: why, where: where, stacktrace: [_ | _] = stack} = row
       assert node == to_string(node())
-      assert why =~ "ArgumentError"
-      assert why =~ "boom"
+      assert why == "ArgumentError"
       assert where =~ "Crasher.handle_call/3"
       assert Enum.any?(stack, &(&1 =~ "Crasher.handle_call/3"))
       assert {:ok, _, _} = DateTime.from_iso8601(row.first_at)
       assert {:ok, _, _} = DateTime.from_iso8601(row.last_at)
 
+      refute JSON.encode!(result) =~ secret
+    end
+
+    test "keeps no term from an exception, such as a KeyError's map",
+         %{session: session, test: test} do
+      start_supervised!({ErrorBuffer, name: test})
+      secret = "SECRET-TOKEN-#{test}"
+
+      name = :"#{test} crasher"
+      crash(name, secret, :missing_key)
+
+      result = errors(%{}, session, buffer: test)
+
+      assert [%{why: "KeyError", where: where}] =
+               Enum.filter(result.rows, &(&1.who == inspect(name)))
+
+      assert where =~ "Crasher.handle_call/3"
       refute JSON.encode!(result) =~ secret
     end
 
@@ -84,8 +101,9 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
       assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 5_000
 
       result = errors(%{}, session, buffer: test)
-      assert [row] = Enum.filter(result.rows, &(&1.why =~ "MatchError" and &1.why =~ "#{test}"))
+      assert [row] = Enum.filter(result.rows, &(&1.who =~ "groups a task's crash"))
       assert row.who =~ "anonymous fn/0 in #{inspect(__MODULE__)}"
+      assert row.why == "MatchError"
       assert row.count == 1
     end
 
@@ -102,7 +120,7 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
       refute JSON.encode!(result) =~ "secret-id"
     end
 
-    test "cuts a large term in a crash's reason", %{session: session, test: test} do
+    test "keeps no large term from a crash's reason", %{session: session, test: test} do
       start_supervised!({ErrorBuffer, name: test})
       supervisor = start_supervised!(Task.Supervisor)
       large = List.duplicate(test, 10_000)
@@ -114,11 +132,8 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
       end
 
       result = errors(%{}, session, buffer: test)
-      rows = Enum.filter(result.rows, &(&1.who =~ "cuts a large term"))
-      assert [match, exit] = Enum.sort_by(rows, & &1.why)
-      assert match.why =~ "MatchError"
-      assert String.length(match.why) <= 501
-      assert exit.why == "exit: :large"
+      rows = Enum.filter(result.rows, &(&1.who =~ "keeps no large term"))
+      assert ["MatchError", "exit: :large"] = rows |> Enum.map(& &1.why) |> Enum.sort()
       assert byte_size(JSON.encode!(rows)) < 5_000
     end
 

@@ -13,10 +13,10 @@ defmodule Phantom.Tools.Runtime.ErrorBuffer do
   It installs a `:logger` handler for level `:error` and above that writes
   each error into a fixed number of slots, overwriting the oldest, so it never
   grows past `:max_errors`. The handler runs in the process that logged, and
-  keeps who logged, where, the reason and the stacktrace without arguments;
-  never a logged message, or a crash report's state or last message. An
-  exception's message is kept as it reads, cut to 500 characters, so a
-  `MatchError` or `KeyError` keeps the term it shows, as your logs do.
+  keeps who logged, where, the reason and the stacktrace without arguments.
+  The reason is an exception's module or an exit's class, never a term it
+  carries: a `KeyError` on a process's state shows `KeyError`, not the map. It
+  never keeps a logged message, or a crash report's state or last message.
 
   Options:
 
@@ -38,7 +38,6 @@ defmodule Phantom.Tools.Runtime.ErrorBuffer do
 
   @default_max 500
   @max_frames 20
-  @max_why 500
   @logged "logged (message not kept)"
 
   def start_link(opts \\ []) do
@@ -97,8 +96,8 @@ defmodule Phantom.Tools.Runtime.ErrorBuffer do
     :ets.insert(table, {rem(seq, max), error(event, seq)})
   end
 
-  # `:logger` removes a handler that raises, so a term this can't describe,
-  # such as an exception whose message/1 raises, is kept as unreadable.
+  # `:logger` removes a handler that raises, so an event this can't describe,
+  # such as one with a malformed stack frame, is kept as unreadable.
   defp error(event, seq) do
     describe(event, seq)
   rescue
@@ -167,14 +166,14 @@ defmodule Phantom.Tools.Runtime.ErrorBuffer do
 
   defp where(_meta, []), do: nil
 
-  # Why: the exception or exit reason of a crash. The key groups the same
-  # failure: an exception's module, an exit's class. A logged message isn't
-  # kept, since it can hold anything: an error logged without a crash is
-  # grouped by where it was logged.
+  # Why: a crash's exception module or exit class. Never its message or the
+  # terms it carries, which can hold a process's state: a KeyError's message
+  # shows the whole map. A logged message isn't kept either: an error logged
+  # without a crash is grouped by where it was logged.
   defp reason(%{meta: %{crash_reason: {exception, stack}}})
        when is_exception(exception) and is_list(stack) do
     name = inspect(exception.__struct__)
-    {truncate("#{name}: #{Exception.message(exception)}"), name, stack}
+    {name, name, stack}
   end
 
   defp reason(%{meta: %{crash_reason: {reason, stack}}}) when is_list(stack) do
@@ -202,10 +201,4 @@ defmodule Phantom.Tools.Runtime.ErrorBuffer do
     do: inspect(elem(reason, 0))
 
   defp exit_class(_reason), do: "other"
-
-  defp truncate(string) do
-    if String.length(string) > @max_why,
-      do: String.slice(string, 0, @max_why) <> "…",
-      else: string
-  end
 end
