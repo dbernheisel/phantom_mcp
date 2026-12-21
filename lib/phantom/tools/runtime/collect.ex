@@ -157,11 +157,13 @@ defmodule Phantom.Tools.Runtime.Collect do
     low_priority()
     {tables, notes} = cap(:ets.all(), opts.max_collect, "tables")
     {queues, holders} = pool_tables(tables)
+    locks = first_locks(holders, opts.window_ms)
     owners_by_pool = holders |> Enum.flat_map(&holder_owner/1) |> Enum.group_by(&elem(&1, 0))
+    held = &held_ms_at_least(&1, locks, opts.window_ms)
 
     rows =
       queues
-      |> Enum.map(&pool_row(&1, owners_by_pool, opts.limit))
+      |> Enum.map(&pool_row(&1, owners_by_pool, held, opts.limit))
       |> Enum.reject(&is_nil/1)
       |> Enum.sort_by(&{&1.waiting, &1.in_use}, :desc)
 
@@ -516,8 +518,10 @@ defmodule Phantom.Tools.Runtime.Collect do
   # heir is the pool: the pool owns an idle one, the caller that checked it
   # out owns one in use, and the connection process owns one while it
   # connects. While no connection is idle, the queue's keys are the callers
-  # waiting, `{sent_ms, unique, {pid, ref}}`, oldest first. Only those keys are
-  # read, never a holder's contents, which hold the connection's state.
+  # waiting, `{sent_ms, unique, {pid, ref}}`, oldest first. A holder's `:conn`
+  # record keeps, as its 5th element, the monitor ref of the checkout that
+  # holds it, or nil while checked in. Only those keys and that ref are read,
+  # never the rest of a holder, which holds the connection's state.
   @pool_queue DBConnection.ConnectionPool.Queue
   @holder DBConnection.Holder
   @waiter_keys [{{{:"$1", :_, {:"$2", :_}}}, [], [{{:"$1", :"$2"}}]}]
@@ -538,19 +542,50 @@ defmodule Phantom.Tools.Runtime.Collect do
   defp holder_owner(holder) do
     with pool when is_pid(pool) <- :ets.info(holder, :heir),
          owner when is_pid(owner) <- :ets.info(holder, :owner) do
-      [{pool, owner}]
+      [{pool, owner, holder}]
     else
       _ -> []
     end
   end
 
-  defp pool_row(queue, owners_by_pool, limit) do
+  # Each held holder's checkout ref, then a wait of the window.
+  defp first_locks(_holders, 0), do: %{}
+
+  defp first_locks(holders, window_ms) do
+    locks =
+      for holder <- holders, lock <- [holder_lock(holder)], lock != nil, into: %{} do
+        {holder, lock}
+      end
+
+    Process.sleep(window_ms)
+    locks
+  end
+
+  # Copies only the ref out of the table, never the connection's state.
+  defp holder_lock(holder) do
+    :ets.lookup_element(holder, :conn, 5)
+  rescue
+    ArgumentError -> nil
+  end
+
+  # The same checkout ref at both ends of the window is one checkout.
+  defp held_ms_at_least(holder, locks, window_ms) do
+    case locks do
+      %{^holder => lock} -> if holder_lock(holder) == lock, do: window_ms
+      _ -> nil
+    end
+  end
+
+  defp pool_row(queue, owners_by_pool, held, limit) do
     with pool when is_pid(pool) <- :ets.info(queue, :owner),
          [_ | _] = info <- Process.info(pool, pool_items()) do
       info = Map.new(info)
-      owners = owners_by_pool |> Map.get(pool, []) |> Enum.map(&elem(&1, 1))
-      {idle, owners} = Enum.split_with(owners, &(&1 == pool))
-      {connecting, in_use} = Enum.split_with(owners, &connection_process?/1)
+      owners = owners_by_pool |> Map.get(pool, []) |> Enum.map(&Tuple.delete_at(&1, 0))
+      {idle, owners} = Enum.split_with(owners, fn {owner, _holder} -> owner == pool end)
+
+      {connecting, in_use} =
+        Enum.split_with(owners, fn {owner, _holder} -> connection_process?(owner) end)
+
       {waiters, waiting} = waiters(queue, limit)
       ancestors = info |> Map.get({:dictionary, :"$ancestors"}) |> List.wrap()
 
@@ -566,12 +601,21 @@ defmodule Phantom.Tools.Runtime.Collect do
         connecting: length(connecting),
         waiting: waiting,
         longest_wait_ms: longest_wait(waiters),
-        holders: in_use |> Enum.take(limit) |> Enum.flat_map(&pool_client(&1, %{})),
+        holders: holders(in_use, held, limit),
         waiters: waiters
       }
     else
       _ -> nil
     end
+  end
+
+  # Those held through the window first.
+  defp holders(in_use, held, limit) do
+    in_use
+    |> Enum.map(fn {owner, holder} -> {owner, held.(holder)} end)
+    |> Enum.sort_by(fn {_owner, held_ms} -> held_ms || -1 end, :desc)
+    |> Enum.take(limit)
+    |> Enum.flat_map(fn {owner, held_ms} -> pool_client(owner, %{held_ms_at_least: held_ms}) end)
   end
 
   defp pool_items,

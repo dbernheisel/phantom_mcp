@@ -184,12 +184,18 @@ defmodule Phantom.Tools.Runtime do
   @doc "DBConnection pools, such as Postgrex's: who holds each connection and who waits."
   def runtime_db_pool(args, session, opts \\ []) do
     opts = merge(opts, args)
-    collect_opts = %{limit: opts[:max_rows], max_collect: opts[:max_collect]}
+    {window, notes} = window(args, opts)
+
+    collect_opts = %{
+      limit: opts[:max_rows],
+      max_collect: opts[:max_collect],
+      window_ms: window
+    }
 
     args
-    |> on_nodes(opts, :db_pools, [collect_opts], 0)
+    |> on_nodes(opts, :db_pools, [collect_opts], window)
     |> sort(:waiting)
-    |> reply(session, opts, [])
+    |> reply(session, opts, notes)
   end
 
   @doc "A short trace on this node: who sends to a process, calls per function, or a process's exits."
@@ -481,13 +487,21 @@ defmodule Phantom.Tools.Runtime do
             each pool's connection module and its connections counted as idle, in \
             use and connecting; the processes holding a connection, with their \
             stacktrace; and the callers waiting for one, longest first, with how \
-            long each has waited and its stacktrace. Never the connections' state.\
+            long each has waited and its stacktrace. With window_ms, which holders \
+            kept the same checkout through the window. Never the connections' state.\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
             field :limit, :integer,
               minimum: 1,
               description: "Pools, and holders and waiters per pool, to return at most."
+
+            field :window_ms, :integer,
+              minimum: 0,
+              description: """
+              Sample twice this many milliseconds apart. A holder that kept the same \
+              checkout throughout gets held_ms_at_least, and is listed first.\
+              """
 
             unquote(nodes)
           end

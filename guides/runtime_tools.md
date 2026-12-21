@@ -196,7 +196,10 @@ Postgrex, Ecto, MyXQL and Tds use, without calling the pool, so it answers
 even when the pool is overloaded. It reads from DBConnection's internal
 tables the processes holding connections and the pids and wait times of the
 callers queued for one, and from the pool's process dictionary its
-connection module. It never reads the connections' state. These internals
+connection module. With `window_ms`, it also reads each held connection's
+checkout reference twice, that window apart, and reports the holders that
+kept the same checkout throughout in `held_ms_at_least`. It never reads the
+connections' state. These internals
 are DBConnection 2.x's; a future version may change them, and the tool would
 then find no pools.
 

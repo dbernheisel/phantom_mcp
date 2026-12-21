@@ -34,7 +34,8 @@
   DBConnection, which Postgrex and Ecto use: each pool's connections as idle,
   in use and connecting, the processes holding one with their stacktrace, and
   the callers waiting for one, longest first, with how long each has waited.
-  It reads the pool without calling it, never the connections' state, and is
+  With `window_ms`, it says which holders kept their checkout throughout. It
+  reads the pool without calling it, never the connections' state, and is
   safe to mount in production. See the
   [Runtime Tools](guides/runtime_tools.md) guide.
 

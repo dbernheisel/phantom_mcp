@@ -155,6 +155,21 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
     assert Enum.any?(waited_first.current_stacktrace, &(&1 =~ "DBConnection.run/3"))
   end
 
+  test "with window_ms, says which holders kept their checkout through the window",
+       %{session: session, secret: secret} do
+    pool = start_pool(secret, 2)
+    holding = holder(pool)
+
+    assert %{rows: rows} = session |> call_tool(:runtime_db_pool) |> structured()
+    assert %{holders: [%{held_ms_at_least: nil}]} = pool_row(rows, pool)
+
+    assert %{rows: rows} =
+             session |> call_tool(:runtime_db_pool, %{window_ms: 50}) |> structured()
+
+    assert %{holders: [%{pid: pid, held_ms_at_least: 50}]} = pool_row(rows, pool)
+    assert pid == inspect(holding)
+  end
+
   test "caps the holders and waiters it lists and says so",
        %{capped: capped, secret: secret} do
     pool = start_pool(secret, 1)
