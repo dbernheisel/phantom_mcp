@@ -157,7 +157,7 @@ defmodule Phantom.Tools.Runtime.Collect do
     low_priority()
     {tables, notes} = cap(:ets.all(), opts.max_collect, "tables")
     {queues, holders} = pool_tables(tables)
-    {connections, notes} = pool_connections(queues, notes)
+    {connections, notes} = pool_connections(queues, notes, opts.timeout)
     locks = first_locks(holders, opts.window_ms)
     owners_by_pool = holders |> Enum.flat_map(&holder_owner/1) |> Enum.group_by(&elem(&1, 0))
     held = &held_ms_at_least(&1, locks, opts.window_ms)
@@ -174,7 +174,7 @@ defmodule Phantom.Tools.Runtime.Collect do
       cond do
         rows == [] -> notes ++ ["No DBConnection pools are running on #{node()}."]
         cut == [] -> notes
-        true -> notes ++ ["Listed the first #{opts.limit} holders and waiters of each pool."]
+        true -> notes ++ ["Listed at most #{opts.limit} holders and waiters of each pool."]
       end
 
     %{
@@ -530,9 +530,6 @@ defmodule Phantom.Tools.Runtime.Collect do
   @pool_queue DBConnection.ConnectionPool.Queue
   @holder DBConnection.Holder
   @pool_supervisor DBConnection.ConnectionPool.Supervisor
-  # Each call to a supervisor waits at most this long, well inside the node's
-  # timeout, so one stuck supervisor costs a note, not the node's answer.
-  @pool_call_timeout 1_000
   @waiter_keys [{{{:"$1", :_, {:"$2", :_}}}, [], [{{:"$1", :"$2"}}]}]
   @waiter_count [{{{:_, :_, {:_, :_}}}, [], [true]}]
 
@@ -546,30 +543,42 @@ defmodule Phantom.Tools.Runtime.Collect do
     end)
   end
 
-  # The number of connection processes of each pool, connected or not.
-  defp pool_connections([], notes), do: {%{}, notes}
+  # The number of connection processes of each pool, connected or not. All
+  # the calls to supervisors share half the node's timeout, so stuck
+  # supervisors cost a note, not the node's answer.
+  defp pool_connections([], notes, _timeout), do: {%{}, notes}
 
-  defp pool_connections(_queues, notes) do
+  defp pool_connections(_queues, notes, timeout) do
+    deadline = System.monotonic_time(:millisecond) + div(timeout, 2)
+
     with top when is_pid(top) <- Process.whereis(@pool_supervisor),
-         {:ok, supervisors} <- which_children(top, @pool_call_timeout) do
-      for {_id, supervisor, :supervisor, _modules} <- supervisors,
-          is_pid(supervisor),
-          reduce: {%{}, notes} do
-        {counts, notes} ->
-          case which_children(supervisor, @pool_call_timeout) do
-            {:ok, children} ->
-              {Enum.reduce(children, counts, &count_connection/2), notes}
+         {:ok, supervisors} <- which_children(top, time_left(deadline)) do
+      {counts, failed} =
+        for {_id, supervisor, :supervisor, _modules} <- supervisors,
+            is_pid(supervisor),
+            reduce: {%{}, []} do
+          {counts, failed} ->
+            case which_children(supervisor, time_left(deadline)) do
+              {:ok, children} -> {Enum.reduce(children, counts, &count_connection/2), failed}
+              {:error, reason} -> {counts, [{supervisor, reason} | failed]}
+            end
+        end
 
-            {:error, reason} ->
-              {counts,
-               notes ++
-                 ["Couldn't count the connections under #{inspect(supervisor)}: #{reason}."]}
-          end
-      end
+      {counts, notes ++ uncounted_note(Enum.reverse(failed))}
     else
       nil -> {%{}, notes}
       {:error, reason} -> {%{}, notes ++ ["Couldn't list DBConnection's pools: #{reason}."]}
     end
+  end
+
+  defp time_left(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
+
+  defp uncounted_note([]), do: []
+
+  defp uncounted_note(failed) do
+    supervisors = Enum.map_join(failed, ", ", &inspect(elem(&1, 0)))
+    reasons = failed |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.join("; ")
+    ["Couldn't count the connections under #{supervisors}: #{reasons}."]
   end
 
   defp count_connection({{_module, pool, _index}, _pid, :worker, _}, counts) when is_pid(pool),

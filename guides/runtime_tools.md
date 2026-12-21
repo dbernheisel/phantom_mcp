@@ -199,8 +199,10 @@ tables the processes holding connections and the pids and wait times of the
 callers queued for one, and from the pool's process dictionary its
 connection module. It counts the connections that haven't connected, still
 connecting or waiting to retry, from the children of the supervisor
-DBConnection starts them under, asking it with a one-second timeout; when it
-doesn't answer, the pool's `unconnected` is null and a note says so. An
+DBConnection starts them under; a healthy connection counts as `unconnected`
+too for the moment the pool pings it after idling. All those supervisors
+share half of `:timeout` to answer; when one doesn't, its pool's
+`unconnected` is null and a note says so. An
 exhausted pool's holders and waiters are cut to fit `:max_bytes`, with a
 note, so its row and counts still come back. With
 `window_ms`, it also reads each held connection's

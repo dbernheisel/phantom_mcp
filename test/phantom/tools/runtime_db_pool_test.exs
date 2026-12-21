@@ -15,6 +15,12 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
     mount_runtime_tools only: [:runtime_db_pool], max_rows: 1
   end
 
+  defmodule QuickRouter do
+    use Phantom.Router, name: "RuntimeDBPoolQuick", vsn: "1.0"
+
+    mount_runtime_tools only: [:runtime_db_pool], timeout: 1_000
+  end
+
   # A DBConnection connection that connects to nothing. Its state holds a
   # secret that the tool must never return. `:unconnected` maps a pool index
   # to a connection that never connects: `:block` stays in connect, `:refuse`
@@ -39,8 +45,14 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
   setup do
     Phantom.Test.start(router: Router)
     Phantom.Test.start(router: CappedRouter)
+    Phantom.Test.start(router: QuickRouter)
     secret = "s3cr3t-#{System.unique_integer([:positive])}"
-    {:ok, session: build_session(Router), capped: build_session(CappedRouter), secret: secret}
+
+    {:ok,
+     session: build_session(Router),
+     capped: build_session(CappedRouter),
+     quick: build_session(QuickRouter),
+     secret: secret}
   end
 
   defp structured(%{structuredContent: content}), do: content
@@ -62,7 +74,7 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
       ]
       |> Keyword.merge(opts)
 
-    pool = start_supervised!(DBConnection.child_spec(Stub, opts))
+    pool = start_supervised!(DBConnection.child_spec(Stub, opts), id: make_ref())
     eventually(fn -> metrics(pool).ready_conn_count == connected end)
     pool
   end
@@ -236,7 +248,7 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
 
     assert %{waiting: 2, waiters: [%{pid: pid}]} = pool_row(rows, pool)
     assert pid == inspect(first)
-    assert Enum.any?(notes, &(&1 =~ "first 1"))
+    assert Enum.any?(notes, &(&1 =~ "at most 1"))
   end
 
   test "keeps an exhausted pool's row within the byte cap by cutting its waiters",
@@ -255,6 +267,21 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
     assert is_integer(longest)
     assert length(listed) in 1..149
     assert Enum.any?(notes, &(&1 =~ "to fit"))
+  end
+
+  test "cuts lists only when the rows together pass the byte cap",
+       %{session: session, secret: secret} do
+    pool = start_pool(secret, 1)
+    holder(pool)
+    waiters(pool, 20)
+    for _ <- 1..19, do: start_pool(secret, 1)
+
+    assert %{rows: rows, truncated: false} =
+             session |> call_tool(:runtime_db_pool) |> structured()
+
+    assert length(rows) == 20
+    assert %{waiting: 20, holders: [_], waiters: listed} = pool_row(rows, pool)
+    assert length(listed) == 20
   end
 
   test "never returns the connections' state, query text or parameters",
@@ -282,18 +309,25 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
     assert %{in_use: 1, waiting: 1} = pool_row(rows, pool)
   end
 
-  test "answers while the pool's supervisor doesn't, and says what it couldn't count",
-       %{session: session, secret: secret} do
-    pool = start_pool(secret, 2)
-    holder(pool)
-    supervisor = pool_supervisor(pool)
-    :ok = :sys.suspend(supervisor)
-    on_exit(fn -> if Process.alive?(supervisor), do: :sys.resume(supervisor) end)
+  test "answers while pools' supervisors don't, within the node's timeout",
+       %{quick: quick, secret: secret} do
+    pools = for _ <- 1..2, do: start_pool(secret, 2)
+    Enum.each(pools, &holder/1)
 
-    # The tool gives up on the supervisor after a second.
-    result = call_tool(session, :runtime_db_pool, %{}, timeout: to_timeout(second: 5))
-    assert %{rows: rows, notes: notes} = structured(result)
-    assert %{connections: 2, idle: 1, in_use: 1, unconnected: nil} = pool_row(rows, pool)
+    # Found before any is suspended: finding one lists them all.
+    for supervisor <- Enum.map(pools, &pool_supervisor/1) do
+      :ok = :sys.suspend(supervisor)
+      on_exit(fn -> if Process.alive?(supervisor), do: :sys.resume(supervisor) end)
+    end
+
+    # Each supervisor alone could take the whole of the node's one second.
+    result = call_tool(quick, :runtime_db_pool, %{}, timeout: to_timeout(second: 5))
+    assert %{rows: rows, notes: notes, errors: []} = structured(result)
+
+    for pool <- pools do
+      assert %{connections: 2, idle: 1, in_use: 1, unconnected: nil} = pool_row(rows, pool)
+    end
+
     assert Enum.any?(notes, &(&1 =~ "timed out listing children"))
   end
 

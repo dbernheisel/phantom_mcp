@@ -189,7 +189,8 @@ defmodule Phantom.Tools.Runtime do
     collect_opts = %{
       limit: opts[:max_rows],
       max_collect: opts[:max_collect],
-      window_ms: window
+      window_ms: window,
+      timeout: opts[:timeout]
     }
 
     args
@@ -486,7 +487,8 @@ defmodule Phantom.Tools.Runtime do
             description: """
             Database connection pools of DBConnection, which Postgrex and Ecto use: \
             each pool's connection module and its connections counted as idle, in \
-            use and unconnected (connecting or waiting to retry); the processes \
+            use and unconnected (connecting, waiting to retry, or for a moment \
+            while pinged after idling); the processes \
             holding a connection, with their \
             stacktrace; and the callers waiting for one, longest first, with how \
             long each has waited and its stacktrace. With window_ms, which holders \
@@ -743,12 +745,11 @@ defmodule Phantom.Tools.Runtime do
 
   # An exhausted pool's holders and waiters, each with its stacktrace, can
   # outgrow the byte cap, which would drop the pool's row just when it
-  # matters. Each row gets an equal share of the cap, and its longer list is
-  # halved until the row fits; its counts always stay.
+  # matters. While the rows together pass the cap, the largest row's longer
+  # list is halved; the rows' counts always stay.
   defp fit_pools(result, opts) do
-    rows = Enum.take(result.rows, opts[:max_rows])
-    share = div(opts[:max_bytes] - 1, max(length(rows), 1)) - 1
-    {rows, cut?} = Enum.map_reduce(rows, false, &fit_pool(&1, share, &2))
+    sized = result.rows |> Enum.take(opts[:max_rows]) |> Enum.map(&{&1, json_size(&1)})
+    {rows, cut?} = fit_rows(sized, opts[:max_bytes], false)
 
     if cut?,
       do: %{
@@ -764,16 +765,30 @@ defmodule Phantom.Tools.Runtime do
       else: %{result | rows: rows}
   end
 
-  defp fit_pool(%{holders: [], waiters: []} = row, _max_bytes, cut?), do: {row, cut?}
+  # Sized as take_bytes/2 counts them.
+  defp fit_rows(sized, max_bytes, cut?) do
+    total = Enum.sum_by(sized, fn {_row, size} -> size + 1 end) + 1
 
-  defp fit_pool(row, max_bytes, cut?) do
-    if byte_size(JSON.encode!(jsonify(row))) <= max_bytes,
-      do: {row, cut?},
-      else: row |> halve_longer() |> fit_pool(max_bytes, true)
+    cuttable =
+      for {{row, size}, index} <- Enum.with_index(sized),
+          row.holders != [] or row.waiters != [],
+          do: {size, index}
+
+    if total > max_bytes and cuttable != [] do
+      {_size, index} = Enum.max(cuttable)
+      {row, _size} = Enum.at(sized, index)
+      row = halve_longer(row)
+      sized |> List.replace_at(index, {row, json_size(row)}) |> fit_rows(max_bytes, true)
+    else
+      {Enum.map(sized, &elem(&1, 0)), cut?}
+    end
   end
 
+  defp json_size(row), do: byte_size(JSON.encode!(jsonify(row)))
+
+  # Waiters go first on a tie, so a pool keeps a holder while it can.
   defp halve_longer(%{holders: holders, waiters: waiters} = row)
-       when length(holders) >= length(waiters),
+       when length(holders) > length(waiters),
        do: %{row | holders: Enum.take(holders, div(length(holders), 2))}
 
   defp halve_longer(%{waiters: waiters} = row),
