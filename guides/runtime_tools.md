@@ -269,9 +269,11 @@ later.
   default. `holder` says whether a producer still runs each: `running`;
   `orphaned`, when the producer of its queue on the node that took it answers
   but doesn't run it; `node_not_seen`, when Oban Met hears nothing from that
-  node, so it's down or cut off; or `unknown`. To be surer, ask the job's node
-  too, with `nodes`: only it sees a second Oban instance it runs over the same
-  table.
+  node, so it's down or cut off; or `unknown`. Met still has the last check of
+  a producer that stalled less than 30 seconds ago, so a job on another node
+  isn't `orphaned` until it has run for 35. When a node runs a second Oban
+  instance over the same table without Met, or its producer has stalled, only
+  that node can tell, so ask it too, with `nodes`.
 - `retrying`, `discarded` and `scheduled`: the next to retry, the latest
   discarded and the soonest due first, so overdue scheduled jobs lead.
 - `unique`: for each worker with `unique` options, the unfinished jobs in its

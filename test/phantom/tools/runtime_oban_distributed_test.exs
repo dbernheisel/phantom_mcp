@@ -45,7 +45,7 @@ defmodule Phantom.Tools.RuntimeObanDistributedTest do
     start_supervised!({Oban, instance.(:here)})
 
     node1 = String.to_atom(@node1)
-    there = :erpc.call(node1, ObanRepo, :start_held, [repo, instance.(:there)])
+    there = :erpc.call(node1, ObanRepo, :start_held, [repo, [instance.(:there)]])
     on_exit(fn -> ObanRepo.stop_held(there) end)
 
     job =
@@ -89,7 +89,7 @@ defmodule Phantom.Tools.RuntimeObanDistributedTest do
     there =
       :erpc.call(node1, ObanRepo, :start_held, [
         repo,
-        [queues: [there: 1], shutdown_grace_period: 10] ++ oban
+        [[queues: [there: 1], shutdown_grace_period: 10] ++ oban]
       ])
 
     on_exit(fn -> ObanRepo.stop_held(there) end)
@@ -108,6 +108,56 @@ defmodule Phantom.Tools.RuntimeObanDistributedTest do
       assert row.holder == "running"
       refute Map.has_key?(row, :taken_here)
     end
+  end
+
+  @tag :tmp_dir
+  test "with Met, sees a job that another instance runs on another node",
+       %{session: session, tmp_dir: tmp_dir} do
+    repo = [database: Path.join(tmp_dir, "oban.db"), pool_size: 1, log: false]
+    other = Oban.Other
+
+    oban = [
+      repo: ObanRepo,
+      engine: Oban.Engines.Lite,
+      stage_interval: :infinity,
+      shutdown_grace_period: 10
+    ]
+
+    start_supervised!({ObanRepo, repo})
+    ObanRepo.migrate!()
+    start_supervised!({Oban, [queues: [here: 1]] ++ oban})
+    start_supervised!({Oban.Met, conf: Oban.config()})
+
+    # Both have the queue, but only the other instance takes jobs from it. Met
+    # starts with them there: only this node's config turns that off.
+    node1 = String.to_atom(@node1)
+
+    there =
+      :erpc.call(node1, ObanRepo, :start_held, [
+        repo,
+        [
+          [queues: [work: [limit: 1, paused: true]]] ++ oban,
+          [name: other, queues: [work: 1]] ++ oban
+        ]
+      ])
+
+    on_exit(fn -> ObanRepo.stop_held(there) end)
+
+    {:ok, job} = Oban.insert(Phantom.Test.ObanWorkers.Blocking.new(%{}, queue: :work))
+    :erpc.call(node1, Oban.Notifier, :notify, [other, :insert, %{queue: "work"}])
+
+    await_replicated(fn ->
+      checks = Oban.Met.checks()
+
+      Enum.any?(checks, &(&1["name"] == "Oban" and &1["queue"] == "work")) and
+        Enum.any?(checks, &(&1["name"] == "Oban.Other" and job.id in &1["running"]))
+    end)
+
+    old = DateTime.add(DateTime.utc_now(), -3600)
+    job |> ObanRepo.reload!() |> Ecto.Changeset.change(attempted_at: old) |> ObanRepo.update!()
+
+    assert %{rows: [%{attempted_by: @node1, holder: "running"}]} =
+             oban(session, %{show: "stuck", nodes: [to_string(node())]})
   end
 
   test "a node without Oban says so", %{session: session} do

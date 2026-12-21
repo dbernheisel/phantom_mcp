@@ -15,19 +15,19 @@ defmodule Phantom.Test.ObanRepo do
   def migrate!, do: Ecto.Migrator.up(__MODULE__, 1, Migration, log: false)
 
   @doc """
-  Starts the repo and an Oban instance over it on this node, held by a process
+  Starts the repo and Oban instances over it on this node, held by a process
   of their own rather than the caller. Stop them with `stop_held/1`.
   """
-  def start_held(repo_opts, oban_opts) do
+  def start_held(repo_opts, instances) do
     parent = self()
 
     {pid, monitor} =
       spawn_monitor(fn ->
         {:ok, repo} = start_link(repo_opts)
-        {:ok, oban} = Oban.start_link(oban_opts)
+        obans = for opts <- instances, do: elem({:ok, _} = Oban.start_link(opts), 1)
         send(parent, {:started, self()})
         receive do: (:stop -> :ok)
-        Supervisor.stop(oban)
+        Enum.each(obans, &Supervisor.stop/1)
         Supervisor.stop(repo)
       end)
 
@@ -41,7 +41,7 @@ defmodule Phantom.Test.ObanRepo do
     end
   end
 
-  @doc "Returns once both have stopped, so their names are free."
+  @doc "Returns once they have all stopped, so their names are free."
   def stop_held(pid) do
     monitor = Process.monitor(pid)
     send(pid, :stop)

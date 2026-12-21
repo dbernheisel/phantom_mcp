@@ -125,6 +125,31 @@ defmodule Phantom.Tools.RuntimeObanTest do
 
   defp recorder?({_id, _pid, _type, [module]}), do: module == Oban.Met.Recorder
 
+  defp start_same_table(name) do
+    start_supervised!(
+      {Oban,
+       name: name,
+       node: @oban_node,
+       repo: ObanRepo,
+       engine: Oban.Engines.Lite,
+       queues: [idle: 1],
+       stage_interval: :infinity,
+       shutdown_grace_period: 10},
+      id: name
+    )
+  end
+
+  # What Met would hear from a producer on another node.
+  defp store_check(instance, queue, running, node \\ "worker1") do
+    Oban.Met.Examiner.store(Oban.Registry.via(@oban, Oban.Met.Examiner), %{
+      "node" => node,
+      "name" => inspect(instance),
+      "queue" => queue,
+      "uuid" => "#{node}-#{inspect(instance)}-#{queue}",
+      "running" => running
+    })
+  end
+
   defp start_met do
     start_supervised!({Oban.Met, conf: Oban.config(@oban)})
   end
@@ -365,13 +390,7 @@ defmodule Phantom.Tools.RuntimeObanTest do
       # Nor when Met hears from another queue of its node, but not from its own.
       start_met()
 
-      Oban.Met.Examiner.store(Oban.Registry.via(@oban, Oban.Met.Examiner), %{
-        "node" => "worker1",
-        "name" => inspect(@oban),
-        "queue" => "other",
-        "uuid" => "w1-other",
-        "running" => []
-      })
+      store_check(@oban, "other", [])
 
       for {queue, holder} <- [{"slow", "unknown"}, {"other", "orphaned"}] do
         insert_job(
@@ -387,21 +406,75 @@ defmodule Phantom.Tools.RuntimeObanTest do
       end
     end
 
+    test "with Met, finds a job another instance on its node runs", %{session: session} do
+      [mine, elsewhere] =
+        for _ <- 1..2,
+            do:
+              insert_job(
+                state: "executing",
+                queue: "work",
+                attempted_at: ago(3600),
+                attempted_by: ["worker1"]
+              )
+
+      start_met()
+      store_check(@oban, "work", [])
+      store_check(Module.concat(@oban, Other), "work", [mine.id])
+
+      # Instances over other tables can be heard too, with the same job ids.
+      store_check(Module.concat(@oban, Other), "work", [elsewhere.id], "worker2")
+
+      assert %{rows: rows} = oban(session, "stuck")
+
+      assert Map.new(rows, &{&1.id, &1.holder}) ==
+               %{mine.id => "running", elsewhere.id => "orphaned"}
+    end
+
+    test "with Met, waits out a producer that may have stalled since its last check",
+         %{session: session} do
+      for {worker, seconds} <- [{"Recent", 25}, {"Old", 60}],
+          do:
+            insert_job(
+              state: "executing",
+              queue: "work",
+              worker: worker,
+              attempted_at: ago(seconds),
+              attempted_by: ["worker1"]
+            )
+
+      start_met()
+      store_check(@oban, "work", [])
+
+      assert %{rows: [%{worker: "Old", holder: "orphaned"}, %{worker: "Recent", holder: recent}]} =
+               oban(session, "stuck", %{older_than_s: 10})
+
+      assert recent == "unknown"
+    end
+
+    test "stalled instances over the same table don't use up the node's time" do
+      for index <- 1..4 do
+        name = Module.concat(@oban, "Stalled#{index}")
+        start_same_table(name)
+        producer = Oban.Registry.whereis(name, {:producer, "idle"})
+        :sys.suspend(producer)
+        on_exit(fn -> if Process.alive?(producer), do: :sys.resume(producer) end)
+      end
+
+      insert_job(
+        state: "executing",
+        queue: "idle",
+        attempted_at: ago(3600),
+        attempted_by: [@oban_node]
+      )
+
+      assert %{rows: [%{holder: "unknown"}], errors: []} =
+               QuickRouter |> build_session() |> oban("stuck")
+    end
+
     test "finds a job another instance over the same table runs", %{session: session} do
       other = Module.concat(@oban, Other)
 
-      start_supervised!(
-        {Oban,
-         name: other,
-         node: @oban_node,
-         repo: ObanRepo,
-         engine: Oban.Engines.Lite,
-         queues: [idle: 1],
-         stage_interval: :infinity,
-         shutdown_grace_period: 10},
-        id: other
-      )
-
+      start_same_table(other)
       job = run_blocking(other, :idle)
       job |> Ecto.Changeset.change(attempted_at: ago(3600)) |> ObanRepo.update!()
 

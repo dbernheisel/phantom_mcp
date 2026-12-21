@@ -26,8 +26,12 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
 
   @trend_minutes 10
 
-  # A producer's list of running jobs, as Met has it, is up to a second old.
+  # How long a job must have run before a producer that doesn't list it rules
+  # it out: one that this node asked itself, and one that Met heard from. Met
+  # keeps the last check of a silent producer for 30 seconds, and drops it
+  # about a second later.
   @settle_s 5
+  @met_settle_s 35
 
   @errors_shown 5
   @producers_shown 10
@@ -59,7 +63,8 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
 
   def stuck(opts) do
     with_oban(opts, fn conf ->
-      producers = same_table_producers(conf, opts) ++ producers(conf, opts)
+      asked = local_producers([conf | same_table(conf)], opts)
+      heard = met_producers(conf)
       now = DateTime.utc_now()
 
       list_jobs(conf, opts, "executing", "attempted_at", fn job ->
@@ -69,7 +74,7 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
           do: [
             Map.merge(job_row(job), %{
               executing_s: seconds,
-              holder: holder(job, seconds, producers, conf),
+              holder: holder(job, seconds, asked, heard, conf),
               taken_here: attempted_by(job) == conf.node
             })
           ],
@@ -138,34 +143,41 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
   # This node's own, and with Met those of the nodes it hears from. Met keeps
   # the last check of a producer that stopped answering for half a minute.
   defp producers(conf, opts) do
-    local = local_producers(conf, opts)
+    local = local_producers([conf], opts)
     uuids = for producer <- local, producer.responding, do: producer.uuid
     silent = for producer <- local, not producer.responding, do: {producer.node, producer.queue}
 
     others =
-      Enum.reject(met_producers(conf), &(&1.uuid in uuids or {&1.node, &1.queue} in silent))
+      for producer <- met_producers(conf),
+          producer.instance == instance(conf),
+          producer.uuid not in uuids,
+          {producer.node, producer.queue} not in silent,
+          do: producer
 
     local ++ others
   end
 
-  # Those of this node's other Oban instances that work on the same table.
-  defp same_table_producers(conf, opts) do
+  # This node's other Oban instances that work on the same table.
+  defp same_table(conf) do
     table = &Map.take(&1, [:repo, :prefix, :get_dynamic_repo])
 
     for name <- instances(),
         name != conf.name,
         other = Oban.config(name),
         table.(other) == table.(conf),
-        producer <- local_producers(other, opts),
-        do: producer
+        do: other
   end
 
   # Asked one by one: Oban.check_all_queues/1 exits when one doesn't answer.
-  defp local_producers(conf, opts) do
-    queues = Oban.Registry.select([{{{conf.name, {:producer, :"$1"}}, :_, :_}, [], [:"$1"]}])
+  defp local_producers(confs, opts) do
+    queues =
+      for conf <- confs,
+          queue <-
+            Oban.Registry.select([{{{conf.name, {:producer, :"$1"}}, :_, :_}, [], [:"$1"]}]),
+          do: {conf, queue}
 
     queues
-    |> Task.async_stream(&Oban.check_queue(conf.name, queue: &1),
+    |> Task.async_stream(fn {conf, queue} -> Oban.check_queue(conf.name, queue: queue) end,
       max_concurrency: max(length(queues), 1),
       timeout: max(div(opts.timeout, 4), 1),
       on_timeout: :kill_task
@@ -174,22 +186,23 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
       {:ok, %{} = check}, _queue ->
         producer(Map.new(check, fn {key, value} -> {to_string(key), value} end))
 
-      _no_answer, queue ->
+      _no_answer, {conf, queue} ->
         %{producer(%{"queue" => queue, "node" => conf.node}) | responding: false}
     end)
   end
 
-  defp met_producers(conf) do
-    name = if is_binary(conf.name), do: conf.name, else: inspect(conf.name)
+  # Of every instance Met hears from, which can include some with other names.
+  defp met_producers(conf),
+    do: with_met(conf, [], fn -> Enum.map(Oban.Met.checks(conf.name), &producer/1) end)
 
-    with_met(conf, [], fn ->
-      for %{"name" => ^name} = check <- Oban.Met.checks(conf.name), do: producer(check)
-    end)
-  end
+  # An instance's name as Met's checks have it.
+  defp instance(%{name: name}) when is_binary(name), do: name
+  defp instance(%{name: name}), do: inspect(name)
 
   # Met's checks name the limit `local_limit`, as Oban Pro's do.
   defp producer(check) do
     %{
+      instance: check["name"],
       queue: check["queue"],
       uuid: check["uuid"],
       node: check["node"],
@@ -207,21 +220,38 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
     |> Map.put(:running, producer.running && length(producer.running))
   end
 
-  # Whether a producer still runs an executing job. Only the producer of the
-  # job's queue on the node that took it can say that it doesn't: a wrong
+  # Whether a producer still runs an executing job. Any on its node can say
+  # that it does, but only that of its queue that it doesn't: a wrong
   # "orphaned" could get a job run twice.
-  defp holder(job, seconds, producers, conf) do
-    on_node = Enum.filter(producers, &(&1.node == attempted_by(job)))
-    theirs = Enum.filter(on_node, &(&1.queue == job.queue))
+  defp holder(job, seconds, asked, heard, conf) do
+    node = attempted_by(job)
+    asked = Enum.filter(asked, &(&1.node == node))
+    heard = Enum.filter(heard, &(&1.node == node))
+    asked_queue = Enum.filter(asked, &(&1.queue == job.queue))
 
     cond do
-      Enum.any?(producers, &(job.id in (&1.running || []))) -> "running"
-      seconds == nil or seconds < @settle_s -> "unknown"
-      theirs != [] and Enum.all?(theirs, & &1.responding) -> "orphaned"
-      on_node == [] and attempted_by(job) != conf.node and met?(conf) -> "node_not_seen"
-      true -> "unknown"
+      Enum.any?(asked ++ heard, &(job.id in (&1.running || []))) ->
+        "running"
+
+      seconds == nil or seconds < @settle_s ->
+        "unknown"
+
+      asked_queue != [] ->
+        if Enum.all?(asked_queue, & &1.responding), do: "orphaned", else: "unknown"
+
+      heard_queue?(heard, job, conf) ->
+        if seconds >= @met_settle_s, do: "orphaned", else: "unknown"
+
+      asked ++ heard == [] and node != conf.node and met?(conf) ->
+        "node_not_seen"
+
+      true ->
+        "unknown"
     end
   end
+
+  defp heard_queue?(heard, job, conf),
+    do: Enum.any?(heard, &(&1.queue == job.queue and &1.instance == instance(conf)))
 
   # The node's name, then with some engines the producer's UUID.
   defp attempted_by(%{attempted_by: [node | _]}), do: node
