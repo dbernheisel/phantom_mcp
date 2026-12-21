@@ -3,8 +3,8 @@ defmodule Phantom.Tools.Runtime do
   Tools that let an agent look inside your running application: memory,
   processes, ETS tables, ports, supervision trees, database connection
   pools, short traces, recent errors, a Phoenix application's endpoints,
-  routes, LiveViews, channels and PubSub topics, timings from telemetry, and
-  code evaluation. Mount them in your router with
+  routes, LiveViews, channels and PubSub topics, timings from telemetry,
+  Oban's queues and jobs, and code evaluation. Mount them in your router with
   `Phantom.Router.mount_runtime_tools/1`:
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes]
@@ -18,7 +18,9 @@ defmodule Phantom.Tools.Runtime do
   LiveViews to report the names and sizes of their assigns, never their
   values (see `:max_assigns`). `runtime_db_pool` reads only who holds and
   who waits for a DBConnection pool's connections, how many it has, and
-  the pool's connection module, never the connections' state. Results are
+  the pool's connection module, never the connections' state.
+  `runtime_oban` queries Oban's jobs table, but never returns a job's args,
+  meta or error messages. Results are
   cut to a size and say so in `truncated` and `notes`. Collection runs at
   low priority, with a deadline, on this node or, when
   the call names them in `nodes`, on connected nodes over `:erpc`. A node that
@@ -33,7 +35,8 @@ defmodule Phantom.Tools.Runtime do
   - `:max_rows` - rows returned at most. Default `100`.
   - `:max_bytes` - JSON size of the rows returned at most. Default `50_000`.
   - `:max_collect` - processes, tables, ports or children looked at per node
-    at most. Default `100_000`.
+    at most, and for `runtime_oban`, jobs counted per state. Default
+    `100_000`.
   - `:timeout` - how long to wait for each node, in milliseconds, on top of
     any `window_ms`. Default `5_000`. For `runtime_eval`, how long the code
     may run. Default `30_000`.
@@ -58,6 +61,8 @@ defmodule Phantom.Tools.Runtime do
     through, to group topics and hide IDs and tokens in them. Default
     `mask_topic/1`. Give a remote capture, such as `&MyApp.MCP.mask_topic/1`,
     so it reaches other nodes.
+  - `:oban` - for `runtime_oban`, the name of the Oban instance. Default
+    `Oban`.
   """
 
   @compile {:no_warn_undefined, Phoenix.CodeReloader}
@@ -65,6 +70,7 @@ defmodule Phantom.Tools.Runtime do
   alias Phantom.Tools.Dev.LogBuffer
   alias Phantom.Tools.Runtime.Collect
   alias Phantom.Tools.Runtime.ErrorBuffer
+  alias Phantom.Tools.Runtime.ObanCollect
   alias Phantom.Tools.Runtime.PhoenixCollect
   alias Phantom.Tools.Runtime.TelemetryCollect
   alias Phantom.Tools.Runtime.Trace
@@ -87,6 +93,9 @@ defmodule Phantom.Tools.Runtime do
 
   # How long runtime_telemetry listens when the call doesn't say.
   @telemetry_ms 5_000
+
+  # How long a job runs before runtime_oban calls it stuck, in seconds.
+  @stuck_after_s 600
 
   ## Tools
 
@@ -306,6 +315,26 @@ defmodule Phantom.Tools.Runtime do
     |> on_nodes(opts, {TelemetryCollect, :telemetry}, [collect_opts], window)
     |> sort(:p95_us)
     |> reply(session, opts, notes)
+  end
+
+  @doc "Oban's queues with their backlog and producers, or its stuck, retrying, discarded, scheduled or unique jobs."
+  def runtime_oban(%{"show" => show} = args, session, opts \\ []) do
+    opts = merge(opts, args)
+
+    collect_opts = %{
+      oban: Keyword.get(opts, :oban, Oban),
+      queue: args["queue"],
+      worker: args["worker"],
+      older_than_s: args["older_than_s"] || @stuck_after_s,
+      limit: limit(args, opts),
+      max_collect: opts[:max_collect],
+      timeout: opts[:timeout]
+    }
+
+    args
+    |> on_nodes(opts, {ObanCollect, oban_collector(show)}, [collect_opts], 0)
+    |> uniq_jobs()
+    |> reply(session, opts, [])
   end
 
   @doc """
@@ -676,6 +705,39 @@ defmodule Phantom.Tools.Runtime do
             unquote(nodes)
           end
         end,
+      runtime_oban:
+        quote do
+          tool :runtime_oban,
+            description: """
+            Oban's queues and jobs, one view at a time, to find why jobs are stuck, \
+            retrying, discarded or backed up. Show queues for each queue's jobs by \
+            state, how long its oldest available job has waited, and its producers \
+            (paused, limit, running). Show stuck for jobs executing longer than \
+            older_than_s, and whether a producer still runs them (holder). Show \
+            retrying, discarded or scheduled for those jobs, with the exceptions they \
+            failed with. Show unique for the unfinished jobs a worker's new unique \
+            jobs can conflict with. Never a job's args, meta or error messages.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :show, :string,
+              required: true,
+              enum: ~w[queues stuck retrying discarded scheduled unique],
+              description: "What to show. Start with queues."
+
+            field :queue, :string, description: "Only this queue, such as default."
+
+            field :worker, :string,
+              description: "Only this worker's jobs, such as MyApp.Worker. Not for queues."
+
+            field :older_than_s, :integer,
+              minimum: 0,
+              description: "For stuck: seconds a job has been executing at least. Default 600."
+
+            unquote(limit)
+            unquote(nodes)
+          end
+        end,
       runtime_eval:
         quote do
           tool :runtime_eval,
@@ -735,6 +797,24 @@ defmodule Phantom.Tools.Runtime do
 
   defp phoenix_collector(show), do: Map.fetch!(@phoenix_collectors, show)
 
+  @oban_collectors Map.new(
+                     ~w[queues stuck retrying discarded scheduled unique]a,
+                     &{to_string(&1), &1}
+                   )
+
+  defp oban_collector(show), do: Map.fetch!(@oban_collectors, show)
+
+  # Nodes that share a database each return its jobs.
+  defp uniq_jobs(result) do
+    rows =
+      Enum.uniq_by(result.rows, fn
+        %{id: id, inserted_at: inserted_at, worker: worker} -> {id, inserted_at, worker}
+        row -> row
+      end)
+
+    %{result | rows: rows, total: result.total - (length(result.rows) - length(rows))}
+  end
+
   defp phoenix_order("live_views", 0), do: :memory
   defp phoenix_order("live_views", _window), do: :memory_delta
   defp phoenix_order("channels", _window), do: :count
@@ -754,12 +834,13 @@ defmodule Phantom.Tools.Runtime do
     nodes
     |> Enum.zip(results)
     |> Enum.reduce(%{rows: [], total: 0, notes: [], errors: errors, truncated: false}, fn
-      {_node, {:ok, result}}, acc ->
+      {node, {:ok, result}}, acc ->
         %{
           acc
           | rows: acc.rows ++ result.rows,
             total: acc.total + result.total,
             notes: Enum.uniq(acc.notes ++ result.notes),
+            errors: acc.errors ++ node_errors(node, result),
             truncated: acc.truncated or Map.get(result, :truncated, false)
         }
 
@@ -767,6 +848,9 @@ defmodule Phantom.Tools.Runtime do
         %{acc | errors: acc.errors ++ [%{node: to_string(node), error: format_error(error)}]}
     end)
   end
+
+  defp node_errors(node, result),
+    do: for(error <- Map.get(result, :errors, []), do: %{node: to_string(node), error: error})
 
   defp collector({module, function}), do: {module, function}
   defp collector(function), do: {Collect, function}

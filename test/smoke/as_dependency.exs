@@ -25,7 +25,7 @@ defmodule Smoke.Router do
 
   def note(%{"id" => id}, session), do: {:reply, Phantom.Resource.text("note #{id}"), session}
 
-  mount_runtime_tools only: [:runtime_phoenix, :runtime_telemetry]
+  mount_runtime_tools only: [:runtime_phoenix, :runtime_telemetry, :runtime_oban]
 end
 
 defmodule Smoke.Endpoint do
@@ -44,7 +44,7 @@ defmodule Smoke.AsDependencyTest do
   import Plug.Test
   import Plug.Conn
 
-  @optional [Phoenix.PubSub, Mint.HTTP, Req, :yamerl]
+  @optional [Phoenix.PubSub, Mint.HTTP, Req, :yamerl, Oban, Ecto]
 
   test "no optional dependency is loaded" do
     assert Enum.reject(@optional, &Code.ensure_loaded?/1) == @optional
@@ -143,6 +143,18 @@ defmodule Smoke.AsDependencyTest do
              Phantom.Test.call_tool(session, :runtime_telemetry, %{show: "ecto", window_ms: 10})
 
     assert note =~ "No Ecto SQL repo is running"
+  end
+
+  test "runtime_oban says Oban isn't loaded" do
+    Phantom.Test.start(router: Smoke.Router)
+    session = Phantom.Test.build_session(Smoke.Router)
+
+    for show <- ~w[queues stuck retrying discarded scheduled unique] do
+      assert %{structuredContent: %{rows: [], errors: [], notes: [note]}} =
+               Phantom.Test.call_tool(session, :runtime_oban, %{show: show})
+
+      assert note =~ "Oban isn't loaded"
+    end
   end
 
   defp post_json(body, session_id \\ nil) do

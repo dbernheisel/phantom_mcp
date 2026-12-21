@@ -1,0 +1,514 @@
+defmodule Phantom.Tools.RuntimeObanTest do
+  # Oban's repo is a DBConnection pool, which runtime_db_pool's tests would see.
+  use ExUnit.Case, async: true, group: :db_pools
+
+  alias Phantom.Test.ObanRepo
+  alias Phantom.Test.ObanWorkers
+
+  @moduletag :tmp_dir
+
+  defmodule Router do
+    use Phantom.Router, name: "RuntimeOban", vsn: "1.0"
+
+    mount_runtime_tools only: [:runtime_oban], oban: Phantom.Tools.RuntimeObanTest.Oban
+  end
+
+  defmodule CappedRouter do
+    use Phantom.Router, name: "RuntimeObanCapped", vsn: "1.0"
+
+    mount_runtime_tools only: [:runtime_oban],
+                        oban: Phantom.Tools.RuntimeObanTest.Oban,
+                        max_rows: 2,
+                        max_collect: 3
+  end
+
+  defmodule TinyRouter do
+    use Phantom.Router, name: "RuntimeObanTiny", vsn: "1.0"
+
+    mount_runtime_tools only: [:runtime_oban],
+                        oban: Phantom.Tools.RuntimeObanTest.Oban,
+                        max_bytes: 1_000
+  end
+
+  defmodule QuickRouter do
+    use Phantom.Router, name: "RuntimeObanQuick", vsn: "1.0"
+
+    mount_runtime_tools only: [:runtime_oban],
+                        oban: Phantom.Tools.RuntimeObanTest.Oban,
+                        timeout: 1_000
+  end
+
+  defmodule DefaultRouter do
+    use Phantom.Router, name: "RuntimeObanDefault", vsn: "1.0"
+
+    mount_runtime_tools only: [:runtime_oban]
+  end
+
+  import Phantom.Test
+
+  @routers [Router, CappedRouter, TinyRouter, QuickRouter, DefaultRouter]
+  @oban Phantom.Tools.RuntimeObanTest.Oban
+  @oban_node "oban@test"
+
+  setup %{tmp_dir: tmp_dir} do
+    for router <- @routers, do: Phantom.Test.start(router: router)
+
+    start_supervised!(
+      {ObanRepo, database: Path.join(tmp_dir, "oban.db"), pool_size: 1, log: false}
+    )
+
+    ObanRepo.migrate!()
+
+    start_supervised!(
+      {Oban,
+       name: @oban,
+       node: @oban_node,
+       repo: ObanRepo,
+       engine: Oban.Engines.Lite,
+       queues: [idle: [limit: 4, paused: true], busy: 3],
+       stage_interval: :infinity,
+       shutdown_grace_period: 10}
+    )
+
+    secret = "s3cr3t-#{System.unique_integer([:positive])}"
+    {:ok, session: build_session(Router), secret: secret}
+  end
+
+  defp oban(session, show, args \\ %{}) do
+    args = Map.put(args, :show, show)
+
+    case call_tool(session, :runtime_oban, args, timeout: to_timeout(second: 10)) do
+      %{structuredContent: content} -> content
+      other -> flunk("expected structured content, got: #{inspect(other)}")
+    end
+  end
+
+  defp ago(seconds), do: DateTime.add(DateTime.utc_now(), -seconds)
+
+  defp insert_job(fields) do
+    now = DateTime.utc_now()
+
+    defaults = %{
+      worker: "MyApp.Worker",
+      queue: "mail",
+      args: %{},
+      meta: %{},
+      tags: [],
+      errors: [],
+      attempted_by: [],
+      priority: 0,
+      inserted_at: now,
+      scheduled_at: now
+    }
+
+    ObanRepo.insert!(struct!(Oban.Job, Map.merge(defaults, Map.new(fields))))
+  end
+
+  defp error(attempt, text),
+    do: %{"attempt" => attempt, "at" => "2026-12-01T00:00:0#{attempt}Z", "error" => text}
+
+  defp eventually(fun, tries \\ 300) do
+    cond do
+      result = fun.() -> result
+      tries > 0 -> receive after: (10 -> eventually(fun, tries - 1))
+      true -> flunk("condition never held")
+    end
+  end
+
+  defp start_met do
+    start_supervised!({Oban.Met, conf: Oban.config(@oban)})
+  end
+
+  describe "queues" do
+    test "counts each queue's jobs by state, with its backlog's age and its producers",
+         %{session: session} do
+      insert_job(queue: "idle", state: "available", scheduled_at: ago(90))
+      insert_job(queue: "idle", state: "available", scheduled_at: ago(10))
+      insert_job(queue: "idle", state: "scheduled", scheduled_at: ago(-60))
+      insert_job(queue: "idle", state: "retryable")
+      insert_job(queue: "idle", state: "discarded")
+      insert_job(queue: "idle", state: "completed")
+      insert_job(queue: "orphan", state: "available", scheduled_at: ago(5))
+
+      assert %{rows: rows, truncated: false, errors: [], notes: [note]} = oban(session, "queues")
+
+      # The deepest backlog first; a queue without jobs is listed for its producer.
+      assert [idle, orphan, busy] = rows
+
+      assert %{
+               node: node,
+               queue: "idle",
+               available: 2,
+               scheduled: 1,
+               retryable: 1,
+               executing: 0,
+               discarded: 1,
+               oldest_available_s: age,
+               available_by_minute: nil,
+               producers: [
+                 %{node: @oban_node, paused: true, limit: 4, running: 0, responding: true}
+               ]
+             } = idle
+
+      assert node == to_string(node())
+      assert age in 90..100
+      assert %{queue: "orphan", available: 1, producers: []} = orphan
+
+      assert %{
+               queue: "busy",
+               available: 0,
+               oldest_available_s: nil,
+               producers: [%{paused: false}]
+             } =
+               busy
+
+      assert note =~ "query of oban_jobs"
+    end
+
+    test "reports a producer that doesn't answer instead of waiting for it" do
+      producer = Oban.Registry.whereis(@oban, {:producer, "busy"})
+      :sys.suspend(producer)
+      on_exit(fn -> if Process.alive?(producer), do: :sys.resume(producer) end)
+
+      assert %{rows: rows, errors: []} =
+               QuickRouter |> build_session() |> oban("queues", %{queue: "busy"})
+
+      assert [%{queue: "busy", producers: [%{responding: false, running: nil}]}] = rows
+    end
+
+    test "counts at most :max_collect jobs of each state and says so" do
+      for _ <- 1..5, do: insert_job(queue: "idle", state: "scheduled")
+      insert_job(queue: "idle", state: "available")
+
+      assert %{rows: rows, notes: notes, truncated: true} =
+               CappedRouter |> build_session() |> oban("queues", %{queue: "idle"})
+
+      assert [%{scheduled: 3, available: 1}] = rows
+      assert Enum.any?(notes, &(&1 =~ "first 3 scheduled jobs"))
+    end
+  end
+
+  describe "queues with Oban Met" do
+    test "takes the counts from Met and says so", %{session: session} do
+      for _ <- 1..3, do: insert_job(queue: "idle", state: "available", scheduled_at: ago(30))
+      insert_job(queue: "idle", state: "discarded")
+      start_met()
+
+      assert %{rows: rows, notes: notes, errors: []} =
+               eventually(fn ->
+                 result = oban(session, "queues")
+                 if Enum.any?(result.notes, &(&1 =~ "come from Oban Met")), do: result
+               end)
+
+      assert %{available: 3, discarded: 1, scheduled: 0, oldest_available_s: age} =
+               row = Enum.find(rows, &(&1.queue == "idle"))
+
+      assert age in 30..45
+      assert [%{node: @oban_node, paused: true}] = row.producers
+      # Met started a moment ago, so only the latest minutes hold a count.
+      assert [nil | _] = row.available_by_minute
+      assert 3 in row.available_by_minute
+      refute Enum.any?(notes, &(&1 =~ "query of oban_jobs"))
+    end
+
+    test "still answers from Met when the database doesn't, and says what's missing" do
+      insert_job(queue: "idle", state: "available")
+      start_met()
+      eventually(fn -> Oban.Met.latest(@oban, :full_count) != %{} end)
+      quick = build_session(QuickRouter)
+
+      # Met drops counts it hasn't refreshed for a few seconds, so ask at once.
+      drop_jobs_table()
+
+      assert %{rows: rows, notes: notes, errors: []} = oban(quick, "queues", %{queue: "idle"})
+      assert [%{available: 1, oldest_available_s: nil}] = rows
+      assert Enum.any?(notes, &(&1 =~ "oldest available"))
+    end
+
+    test "falls back to the query while Met has no counts yet", %{session: session} do
+      insert_job(queue: "idle", state: "available")
+
+      # Without a leader, Met never counts.
+      start_supervised!(
+        {Oban.Met, conf: Oban.config(@oban), reporter: [check_interval: to_timeout(hour: 1)]}
+      )
+
+      assert %{rows: rows, notes: [note]} = oban(session, "queues", %{queue: "idle"})
+      assert [%{available: 1}] = rows
+      assert note =~ "query of oban_jobs"
+    end
+  end
+
+  describe "stuck" do
+    test "lists jobs executing past the threshold, longest first, with who holds them",
+         %{session: session} do
+      gone = insert_job(state: "executing", attempted_at: ago(7200), attempted_by: ["gone@host"])
+      ours = insert_job(state: "executing", attempted_at: ago(3600), attempted_by: [@oban_node])
+      insert_job(state: "executing", attempted_at: ago(5), attempted_by: [@oban_node])
+
+      assert %{rows: [first, second], truncated: false, errors: []} = oban(session, "stuck")
+
+      assert %{id: id, state: "executing", attempted_by: "gone@host", holder: "unknown"} = first
+      assert id == gone.id
+      assert first.executing_s in 7200..7210
+
+      # Its node runs Oban, but none of its producers runs the job.
+      assert %{id: id, holder: "orphaned"} = second
+      assert id == ours.id
+    end
+
+    test "tells a job that's still running from an orphan", %{session: session} do
+      {:ok, job} = Oban.insert(@oban, ObanWorkers.Blocking.new(%{}))
+      Oban.Notifier.notify(@oban, :insert, %{queue: "busy"})
+
+      eventually(fn ->
+        %{running: running} = Oban.check_queue(@oban, queue: :busy)
+        job.id in running
+      end)
+
+      assert %{rows: []} = oban(session, "stuck")
+      assert %{rows: [row]} = oban(session, "stuck", %{older_than_s: 0})
+      assert %{holder: "running", worker: "Phantom.Test.ObanWorkers.Blocking"} = row
+    end
+
+    test "with Met, says when it hears nothing from the job's node", %{session: session} do
+      insert_job(state: "executing", attempted_at: ago(7200), attempted_by: ["gone@host"])
+      start_met()
+
+      assert %{rows: [%{holder: "node_not_seen"}]} = oban(session, "stuck")
+    end
+  end
+
+  describe "failed and waiting jobs" do
+    test "lists retrying jobs, the next to retry first, with their error classes",
+         %{session: session} do
+      insert_job(state: "retryable", scheduled_at: ago(-600), attempt: 1, max_attempts: 5)
+
+      insert_job(
+        state: "retryable",
+        scheduled_at: ago(-60),
+        attempt: 3,
+        max_attempts: 20,
+        priority: 2,
+        tags: ["billing"],
+        worker: "MyApp.Charge",
+        errors: [
+          error(1, "** (RuntimeError) boom\n    (my_app 1.0) lib/a.ex:1: A.b/1"),
+          error(2, "** (exit) exited in: GenServer.call(#PID<0.1.0>, :x, 5000)"),
+          error(3, "something else")
+        ]
+      )
+
+      assert %{rows: [soon, later], errors: []} = oban(session, "retrying")
+
+      assert %{
+               worker: "MyApp.Charge",
+               queue: "mail",
+               state: "retryable",
+               attempt: 3,
+               max_attempts: 20,
+               priority: 2,
+               tags: ["billing"],
+               error_count: 3,
+               errors: [
+                 %{attempt: 3, exception: "unknown"},
+                 %{attempt: 2, exception: "exit"},
+                 %{attempt: 1, exception: "RuntimeError", at: "2026-12-01T00:00:01Z"}
+               ]
+             } = soon
+
+      assert %{worker: "MyApp.Worker", error_count: 0, errors: []} = later
+    end
+
+    test "names the error of a job Oban itself ran", %{session: session} do
+      {:ok, _} = Oban.insert(@oban, Oban.Job.new(%{}, worker: "MyApp.Missing", queue: :idle))
+      assert %{failure: 1} = Oban.drain_queue(@oban, queue: :idle)
+
+      assert %{rows: [%{attempt: 1, errors: [%{attempt: 1, exception: "RuntimeError"}]}]} =
+               oban(session, "retrying")
+    end
+
+    test "lists discarded jobs, the latest first", %{session: session} do
+      insert_job(state: "discarded", worker: "Old", discarded_at: ago(600))
+      insert_job(state: "discarded", worker: "New", discarded_at: ago(6))
+
+      assert %{rows: [%{worker: "New", discarded_at: at}, %{worker: "Old"}]} =
+               oban(session, "discarded")
+
+      assert {:ok, _, 0} = DateTime.from_iso8601(at)
+    end
+
+    test "lists scheduled jobs, the soonest first, so overdue ones lead", %{session: session} do
+      insert_job(state: "scheduled", worker: "Later", scheduled_at: ago(-600))
+      insert_job(state: "scheduled", worker: "Overdue", scheduled_at: ago(60))
+
+      assert %{rows: [%{worker: "Overdue"}, %{worker: "Later"}]} = oban(session, "scheduled")
+    end
+
+    test "filters by queue and worker, taking them as values", %{session: session} do
+      insert_job(state: "retryable", queue: "a", worker: "One")
+      insert_job(state: "retryable", queue: "a", worker: "Two")
+      insert_job(state: "retryable", queue: "b", worker: "One")
+
+      assert %{rows: [%{queue: "a", worker: "One"}]} =
+               oban(session, "retrying", %{queue: "a", worker: "One"})
+
+      assert %{rows: [], errors: []} = oban(session, "retrying", %{queue: "a' OR '1'='1"})
+    end
+  end
+
+  describe "unique" do
+    test "counts the unfinished jobs a new unique job can conflict with", %{session: session} do
+      worker = inspect(ObanWorkers.Unique)
+      insert_job(worker: worker, state: "executing", attempted_at: ago(20))
+      insert_job(worker: worker, state: "retryable", inserted_at: ago(900))
+      # Not one of the worker's unique states.
+      insert_job(worker: worker, state: "scheduled")
+      # Not a unique worker, and one this node doesn't have.
+      insert_job(worker: inspect(ObanWorkers.Blocking), state: "available")
+      insert_job(worker: "MyApp.Unloaded", state: "available")
+
+      assert %{rows: [row], notes: notes, errors: []} = oban(session, "unique")
+
+      assert %{
+               worker: ^worker,
+               jobs: 2,
+               by_state: %{"executing" => 1, "retryable" => 1},
+               conflicts: true,
+               unique: %{period_s: 300, keys: ["user_id"], timestamp: "inserted_at"}
+             } = row
+
+      assert Enum.any?(notes, &(&1 =~ "1 worker"))
+    end
+
+    test "says when every such job is older than the unique period", %{session: session} do
+      insert_job(worker: inspect(ObanWorkers.Unique), state: "retryable", inserted_at: ago(900))
+      assert %{rows: [%{jobs: 1, conflicts: false}]} = oban(session, "unique")
+    end
+  end
+
+  test "never returns args, meta values or error text", %{session: session, secret: secret} do
+    for state <- ~w[available scheduled executing retryable discarded] do
+      insert_job(
+        state: state,
+        worker: inspect(ObanWorkers.Unique),
+        args: %{secret => secret},
+        meta: %{secret => secret},
+        attempted_at: ago(7200),
+        attempted_by: [@oban_node],
+        discarded_at: ago(1),
+        errors: [
+          error(1, "** (RuntimeError) #{secret}"),
+          error(2, secret),
+          error(3, "** (#{secret}) no"),
+          error(4, "x ** (RuntimeError) #{secret}")
+        ]
+      )
+    end
+
+    start_met()
+
+    for show <- ~w[queues stuck retrying discarded scheduled unique] do
+      assert %{rows: [_ | _]} = result = oban(session, show)
+      refute JSON.encode!(result) =~ secret
+    end
+  end
+
+  test "changes nothing", %{session: session} do
+    for state <- ~w[available scheduled executing retryable discarded],
+        do: insert_job(state: state, attempted_at: ago(7200), attempted_by: ["gone@host"])
+
+    before = ObanRepo.all(Oban.Job)
+    for show <- ~w[queues stuck retrying discarded scheduled unique], do: oban(session, show)
+    assert ObanRepo.all(Oban.Job) == before
+  end
+
+  test "caps the rows and says so" do
+    for _ <- 1..3, do: insert_job(state: "retryable")
+    capped = build_session(CappedRouter)
+
+    assert %{rows: [_, _], truncated: true, notes: notes} = oban(capped, "retrying")
+    assert Enum.any?(notes, &(&1 =~ "first 2 retryable jobs"))
+  end
+
+  test "caps the bytes and says so" do
+    for _ <- 1..10, do: insert_job(state: "retryable")
+
+    assert %{rows: rows, truncated: true, notes: notes} =
+             TinyRouter |> build_session() |> oban("retrying")
+
+    assert length(rows) in 1..9
+    assert Enum.any?(notes, &(&1 =~ "of 10 rows"))
+  end
+
+  @tag :capture_log
+  test "a query that outlasts the deadline is a per-node error, with the producers still listed" do
+    replace_jobs_with_slow_view()
+    quick = build_session(QuickRouter)
+
+    # One query of jobs, and one of counts.
+    for show <- ~w[retrying unique] do
+      assert %{rows: [], errors: [%{node: node, error: error}]} = oban(quick, show)
+      assert node == to_string(node())
+      assert error =~ "didn't finish in 500 ms"
+    end
+
+    assert %{rows: rows, errors: [_]} = oban(quick, "queues")
+    assert %{available: nil, producers: [%{limit: 4}]} = Enum.find(rows, &(&1.queue == "idle"))
+  end
+
+  test "a failing query names its error class, never its message", %{session: session} do
+    drop_jobs_table()
+
+    assert %{rows: [], errors: [%{error: error}]} = oban(session, "retrying")
+    assert error =~ "Exqlite.Error"
+    refute error =~ "no such table"
+  end
+
+  @tag :capture_log
+  test "without a free connection, says so" do
+    test = self()
+
+    holder =
+      spawn_link(fn ->
+        ObanRepo.checkout(fn ->
+          send(test, :held)
+          receive do: (:release -> :ok)
+        end)
+      end)
+
+    assert_receive :held
+
+    assert %{rows: [], errors: [%{error: error}]} =
+             QuickRouter |> build_session() |> oban("retrying")
+
+    assert error =~ "didn't finish in 500 ms" or error =~ "got no database connection"
+    send(holder, :release)
+  end
+
+  test "without the named Oban instance, says which ones run" do
+    assert %{rows: [], errors: [], notes: [note]} =
+             DefaultRouter |> build_session() |> oban("queues")
+
+    assert note =~ "No Oban instance named Oban runs"
+    assert note =~ inspect(@oban)
+  end
+
+  test "a node that isn't connected is a per-node error", %{session: session} do
+    assert %{rows: [], errors: [%{node: "nope@nowhere", error: "not connected"}]} =
+             oban(session, "stuck", %{nodes: ["nope@nowhere"]})
+  end
+
+  defp drop_jobs_table, do: ObanRepo.query!("ALTER TABLE oban_jobs RENAME TO gone_jobs")
+
+  defp replace_jobs_with_slow_view do
+    drop_jobs_table()
+    columns = Enum.map_join(Oban.Job.__schema__(:fields) -- [:id, :state], ", ", &"NULL AS #{&1}")
+
+    ObanRepo.query!("""
+    CREATE VIEW oban_jobs AS
+    WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 50000000)
+    SELECT id, CASE id WHEN 0 THEN 'retryable' ELSE 'none' END AS state, #{columns} FROM n
+    """)
+  end
+end

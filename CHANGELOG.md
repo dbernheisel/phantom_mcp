@@ -44,6 +44,14 @@
   the wait for a pool connection), Oban jobs and Finch and Req calls took:
   p50, p95 and max, slowest first. It never keeps params, SQL, job
   arguments or paths. See the [Runtime Tools](guides/runtime_tools.md) guide.
+- New: `runtime_oban`, a runtime tool to find why Oban jobs are stuck,
+  retrying, discarded or backed up: each queue's jobs by state, how long its
+  oldest available job has waited and its producers; the jobs in each of
+  those states with the exceptions they failed with; and the unfinished jobs
+  a unique job can conflict with. It takes counts from Oban Met when that
+  runs, never changes a job, and never returns args, meta or error messages.
+  Phantom still doesn't need Oban. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
 
 ## 0.10.0-rc.0 (2026-12-20)
 
