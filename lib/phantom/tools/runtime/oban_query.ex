@@ -8,6 +8,8 @@ if Code.ensure_loaded?(Ecto.Query) do
 
     import Ecto.Query
 
+    @compile {:no_warn_undefined, Oban.Job}
+
     @job_fields ~w[id state queue worker attempt max_attempts priority tags errors attempted_by
                    inserted_at scheduled_at attempted_at discarded_at]a
 
