@@ -5,14 +5,7 @@ defmodule Phantom.Test.ObanRepo do
 
   use Ecto.Repo, otp_app: :phantom_mcp, adapter: Ecto.Adapters.SQLite3
 
-  defmodule Migration do
-    @moduledoc false
-    use Ecto.Migration
-
-    def up, do: Oban.Migration.up()
-  end
-
-  def migrate!, do: Ecto.Migrator.up(__MODULE__, 1, Migration, log: false)
+  def migrate!, do: Ecto.Migrator.up(__MODULE__, 1, Phantom.Test.ObanMigration, log: false)
 
   @doc """
   Starts the repo and Oban instances over it on this node, held by a process
