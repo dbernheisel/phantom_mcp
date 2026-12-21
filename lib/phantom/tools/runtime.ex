@@ -16,10 +16,10 @@ defmodule Phantom.Tools.Runtime do
   contents, except that `runtime_phoenix` reads the state of a few
   LiveViews to report the names and sizes of their assigns, never their
   values (see `:max_assigns`). `runtime_db_pool` reads only who holds and
-  who waits for a DBConnection pool's connections, and the pool's
-  connection module, never the connections' state. Results are cut to a
-  size and say so in `truncated` and `notes`. Collection runs at low
-  priority, with a deadline, on this node or, when
+  who waits for a DBConnection pool's connections, how many it has, and
+  the pool's connection module, never the connections' state. Results are
+  cut to a size and say so in `truncated` and `notes`. Collection runs at
+  low priority, with a deadline, on this node or, when
   the call names them in `nodes`, on connected nodes over `:erpc`. A node that
   doesn't answer is reported in `errors` instead of failing the call.
 
@@ -485,7 +485,8 @@ defmodule Phantom.Tools.Runtime do
             description: """
             Database connection pools of DBConnection, which Postgrex and Ecto use: \
             each pool's connection module and its connections counted as idle, in \
-            use and connecting; the processes holding a connection, with their \
+            use and unconnected (connecting or waiting to retry); the processes \
+            holding a connection, with their \
             stacktrace; and the callers waiting for one, longest first, with how \
             long each has waited and its stacktrace. With window_ms, which holders \
             kept the same checkout through the window. Never the connections' state.\

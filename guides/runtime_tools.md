@@ -139,7 +139,8 @@ end
 
 The read-only tools collect metadata only. They never read process state,
 process dictionaries, ETS contents or message contents, except that
-`runtime_phoenix` sizes a few LiveViews' assigns (below). Their results are cut
+`runtime_phoenix` sizes a few LiveViews' assigns and `runtime_db_pool` reads
+a few keys, both below. Their results are cut
 to a size, and say so in `truncated` and `notes`. Collection runs at low
 priority with a deadline.
 
@@ -196,7 +197,11 @@ Postgrex, Ecto, MyXQL and Tds use, without calling the pool, so it answers
 even when the pool is overloaded. It reads from DBConnection's internal
 tables the processes holding connections and the pids and wait times of the
 callers queued for one, and from the pool's process dictionary its
-connection module. With `window_ms`, it also reads each held connection's
+connection module. It counts the connections that haven't connected, still
+connecting or waiting to retry, from the children of the supervisor
+DBConnection starts them under, asking it with a one-second timeout; when it
+doesn't answer, the pool's `unconnected` is null and a note says so. With
+`window_ms`, it also reads each held connection's
 checkout reference twice, that window apart, and reports the holders that
 kept the same checkout throughout in `held_ms_at_least`. It never reads the
 connections' state. These internals

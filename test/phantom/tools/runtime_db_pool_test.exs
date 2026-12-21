@@ -16,9 +16,18 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
   end
 
   # A DBConnection connection that connects to nothing. Its state holds a
-  # secret that the tool must never return.
+  # secret that the tool must never return. `:unconnected` maps a pool index
+  # to a connection that never connects: `:block` stays in connect, `:refuse`
+  # fails and waits to retry.
   defmodule Stub do
-    def connect(opts), do: {:ok, %{secret: Keyword.fetch!(opts, :secret)}}
+    def connect(opts) do
+      case opts[:unconnected][opts[:pool_index]] do
+        nil -> {:ok, %{secret: Keyword.fetch!(opts, :secret)}}
+        :block -> receive do: (:never -> :ok)
+        :refuse -> {:error, %DBConnection.ConnectionError{message: "refused"}}
+      end
+    end
+
     def checkout(state), do: {:ok, state}
     def ping(state), do: {:ok, state}
     def handle_status(_opts, state), do: {:idle, state}
@@ -37,19 +46,35 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
   defp structured(%{structuredContent: content}), do: content
   defp structured(other), do: flunk("expected structured content, got: #{inspect(other)}")
 
-  defp start_pool(secret, size) do
-    opts = [
-      pool_size: size,
-      secret: secret,
-      backoff_type: :stop,
-      # Keep queued callers waiting for the whole test.
-      queue_target: to_timeout(minute: 1),
-      queue_interval: to_timeout(minute: 1)
-    ]
+  defp start_pool(secret, size, opts \\ []) do
+    {connected, opts} = Keyword.pop(opts, :connected, size)
+
+    opts =
+      [
+        pool_size: size,
+        secret: secret,
+        backoff_type: :stop,
+        # Keep queued callers waiting for the whole test.
+        queue_target: to_timeout(minute: 1),
+        queue_interval: to_timeout(minute: 1),
+        # An idle ping takes its connection out of the counts for a moment.
+        idle_interval: to_timeout(minute: 1)
+      ]
+      |> Keyword.merge(opts)
 
     pool = start_supervised!(DBConnection.child_spec(Stub, opts))
-    eventually(fn -> metrics(pool).ready_conn_count == size end)
+    eventually(fn -> metrics(pool).ready_conn_count == connected end)
     pool
+  end
+
+  # The supervisor DBConnection starts a pool's connections under.
+  defp pool_supervisor(pool) do
+    DBConnection.ConnectionPool.Supervisor
+    |> DynamicSupervisor.which_children()
+    |> Enum.find_value(fn {_, supervisor, _, _} ->
+      children = Supervisor.which_children(supervisor)
+      if Enum.any?(children, &match?({{_, ^pool, _}, _, _, _}, &1)), do: supervisor
+    end)
   end
 
   defp metrics(pool) do
@@ -115,7 +140,7 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
              connections: 2,
              idle: 2,
              in_use: 0,
-             connecting: 0,
+             unconnected: 0,
              waiting: 0,
              longest_wait_ms: nil,
              holders: [],
@@ -124,6 +149,22 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
 
     assert node == to_string(node())
     assert is_binary(supervisor)
+  end
+
+  @tag :capture_log
+  test "counts connections that haven't connected: connecting or waiting to retry",
+       %{session: session, secret: secret} do
+    pool =
+      start_pool(secret, 3,
+        connected: 1,
+        unconnected: %{2 => :block, 3 => :refuse},
+        backoff_type: :exp,
+        backoff_min: to_timeout(minute: 1),
+        backoff_max: to_timeout(minute: 1)
+      )
+
+    assert %{rows: rows} = session |> call_tool(:runtime_db_pool) |> structured()
+    assert %{connections: 3, idle: 1, in_use: 0, unconnected: 2} = pool_row(rows, pool)
   end
 
   test "lists who holds each connection and who waits, longest first, and where",
@@ -208,6 +249,21 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
 
     assert %{rows: rows} = session |> call_tool(:runtime_db_pool) |> structured()
     assert %{in_use: 1, waiting: 1} = pool_row(rows, pool)
+  end
+
+  test "answers while the pool's supervisor doesn't, and says what it couldn't count",
+       %{session: session, secret: secret} do
+    pool = start_pool(secret, 2)
+    holder(pool)
+    supervisor = pool_supervisor(pool)
+    :ok = :sys.suspend(supervisor)
+    on_exit(fn -> if Process.alive?(supervisor), do: :sys.resume(supervisor) end)
+
+    # The tool gives up on the supervisor after a second.
+    result = call_tool(session, :runtime_db_pool, %{}, timeout: to_timeout(second: 5))
+    assert %{rows: rows, notes: notes} = structured(result)
+    assert %{connections: 2, idle: 1, in_use: 1, unconnected: nil} = pool_row(rows, pool)
+    assert Enum.any?(notes, &(&1 =~ "timed out listing children"))
   end
 
   test "with no pools, returns no rows and says so", %{session: session} do

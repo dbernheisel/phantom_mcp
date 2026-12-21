@@ -157,13 +157,14 @@ defmodule Phantom.Tools.Runtime.Collect do
     low_priority()
     {tables, notes} = cap(:ets.all(), opts.max_collect, "tables")
     {queues, holders} = pool_tables(tables)
+    {connections, notes} = pool_connections(queues, notes)
     locks = first_locks(holders, opts.window_ms)
     owners_by_pool = holders |> Enum.flat_map(&holder_owner/1) |> Enum.group_by(&elem(&1, 0))
     held = &held_ms_at_least(&1, locks, opts.window_ms)
 
     rows =
       queues
-      |> Enum.map(&pool_row(&1, owners_by_pool, held, opts.limit))
+      |> Enum.map(&pool_row(&1, owners_by_pool, connections, held, opts.limit))
       |> Enum.reject(&is_nil/1)
       |> Enum.sort_by(&{&1.waiting, &1.in_use}, :desc)
 
@@ -514,16 +515,24 @@ defmodule Phantom.Tools.Runtime.Collect do
   ## Connection pools
 
   # Internal to DBConnection 2.x, whose pool Postgrex and Ecto use. The pool
-  # keeps a queue table it owns. Each connection lives in a holder table whose
-  # heir is the pool: the pool owns an idle one, the caller that checked it
-  # out owns one in use, and the connection process owns one while it
-  # connects. While no connection is idle, the queue's keys are the callers
-  # waiting, `{sent_ms, unique, {pid, ref}}`, oldest first. A holder's `:conn`
-  # record keeps, as its 5th element, the monitor ref of the checkout that
-  # holds it, or nil while checked in. Only those keys and that ref are read,
-  # never the rest of a holder, which holds the connection's state.
+  # keeps a queue table it owns. Each connected connection lives in a holder
+  # table whose heir is the pool: the pool owns an idle one, the caller that
+  # checked it out owns one in use, and the connection process owns one only
+  # between making it and handing it to the pool. A connection that is
+  # connecting, waiting to retry, or being pinged after idling has no holder:
+  # those are counted from the child ids, `{module, pool, index}`, of the
+  # supervisor DBConnection starts the pool's connections under. While no connection is idle, the
+  # queue's keys are the callers waiting, `{sent_ms, unique, {pid, ref}}`,
+  # oldest first. A holder's `:conn` record keeps, as its 5th element, the
+  # monitor ref of the checkout that holds it, or nil while checked in. Only
+  # those keys and that ref are read, never the rest of a holder, which holds
+  # the connection's state.
   @pool_queue DBConnection.ConnectionPool.Queue
   @holder DBConnection.Holder
+  @pool_supervisor DBConnection.ConnectionPool.Supervisor
+  # Each call to a supervisor waits at most this long, well inside the node's
+  # timeout, so one stuck supervisor costs a note, not the node's answer.
+  @pool_call_timeout 1_000
   @waiter_keys [{{{:"$1", :_, {:"$2", :_}}}, [], [{{:"$1", :"$2"}}]}]
   @waiter_count [{{{:_, :_, {:_, :_}}}, [], [true]}]
 
@@ -536,6 +545,37 @@ defmodule Phantom.Tools.Runtime.Collect do
       end
     end)
   end
+
+  # The number of connection processes of each pool, connected or not.
+  defp pool_connections([], notes), do: {%{}, notes}
+
+  defp pool_connections(_queues, notes) do
+    with top when is_pid(top) <- Process.whereis(@pool_supervisor),
+         {:ok, supervisors} <- which_children(top, @pool_call_timeout) do
+      for {_id, supervisor, :supervisor, _modules} <- supervisors,
+          is_pid(supervisor),
+          reduce: {%{}, notes} do
+        {counts, notes} ->
+          case which_children(supervisor, @pool_call_timeout) do
+            {:ok, children} ->
+              {Enum.reduce(children, counts, &count_connection/2), notes}
+
+            {:error, reason} ->
+              {counts,
+               notes ++
+                 ["Couldn't count the connections under #{inspect(supervisor)}: #{reason}."]}
+          end
+      end
+    else
+      nil -> {%{}, notes}
+      {:error, reason} -> {%{}, notes ++ ["Couldn't list DBConnection's pools: #{reason}."]}
+    end
+  end
+
+  defp count_connection({{_module, pool, _index}, _pid, :worker, _}, counts) when is_pid(pool),
+    do: Map.update(counts, pool, 1, &(&1 + 1))
+
+  defp count_connection(_child, counts), do: counts
 
   # A table can go away between listing and reading it: :ets.info/2 then
   # returns :undefined.
@@ -576,15 +616,19 @@ defmodule Phantom.Tools.Runtime.Collect do
     end
   end
 
-  defp pool_row(queue, owners_by_pool, held, limit) do
+  defp pool_row(queue, owners_by_pool, connections, held, limit) do
     with pool when is_pid(pool) <- :ets.info(queue, :owner),
          [_ | _] = info <- Process.info(pool, pool_items()) do
       info = Map.new(info)
       owners = owners_by_pool |> Map.get(pool, []) |> Enum.map(&Tuple.delete_at(&1, 0))
-      {idle, owners} = Enum.split_with(owners, fn {owner, _holder} -> owner == pool end)
+      # One its connection is still handing to the pool is idle too.
+      {idle, in_use} =
+        Enum.split_with(owners, fn {owner, _holder} ->
+          owner == pool or connection_process?(owner)
+        end)
 
-      {connecting, in_use} =
-        Enum.split_with(owners, fn {owner, _holder} -> connection_process?(owner) end)
+      connected = length(owners)
+      count = Map.get(connections, pool)
 
       {waiters, waiting} = waiters(queue, limit)
       ancestors = info |> Map.get({:dictionary, :"$ancestors"}) |> List.wrap()
@@ -595,10 +639,10 @@ defmodule Phantom.Tools.Runtime.Collect do
         name: registered_name(info.registered_name),
         supervisor: ancestors |> List.first() |> then(&(&1 && inspect(&1))),
         connection_module: connection_module(info),
-        connections: length(idle) + length(connecting) + length(in_use),
+        connections: count || connected,
         idle: length(idle),
         in_use: length(in_use),
-        connecting: length(connecting),
+        unconnected: count && max(count - connected, 0),
         waiting: waiting,
         longest_wait_ms: longest_wait(waiters),
         holders: holders(in_use, held, limit),
