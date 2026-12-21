@@ -1,7 +1,7 @@
 defmodule Phantom.Tools.RuntimeDBPoolTest do
-  # Tests in one module run one at a time, and no other test module starts a
-  # DBConnection pool, so each test sees only the pools it starts.
-  use ExUnit.Case, async: true
+  # Tests in one group run one at a time, and only this group starts
+  # DBConnection pools, so each test sees only the pools it starts.
+  use ExUnit.Case, async: true, group: :db_pools
 
   defmodule Router do
     use Phantom.Router, name: "RuntimeDBPool", vsn: "1.0"

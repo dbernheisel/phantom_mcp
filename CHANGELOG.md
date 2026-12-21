@@ -28,7 +28,8 @@
   endpoints and their settings, routes an earlier route makes unreachable,
   LiveViews by view with their memory and growth and the assigns that hold the
   largest, channels by module, and PubSub subscribers by topic, with IDs and
-  tokens in topics masked (`:mask_topic` takes your own function). See the
+  tokens in topics masked (`:mask_topic` takes your own function). It's mounted
+  only when your application depends on Phoenix. See the
   [Runtime Tools](guides/runtime_tools.md) guide.
 - New: `runtime_db_pool`, a runtime tool for the connection pools of
   DBConnection, which Postgrex and Ecto use: each pool's connections as idle,
@@ -44,6 +45,15 @@
   the wait for a pool connection), Oban jobs and Finch and Req calls took:
   p50, p95 and max, slowest first. It never keeps params, SQL, job
   arguments or paths. See the [Runtime Tools](guides/runtime_tools.md) guide.
+- New: `runtime_oban`, a runtime tool to find why Oban jobs are stuck,
+  retrying, discarded or backed up: each queue's jobs by state, how long its
+  oldest available job has waited and its producers; the jobs in each of
+  those states with the exceptions they failed with; and the unfinished jobs
+  a unique job can conflict with. It takes counts from Oban Met when that
+  runs, never changes a job, and never returns args, meta or error messages.
+  It's mounted only when your application depends on Oban. Ecto is a new
+  optional dependency: an app that uses it needs 3.12 or later. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
 
 ## 0.10.0-rc.0 (2026-12-20)
 

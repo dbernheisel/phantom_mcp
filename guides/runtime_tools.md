@@ -7,8 +7,9 @@ call them.
 
 - `Phantom.Tools.Runtime` reads the running system: memory, processes, ETS
   tables, ports, supervision trees, database connection pools, short traces,
-  recent errors, timings from telemetry and a Phoenix application's endpoints,
-  routes, LiveViews, channels and PubSub topics, and evaluates code.
+  recent errors, timings from telemetry, a Phoenix application's endpoints,
+  routes, LiveViews, channels and PubSub topics, and Oban's queues and jobs,
+  and evaluates code.
   Its read-only tools are safe to mount in production behind your own
   authorization.
 - `Phantom.Tools.Dev` helps while you build: docs and source locations for any
@@ -29,6 +30,7 @@ call them.
 | `runtime_errors` | errors logged, grouped by who failed and why, with the latest crash's stacktrace |
 | `runtime_phoenix` | a Phoenix application's endpoints, unreachable routes, LiveViews by view, channels by module, or PubSub subscribers by topic |
 | `runtime_telemetry` | over a short window, the time taken by requests, LiveView callbacks, channel messages, Ecto queries, Oban jobs and HTTP calls, slowest first |
+| `runtime_oban` | Oban's queues with their backlog and producers, or its stuck, retrying, discarded, scheduled or unique jobs |
 | `runtime_eval` | evaluates Elixir code on the node, after reloading changed code |
 | `get_docs` | docs for a module or function |
 | `get_source_location` | the file and line of a module or function, or a dependency's folder |
@@ -104,7 +106,7 @@ defmodule MyApp.MCP.Router do
   @runtime_tools ~w[runtime_memory runtime_processes runtime_process runtime_ets
                     runtime_ports runtime_supervisors runtime_call_latency
                     runtime_errors runtime_phoenix runtime_db_pool
-                    runtime_telemetry]
+                    runtime_telemetry runtime_oban]
 
   mount_runtime_tools only: [
                         :runtime_memory,
@@ -117,7 +119,8 @@ defmodule MyApp.MCP.Router do
                         :runtime_errors,
                         :runtime_phoenix,
                         :runtime_db_pool,
-                        :runtime_telemetry
+                        :runtime_telemetry,
+                        :runtime_oban
                       ]
 
   # ... your other tools
@@ -143,7 +146,8 @@ end
 The read-only tools collect metadata only. They never read process state,
 process dictionaries, ETS contents or message contents, except that
 `runtime_phoenix` sizes a few LiveViews' assigns and `runtime_db_pool` reads
-a few keys, both below. Their results are cut
+a few keys, both below. `runtime_oban` alone queries your database, for job
+metadata. Their results are cut
 to a size, and say so in `truncated` and `notes`. Collection runs at low
 priority with a deadline.
 
@@ -186,8 +190,8 @@ that process's state with `:sys.get_state` and half of `:timeout` to answer,
 and reports assign names and their sizes as encoded, never their values.
 That pauses the LiveView while its state is copied into a short-lived process.
 The `:max_assigns` option, `3` by default, caps how many LiveViews it reads;
-`max_assigns: 0` never reads state. It works when Phoenix is loaded and
-otherwise says so in `notes`.
+`max_assigns: 0` never reads state. It's mounted only when your application
+depends on Phoenix, even if `:only` names it.
 
 An unreachable route is one an earlier route answers for every request it
 would match, as Phoenix itself decides for a sample request. The check can
@@ -250,6 +254,55 @@ and the timings are worked out after the window. After `:max_events` (10,000
 by default) it stops early and says how far it got. Names after the first
 1,000 (`:max_names`) count together as `(other)`. Only one call at a time
 listens on a node.
+
+`runtime_oban` shows one view of an Oban instance at a time, and changes
+nothing: it can't retry, cancel or pause. Name the instance when it isn't the
+default `Oban`: `mount_runtime_tools oban: MyApp.Oban`. It's mounted only when
+your application depends on Oban, 2.19 or later, even if `:only` names it.
+
+- `queues`: each queue's jobs by state, how long its oldest available job has
+  waited, and its producers: their node, whether they're paused or shutting
+  down, their limit and how many jobs they run. A producer that doesn't answer
+  has `responding: false`. A queue with jobs and no producers is one nothing
+  works on, at least on the nodes the tool can see.
+- `stuck`: jobs that have been executing for `older_than_s`, ten minutes by
+  default. `holder` says whether a producer still runs each: `running`;
+  `orphaned`, when the producer of its queue on the node that took it answers
+  but doesn't run it; `node_not_seen`, when Oban Met hears nothing from that
+  node; or `unknown`. A node Met doesn't hear from can be down or cut off, but
+  it can also run without Met or have stalled producers, so its job may still
+  be running. Met still has the last check of a producer that stalled less
+  than 30 seconds ago, so a job on another node isn't `orphaned` until it has
+  run for 35. When a node runs a second Oban instance over the same table
+  without Met, or its producer has stalled, only that node can tell, so ask it
+  too, with `nodes`.
+- `retrying`, `discarded` and `scheduled`: the next to retry, the latest
+  discarded and the soonest due first, so overdue scheduled jobs lead.
+- `unique`: for each worker with `unique` options, the unfinished jobs in its
+  unique states, and in `conflicts` whether the latest is within the period,
+  or null when there were too many to count.
+  Oban doesn't record conflicts, so this shows what a new job can conflict
+  with, if its unique fields match too. Finished jobs aren't counted.
+
+When [Oban Met](https://hexdocs.pm/oban_met) runs, `queues` takes its counts,
+which cover the cluster's producers and don't query the table, and adds
+`available_by_minute`, the most jobs available in each of the last ten
+minutes. Past 50,000 jobs in a state, Met estimates that state's counts on
+Postgres, so even a small queue's can be off. The oldest available job's age
+still comes from a query. Without Met, a query counts at most `:max_collect`
+jobs of each state, shared between the queues that have any, and a note says
+when a count stopped there; the producers are those of the node asked. A note
+says which source it was. Jobs `completed`, `cancelled` or `suspended` aren't
+counted.
+
+A job's `args` and `meta` are never read from the database, and of its errors
+only the exception's name, attempt and time are returned: a message can quote
+the args. Tags are returned, so don't keep secrets in them. The queries are
+Ecto's and only select. `queues` without Met makes up to ten short ones and
+the rest one, with half of `:timeout` for them all, on one connection of the
+pool your application uses. A query that runs out of time costs the pool that
+connection, which it replaces; on Postgres the server is told to cancel the
+query. Nodes that share a database return each job once.
 
 `runtime_trace` is read-only too, but it turns on tracing for up to its
 window, one trace at a time per node. Tracing every send or call costs the

@@ -15,3 +15,8 @@ end
 if config_env() == :stdio do
   config :phantom_mcp, timeout: 1000
 end
+
+# runtime_oban's tests start Oban Met themselves, to test with and without it.
+if config_env() == :test do
+  config :oban_met, auto_start: false
+end
