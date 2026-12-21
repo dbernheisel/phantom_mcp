@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 0.10.0-rc.0 (2026-12-20)
+
 - **Breaking** Phantom depends on [Group](https://hex.pm/packages/group)
   and requires Elixir 1.19 or later, which Group requires.
 - **Breaking** `Phantom.Tracker` runs on Group instead of `Phoenix.Tracker`,
