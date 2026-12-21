@@ -183,7 +183,7 @@ defmodule Phantom.Tools.Runtime do
       result =
         Map.merge(result, %{errors: [], truncated: result.capped})
 
-      reply(result, session, Keyword.put(opts, :max_rows, length(result.rows)), notes)
+      reply(result, session, opts, notes)
     else
       {:error, message} -> {:reply, Phantom.Tool.error(message), session}
     end
@@ -431,7 +431,9 @@ defmodule Phantom.Tools.Runtime do
               minimum: 1,
               description: "How long to trace, in milliseconds. Default 1000."
 
-            field :limit, :integer, minimum: 1, description: "Rows per section at most."
+            field :limit, :integer,
+              minimum: 1,
+              description: "Rows at most, the summary among them, shared between the sections."
           end
         end,
       runtime_eval:

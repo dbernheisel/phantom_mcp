@@ -7,12 +7,16 @@ defmodule Phantom.Tools.Runtime.CallLatency do
   # callback starts (`call` trace), and is handled until the callback returns
   # into gen_server (`return_to`). Callbacks are traced with `arity`, so their
   # arguments, the state among them, are never copied into a trace message;
-  # handle_call's match spec passes on its reply tag alone. The tag pairs each
-  # call with its callback; casts and other messages pair in arrival order, as
-  # gen_server takes them. Received messages are cut to their kind on arrival.
+  # their match specs pass on what pairs them with a message: handle_call's
+  # reply tag, and the message handle_cast and handle_info got. The tracer cuts
+  # each message to its kind and a hash, and pairs a callback only with an
+  # arrival of the same message. Arrival order can't pair them: a callback
+  # takes some messages itself (a Task's reply, an IO reply), and gen takes
+  # system messages, so neither ever reaches a callback.
   #
   # Messages queued before the trace began have no arrival time: their
-  # callbacks count as busy time only.
+  # callbacks count as busy time only. A callback that matches no arrival
+  # once those are used up counts as unmatched.
 
   alias Phantom.Tools.Runtime.Trace
 
@@ -21,15 +25,14 @@ defmodule Phantom.Tools.Runtime.CallLatency do
 
   # From is {pid, tag}: only the tag leaves the trace.
   @call_spec [{[:_, {:_, :"$1"}, :_], [], [{:message, {{:tag, :"$1"}}}]}]
+  @message_spec [{[:"$1", :_], [], [{:message, {{:message, :"$1"}}}]}]
 
   defstruct [
     :started_at,
     :queued_before,
     :backlog,
     :current,
-    calls: %{},
-    casts: :queue.new(),
-    infos: :queue.new(),
+    arrived: %{},
     samples: %{},
     callers: %{},
     busy: 0,
@@ -57,7 +60,8 @@ defmodule Phantom.Tools.Runtime.CallLatency do
   end
 
   defp spec(:handle_call), do: @call_spec
-  defp spec(_function), do: true
+  defp spec(:handle_continue), do: true
+  defp spec(_function), do: @message_spec
 
   defp now, do: System.monotonic_time(:nanosecond)
 
@@ -86,51 +90,54 @@ defmodule Phantom.Tools.Runtime.CallLatency do
   defp event({:trace_ts, _pid, :receive, :timeout, _ts}, %{current: {_, _}} = state), do: state
 
   defp event({:trace_ts, _pid, :receive, {:"$gen_call", {caller, tag}, _} = message, ts}, state),
-    do: %{state | calls: Map.put(state.calls, tag, {ts, Trace.kind(message), caller})}
+    do: arrive(state, {:call, tag}, {ts, Trace.kind(message), caller})
 
-  defp event({:trace_ts, _pid, :receive, {:"$gen_cast", _} = message, ts}, state),
-    do: %{state | casts: :queue.in({ts, Trace.kind(message), nil}, state.casts)}
+  defp event({:trace_ts, _pid, :receive, {:"$gen_cast", request} = message, ts}, state),
+    do: arrive(state, {:cast, hash(request)}, {ts, Trace.kind(message), nil})
 
   defp event({:trace_ts, _pid, :receive, {:system, _, _}, _ts}, state), do: state
 
   defp event({:trace_ts, _pid, :receive, message, ts}, state),
-    do: %{state | infos: :queue.in({ts, "info " <> Trace.kind(message), nil}, state.infos)}
+    do: arrive(state, {:info, hash(message)}, {ts, "info " <> Trace.kind(message), nil})
 
   defp event({:trace_ts, _pid, :call, {_, :handle_call, _}, {:tag, tag}, ts}, state),
-    do: start(state, ts, :calls, tag)
+    do: start(state, ts, {:call, tag})
 
-  defp event({:trace_ts, _pid, :call, {_, :handle_cast, _}, ts}, state),
-    do: start(state, ts, :casts, nil)
+  defp event({:trace_ts, _pid, :call, {_, :handle_cast, _}, {:message, request}, ts}, state),
+    do: start(state, ts, {:cast, hash(request)})
 
-  defp event({:trace_ts, _pid, :call, {_, :handle_info, _}, ts}, state),
-    do: start(state, ts, :infos, nil)
+  defp event({:trace_ts, _pid, :call, {_, :handle_info, _}, {:message, message}, ts}, state),
+    do: start(state, ts, {:info, hash(message)})
 
   defp event({:trace_ts, _pid, :call, {_, :handle_continue, _}, ts}, state),
-    do: start(state, ts, :continue, nil)
+    do: start(state, ts, :continue)
 
   defp event({:trace_ts, _pid, :return_to, {:gen_server, _, _}, ts}, state), do: finish(state, ts)
   defp event(_event, state), do: state
 
-  # A callback the server's own callback calls isn't a new message.
-  defp start(%{current: {_, _}} = state, _ts, _from, _tag), do: state
-
-  defp start(state, ts, :calls, tag) do
-    case Map.pop(state.calls, tag) do
-      {nil, _calls} -> unseen(state, ts)
-      {message, calls} -> %{state | calls: calls, current: {ts, message}}
-    end
+  # Copies of one message pair in the order they arrived.
+  defp arrive(state, key, message) do
+    queue = Map.get_lazy(state.arrived, key, &:queue.new/0)
+    %{state | arrived: Map.put(state.arrived, key, :queue.in(message, queue))}
   end
 
-  defp start(state, ts, :continue, _tag), do: %{state | current: {ts, :continue}}
-  defp start(%{backlog: backlog} = state, ts, _from, _tag) when backlog > 0, do: unseen(state, ts)
+  defp hash(message), do: :erlang.phash2(message, 4_294_967_296)
 
-  defp start(state, ts, from, _tag) do
-    case :queue.out(Map.fetch!(state, from)) do
-      {{:value, message}, rest} ->
-        state |> Map.put(from, rest) |> Map.put(:current, {ts, message})
+  # A callback the server's own callback calls isn't a new message.
+  defp start(%{current: {_, _}} = state, _ts, _key), do: state
+  defp start(state, ts, :continue), do: %{state | current: {ts, :continue}}
 
-      {:empty, _} ->
-        unseen(state, ts)
+  defp start(state, ts, key) do
+    with {:ok, queue} <- Map.fetch(state.arrived, key),
+         {{:value, message}, rest} <- :queue.out(queue) do
+      arrived =
+        if :queue.is_empty(rest),
+          do: Map.delete(state.arrived, key),
+          else: Map.put(state.arrived, key, rest)
+
+      %{state | arrived: arrived, current: {ts, message}}
+    else
+      _ -> unseen(state, ts)
     end
   end
 
@@ -195,15 +202,33 @@ defmodule Phantom.Tools.Runtime.CallLatency do
     sections = [
       Enum.map(calls, &Map.put(&1, :section, "calls")),
       Enum.map(messages, &Map.put(&1, :section, "messages")),
-      callers |> Enum.take(limit) |> Enum.map(&caller_name/1)
+      callers
     ]
 
+    rows = sections |> share(limit - 1) |> Enum.map(&caller_name/1)
+
     %{
-      rows: [summary | Enum.flat_map(sections, &Enum.take(&1, limit))],
+      rows: [summary | rows],
       total: 1 + length(calls) + length(messages) + length(callers),
       capped: capped,
       notes: if(summary.message_queue_len, do: [], else: ["The process exited during the trace."])
     }
+  end
+
+  # Splits the rows left after the summary between the sections, so a long one
+  # can't crowd out the others: a section shorter than its share leaves the
+  # rest to the longer ones.
+  defp share(sections, budget) do
+    {kept, _left} =
+      sections
+      |> Enum.with_index()
+      |> Enum.sort_by(fn {rows, _index} -> length(rows) end)
+      |> Enum.map_reduce({budget, length(sections)}, fn {rows, index}, {left, count} ->
+        rows = Enum.take(rows, div(left, count))
+        {{index, rows}, {left - length(rows), count - 1}}
+      end)
+
+    kept |> Enum.sort() |> Enum.flat_map(&elem(&1, 1))
   end
 
   defp request_row({kind, samples}) do
@@ -246,6 +271,8 @@ defmodule Phantom.Tools.Runtime.CallLatency do
 
     %{row | caller: inspect(caller)} |> Map.put(:name, name)
   end
+
+  defp caller_name(row), do: row
 
   # Nearest rank, in microseconds.
   defp percentile(sorted, p) do

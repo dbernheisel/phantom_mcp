@@ -127,10 +127,11 @@ reach for a remote console to trace.
 `runtime_call_latency` traces one GenServer for up to its window, and shares
 `runtime_trace`'s one trace at a time. It's safe to mount in production: it
 costs that process alone something, in proportion to how many messages it
-gets. Its callbacks are traced by arity, so their arguments, and the state
-among them, are never copied. Each message it receives is copied to the
-tracer, which keeps only its kind, such as `call :get` or `info :tick`, and
-the call's reply tag. It times each message from its arrival in the mailbox
+gets. Its callbacks are traced by arity, so the state is never copied: only
+the reply tag of a call, and the message a cast or other message's callback
+got. Each message it receives is copied to the tracer, which keeps only its
+kind, such as `call :get` or `info :tick`, and the tag or a hash that pairs it
+with the callback that handles it. It times each message from its arrival in the mailbox
 to its callback starting (wait) and to the callback returning (handling), and
 reports them by request with p50, p95 and max:
 
@@ -142,7 +143,8 @@ reports them by request with p50, p95 and max:
 - `callers`: who called, with the calls each made and how long each was
   blocked, waiting plus handling, longest first.
 
-`limit` caps each section. Handling ends when the callback returns, so a call
+`limit` caps the rows returned, the summary among them, shared between the
+sections so a long one doesn't crowd out the others. Handling ends when the callback returns, so a call
 answered later with `GenServer.reply/2` counts until then, not until the
 reply.
 

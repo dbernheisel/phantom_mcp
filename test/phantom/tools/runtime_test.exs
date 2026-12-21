@@ -62,6 +62,21 @@ defmodule Phantom.Tools.RuntimeTest do
     end
 
     @impl true
+    def handle_info(:await, state) do
+      Task.async(fn -> :ok end) |> Task.await()
+      {:noreply, state}
+    end
+
+    def handle_info({:write, device}, state) do
+      IO.write(device, "x")
+      {:noreply, state}
+    end
+
+    def handle_info({_kind, ms}, state) when is_integer(ms) do
+      Process.sleep(ms)
+      {:noreply, state}
+    end
+
     def handle_info(_message, state), do: {:noreply, state}
   end
 
@@ -548,6 +563,78 @@ defmodule Phantom.Tools.RuntimeTest do
       refute Enum.any?(requests, &String.starts_with?(&1, "info "))
     end
 
+    test "pairs each message with its own callback when a callback receives others itself",
+         %{session: session} do
+      server = start_supervised!({Latency, nil})
+      {:ok, device} = StringIO.open("")
+
+      rows =
+        trace_latency(session, server, fn ->
+          # Each after the one before is handled, so the replies the callbacks
+          # take themselves arrive between them.
+          for message <- [:await, {:write, device}, {:slow, 30}, {:tick, 0}] do
+            send(server, message)
+            GenServer.call(server, {:sync, 0})
+          end
+        end)
+
+      infos = for %{request: "info " <> _ = request} <- rows, do: request
+      assert Enum.sort(infos) == ["info :await", "info :slow", "info :tick", "info :write"]
+      assert %{count: 1, handle_max_us: slow} = row(rows, "messages", "info :slow")
+      assert slow >= 30_000
+      assert %{count: 1, handle_max_us: tick} = row(rows, "messages", "info :tick")
+      assert tick < 30_000
+      assert %{unmatched: 0} = section(rows, "summary")
+    end
+
+    test "a system message queued before the trace doesn't shift later messages",
+         %{session: session} do
+      server = start_supervised!({Latency, nil})
+      gate = gate()
+      holding = Task.async(fn -> GenServer.call(server, {:hold, gate}) end)
+      assert_receive :held
+      get_state = Task.async(fn -> :sys.get_state(server) end)
+      await_queue(server, 1)
+      GenServer.cast(server, {:queued, 0})
+      await_queue(server, 2)
+
+      rows =
+        trace_latency(session, server, fn ->
+          send(gate, :open)
+          GenServer.cast(server, {:b, 0})
+          GenServer.cast(server, {:c, 50})
+          GenServer.call(server, {:sync, 0})
+        end)
+
+      Task.await(holding)
+      Task.await(get_state)
+
+      assert %{queued_before: 2} = section(rows, "summary")
+      assert %{count: 1, handle_max_us: b} = row(rows, "messages", "cast :b")
+      assert b < 50_000
+      assert %{count: 1, handle_max_us: c} = row(rows, "messages", "cast :c")
+      assert c >= 50_000
+    end
+
+    test "returns at most limit rows in all, and says it cut them", %{session: session} do
+      server = start_supervised!({Latency, nil})
+
+      result =
+        trace_latency_result(
+          session,
+          server,
+          fn ->
+            for kind <- [:a, :b, :c], do: GenServer.cast(server, {kind, 0})
+            GenServer.call(server, {:sync, 0})
+          end,
+          %{limit: 3}
+        )
+
+      assert %{rows: rows, truncated: true, notes: notes} = structured(result)
+      assert [%{section: "summary"}, _, _] = rows
+      assert Enum.any?(notes, &(&1 =~ ~r/Showing 3 of \d+ rows/))
+    end
+
     test "never shows the state or message contents", %{session: session} do
       secret = "s3cr3t-call-latency"
       server = start_supervised!({Latency, secret})
@@ -696,14 +783,14 @@ defmodule Phantom.Tools.RuntimeTest do
   end
 
   # A window long enough for the calls in it on a loaded machine.
-  defp trace_latency(session, server, fun, window_ms \\ 1_000) do
-    %{rows: rows} = session |> trace_latency_result(server, fun, window_ms) |> structured()
+  defp trace_latency(session, server, fun) do
+    %{rows: rows} = session |> trace_latency_result(server, fun) |> structured()
     rows
   end
 
   # Starts the trace, waits until it's on, runs `fun`, and returns the tool's result.
-  defp trace_latency_result(session, server, fun, window_ms \\ 1_000) do
-    args = %{process: inspect(server), window_ms: window_ms}
+  defp trace_latency_result(session, server, fun, args \\ %{}) do
+    args = Map.merge(%{process: inspect(server), window_ms: 1_000}, args)
     # The window plus room for a loaded machine.
     timeout = to_timeout(second: 5)
 
