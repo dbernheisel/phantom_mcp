@@ -224,7 +224,7 @@ defmodule Phantom.Test.NodeCase do
         result
 
       System.monotonic_time(:millisecond) < deadline ->
-        Process.sleep(10)
+        Process.sleep(to_timeout(millisecond: 10))
         do_await_replicated(fun, deadline)
 
       true ->
