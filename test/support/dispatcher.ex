@@ -41,9 +41,11 @@ defmodule Phantom.TestDispatcher do
     end
   end
 
+  # Ends as soon as the message arrives, so only a loaded machine or a failure
+  # waits longer than ExUnit's default 100 ms.
   defmacro assert_notify(payload) do
     quote do
-      assert_receive {:response, nil, "message", unquote(payload)}
+      assert_receive {:response, nil, "message", unquote(payload)}, to_timeout(second: 10)
     end
   end
 

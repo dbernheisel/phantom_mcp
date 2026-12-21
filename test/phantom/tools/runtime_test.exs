@@ -435,20 +435,15 @@ defmodule Phantom.Tools.RuntimeTest do
           end
         end)
 
-      spawn(fn ->
-        Process.sleep(20)
-        send(target, :go)
-      end)
+      # The trace ends when the target exits, so only a failure waits this long.
+      args = %{mode: "exits", process: inspect(target), window_ms: to_timeout(second: 10)}
+      timeout = to_timeout(second: 15)
+      trace = Task.async(fn -> call_tool(session, :runtime_trace, args, timeout: timeout) end)
 
-      assert %{rows: rows} =
-               session
-               |> call_tool(:runtime_trace, %{
-                 mode: "exits",
-                 process: inspect(target),
-                 window_ms: 200
-               })
-               |> structured()
+      await_traced(target)
+      send(target, :go)
 
+      assert %{rows: rows} = trace |> Task.await(timeout) |> structured()
       assert Enum.any?(rows, &(&1.event == "spawn"))
       assert Enum.any?(rows, &(&1.event == "exit" and &1.detail == "boom"))
     end

@@ -334,8 +334,10 @@ defmodule Phantom.EventsTest do
         params: %{error: %{code: -32023, data: %{kind: "event"}}, _meta: %{@sub_id => "s1"}}
       })
 
-      assert_receive {:response, "s1", "message", %{result: %{_meta: %{@sub_id => "s1"}}}}
-      assert_receive {:conn, _conn}, 1_000
+      assert_receive {:response, "s1", "message", %{result: %{_meta: %{@sub_id => "s1"}}}},
+                     to_timeout(second: 10)
+
+      assert_receive {:conn, _conn}, to_timeout(second: 10)
     end
 
     test "replays from a cursor before delivering live events" do

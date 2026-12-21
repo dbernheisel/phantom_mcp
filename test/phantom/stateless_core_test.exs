@@ -297,7 +297,9 @@ defmodule Phantom.StatelessCoreTest do
 
       Router.dispatch_method(["tools/call", request.params, request, session])
 
-      assert_receive {[:phantom, :dispatch, :start], ^ref, _, %{trace_context: trace_context}}
+      # Handlers are global, so other tests' dispatches arrive here too.
+      assert_receive {[:phantom, :dispatch, :start], ^ref, _,
+                      %{session: ^session, trace_context: trace_context}}
 
       assert trace_context == %{
                traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",

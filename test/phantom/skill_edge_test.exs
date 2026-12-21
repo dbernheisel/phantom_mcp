@@ -524,10 +524,13 @@ defmodule Phantom.SkillEdgeTest do
     test "pages through more than 100 skills" do
       Cache.register(PagedRouter)
 
-      for i <- 1..105 do
-        path = "p#{String.pad_leading(to_string(i), 3, "0")}/git-workflow"
-        Cache.add_skill(PagedRouter, path: path, handler: Actions)
-      end
+      skills =
+        for i <- 1..105 do
+          path = "p#{String.pad_leading(to_string(i), 3, "0")}/git-workflow"
+          [path: path, handler: Actions]
+        end
+
+      Cache.add_skill(PagedRouter, skills)
 
       assert {:reply, %{skills: first, nextCursor: cursor}, _} =
                dispatch(PagedRouter, "skills/list", %{})
