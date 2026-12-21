@@ -21,14 +21,8 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
 
   # Longer names are shown as "*". A route, a table or a host is shorter.
   @max_name 255
-  @max_url 4_096
 
-  @verbs Map.new(~w[GET HEAD POST PUT PATCH DELETE OPTIONS CONNECT TRACE], &{&1, &1})
-         |> Map.merge(
-           Map.new(~w[get head post put patch delete options trace]a, fn verb ->
-             {verb, verb |> to_string() |> String.upcase()}
-           end)
-         )
+  @verbs ~w[GET HEAD POST PUT PATCH DELETE OPTIONS CONNECT TRACE]
 
   @doc "Starts listening, linked to the caller, which gets `{pid, :full}` at `max_events`."
   def start_link(events, max_events),
@@ -146,11 +140,6 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
          {"http", {verb(method), name(host)}, times[:duration], nil,
           raised?(outcome) or failed?(metadata[:result])}
 
-  defp sample([:tesla, :request, outcome], times, %{env: %{method: method, url: url}} = metadata),
-    do:
-      {"http", {verb(method), host(url)}, times[:duration], nil,
-       raised?(outcome) or is_map_key(metadata, :error)}
-
   # An Ecto repo's query event, whose name starts with the repo's own prefix.
   defp sample(_event, %{total_time: total} = times, %{repo: repo, source: source} = metadata),
     do:
@@ -166,7 +155,8 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
   defp failed?({:error, _reason, _acc}), do: true
   defp failed?(_result), do: false
 
-  defp verb(method), do: Map.get(@verbs, method, "*")
+  defp verb(method) when method in @verbs, do: method
+  defp verb(_method), do: "*"
 
   defp client_event(%{event: event}), do: name(event)
   defp client_event(_metadata), do: nil
@@ -174,7 +164,4 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
   # A copy, so that a short name doesn't keep the large binary it was cut from.
   defp name(name) when is_binary(name) and byte_size(name) <= @max_name, do: :binary.copy(name)
   defp name(_name), do: "*"
-
-  defp host(url) when is_binary(url) and byte_size(url) <= @max_url, do: name(URI.parse(url).host)
-  defp host(_url), do: "*"
 end

@@ -234,10 +234,9 @@ and the p50, p95 and max in microseconds, with the slowest p95 first. Rows by
   and one with its own `:telemetry_event` isn't seen.
 - `oban`: jobs by worker and queue, with their time waiting in the queue in
   the same `queue_*` fields, apart from the time taken.
-- `http`: calls through Finch, and so Req, and through Tesla's
-  `Tesla.Middleware.Telemetry`, by method and host. A Tesla call that Finch
-  makes counts twice. Finch emits no event for `Finch.async_request/3`, which
-  Req uses for `into: :self`, so those calls aren't seen.
+- `http`: calls through Finch, and so Req, by method and host. Finch emits no
+  event for `Finch.async_request/3`, which Req uses for `into: :self`, so
+  those calls aren't seen.
 
 It sees only what finishes during the window, so an empty section means that
 nothing did, or that the library isn't there. It never keeps params, SQL, job

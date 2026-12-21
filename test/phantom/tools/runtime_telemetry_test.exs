@@ -326,7 +326,7 @@ defmodule Phantom.Tools.RuntimeTelemetryTest do
       refute JSON.encode!(result) =~ @secret
     end
 
-    test "times Finch and Tesla calls by method and host", %{session: session} do
+    test "times Finch calls by method and host", %{session: session} do
       result =
         telemetry(session, %{"show" => "http"}, fn ->
           # Finch.stream/5, which Req uses, returns its accumulator with an error.
@@ -342,28 +342,12 @@ defmodule Phantom.Tools.RuntimeTelemetryTest do
               result: result
             })
           end
-
-          tesla = fn url, metadata ->
-            metadata = Map.put(metadata, :env, %{method: :post, url: url})
-            :telemetry.execute([:tesla, :request, :stop], %{duration: ms(1)}, metadata)
-          end
-
-          tesla.(
-            "https://me:#{@secret}@hooks.runtime-telemetry.test/#{@secret}?a=#{@secret}",
-            %{}
-          )
-
-          tesla.("https://hooks.runtime-telemetry.test/", %{error: :timeout})
-          tesla.("/#{@secret}", %{})
-          tesla.("https://me:" <> String.duplicate(@secret, 1_000), %{})
         end)
 
       assert %{section: "http", count: 4, errors: 3} =
                row(result, "GET api.runtime-telemetry.test")
 
-      assert %{count: 2, errors: 1} = row(result, "POST hooks.runtime-telemetry.test")
-      assert %{count: 2} = row(result, "POST *")
-      assert [_, _] = rows(result, "runtime-telemetry.test")
+      assert [_] = rows(result, "runtime-telemetry.test")
       refute JSON.encode!(result) =~ @secret
     end
 
@@ -391,7 +375,7 @@ defmodule Phantom.Tools.RuntimeTelemetryTest do
             handler.(
               event,
               %{duration: nil, total_time: nil},
-              %{socket: nil, job: 1, env: "", conn: 1, repo: 1, source: 1},
+              %{socket: nil, job: 1, request: "", conn: 1, repo: 1, source: 1},
               config
             )
           end

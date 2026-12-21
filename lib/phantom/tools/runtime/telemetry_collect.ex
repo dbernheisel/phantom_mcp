@@ -44,7 +44,7 @@ defmodule Phantom.Tools.Runtime.TelemetryCollect do
   defp events("channels"), do: [[:phoenix, :channel_joined], [:phoenix, :channel_handled_in]]
   defp events("ecto"), do: Enum.uniq(repo_events())
   defp events("oban"), do: outcomes([:oban, :job])
-  defp events("http"), do: outcomes([:finch, :request]) ++ outcomes([:tesla, :request])
+  defp events("http"), do: outcomes([:finch, :request])
 
   defp outcomes(prefix), do: [prefix ++ [:stop], prefix ++ [:exception]]
 

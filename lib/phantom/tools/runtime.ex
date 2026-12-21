@@ -658,7 +658,7 @@ defmodule Phantom.Tools.Runtime do
             finished in it, slowest p95 first: Phoenix requests by route, LiveView \
             callbacks, channel messages, Ecto queries by table with the wait for a \
             pool connection (queue_*), Oban jobs with their time in the queue, and \
-            Finch, Req and Tesla calls by host. Each row has its count, errors, p50, \
+            Finch and Req calls by host. Each row has its count, errors, p50, \
             p95 and max. Never params, SQL, job arguments or paths. IDs and tokens in \
             client event names are masked as *. One at a time per node.\
             """,

@@ -41,8 +41,8 @@
 - New: `runtime_telemetry`, a runtime tool that listens to your application's
   telemetry for a short window and reports how long Phoenix requests (by
   route), LiveView callbacks, channel messages, Ecto queries (by table, with
-  the wait for a pool connection), Oban jobs and Finch, Req and Tesla calls
-  took: p50, p95 and max, slowest first. It never keeps params, SQL, job
+  the wait for a pool connection), Oban jobs and Finch and Req calls took:
+  p50, p95 and max, slowest first. It never keeps params, SQL, job
   arguments or paths. See the [Runtime Tools](guides/runtime_tools.md) guide.
 
 ## 0.10.0-rc.0 (2026-12-20)
