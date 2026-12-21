@@ -137,7 +137,11 @@ reports them by request with p50, p95 and max:
 
 - `summary`: the share of the window the process was busy, the messages it
   handled, and those already queued when the trace began, which count as
-  busy time only.
+  busy time only. A copy of a queued message that arrives again during the
+  trace pairs with the later copy, so its wait reads short; the reply says
+  so when anything was queued. A callback already running when the trace
+  began counts as busy until it returns, seen within 10 ms, and the reply
+  says when it was still running at the end.
 - `calls`: calls by request, ranked by their total time.
 - `messages`: casts and other messages by kind.
 - `callers`: who called, with the calls each made and how long each was

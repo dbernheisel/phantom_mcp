@@ -546,14 +546,16 @@ defmodule Phantom.Tools.RuntimeTest do
       GenServer.cast(server, {:queued, 50})
       await_queue(server, 1)
 
-      rows =
-        trace_latency(session, server, fn ->
+      result =
+        trace_latency_result(session, server, fn ->
           send(gate, :open)
           GenServer.cast(server, {:fresh, 0})
         end)
 
       Task.await(holding)
 
+      assert %{rows: rows, notes: notes} = structured(result)
+      assert Enum.any?(notes, &(&1 =~ "1 message was already queued"))
       assert %{queued_before: 1} = section(rows, "summary")
       assert %{count: 1, handle_max_us: handle} = row(rows, "messages", "cast :fresh")
       assert handle < 50_000
@@ -561,6 +563,43 @@ defmodule Phantom.Tools.RuntimeTest do
       requests = for %{request: request} <- rows, do: request
       refute "call :hold" in requests or "cast :queued" in requests
       refute Enum.any?(requests, &String.starts_with?(&1, "info "))
+    end
+
+    test "counts a callback already running when the trace began as busy until it returns",
+         %{session: session} do
+      server = start_supervised!({Latency, nil})
+      gate = gate()
+      holding = Task.async(fn -> GenServer.call(server, {:hold, gate}) end)
+      assert_receive :held
+
+      rows =
+        trace_latency(session, server, fn ->
+          Process.sleep(200)
+          send(gate, :open)
+        end)
+
+      Task.await(holding)
+
+      assert %{busy_percent: busy, window_ms: window, handled: 1} = section(rows, "summary")
+      assert busy * window / 100 >= 190
+      assert busy < 80
+    end
+
+    test "says when a callback running before the trace is still running at its end",
+         %{session: session} do
+      server = start_supervised!({Latency, nil})
+      gate = gate()
+      holding = Task.async(fn -> GenServer.call(server, {:hold, gate}) end)
+      assert_receive :held
+
+      result = trace_latency_result(session, server, fn -> :ok end, %{window_ms: 300})
+      send(gate, :open)
+      Task.await(holding)
+
+      assert %{rows: rows, notes: notes} = structured(result)
+      assert %{busy_percent: busy, handled: 0} = section(rows, "summary")
+      assert busy >= 95
+      assert Enum.any?(notes, &(&1 =~ "still running"))
     end
 
     test "pairs each message with its own callback when a callback receives others itself",
