@@ -590,6 +590,21 @@ defmodule Phantom.Tools.RuntimeTest do
       |> assert_tool_error(~r/No process is registered/)
     end
 
+    test "refuses a process that has exited", %{session: session} do
+      {pid, ref} = spawn_monitor(fn -> :ok end)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _}
+
+      session
+      |> call_tool(:runtime_call_latency, %{process: inspect(pid)})
+      |> assert_tool_error(~r/No process .* is running/)
+    end
+
+    test "refuses a pid on a node it can't reach", %{session: session} do
+      session
+      |> call_tool(:runtime_call_latency, %{process: "<13762.0.1>"})
+      |> assert_tool_error(~r/No process/)
+    end
+
     test "waits its turn behind another trace and leaves no session behind",
          %{session: session} do
       server = start_supervised!({Latency, nil})
