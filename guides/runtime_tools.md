@@ -6,9 +6,9 @@ You mount them in your own router with `mount_runtime_tools` and
 call them.
 
 - `Phantom.Tools.Runtime` reads the running system: memory, processes, ETS
-  tables, ports, supervision trees, short traces, recent errors and a Phoenix
-  application's endpoints, routes, LiveViews, channels and PubSub topics, and
-  evaluates code.
+  tables, ports, supervision trees, database connection pools, short traces,
+  recent errors and a Phoenix application's endpoints, routes, LiveViews,
+  channels and PubSub topics, and evaluates code.
   Its read-only tools are safe to mount in production behind your own
   authorization.
 - `Phantom.Tools.Dev` helps while you build: docs and source locations for any
@@ -23,6 +23,7 @@ call them.
 | `runtime_ets` | ETS tables with their size and memory |
 | `runtime_ports` | ports and sockets with their addresses and I/O counters |
 | `runtime_supervisors` | the applications' supervision trees |
+| `runtime_db_pool` | database connection pools: who holds each connection and where, and who waits and how long |
 | `runtime_trace` | who sends to a process, calls per function, or a process's exits, for a short window |
 | `runtime_call_latency` | one GenServer over a short window: each message's mailbox wait and handling time, its callers, how busy it was |
 | `runtime_errors` | errors logged, grouped by who failed and why, with the latest crash's stacktrace |
@@ -101,7 +102,7 @@ defmodule MyApp.MCP.Router do
 
   @runtime_tools ~w[runtime_memory runtime_processes runtime_process runtime_ets
                     runtime_ports runtime_supervisors runtime_call_latency
-                    runtime_errors runtime_phoenix]
+                    runtime_errors runtime_phoenix runtime_db_pool]
 
   mount_runtime_tools only: [
                         :runtime_memory,
@@ -112,7 +113,8 @@ defmodule MyApp.MCP.Router do
                         :runtime_supervisors,
                         :runtime_call_latency,
                         :runtime_errors,
-                        :runtime_phoenix
+                        :runtime_phoenix,
+                        :runtime_db_pool
                       ]
 
   # ... your other tools
@@ -188,6 +190,15 @@ would match, as Phoenix itself decides for a sample request. The check can
 miss a route that only a trailing glob, a `forward` or `match :*` hides
 behind a narrower earlier route, and it lists a route that differs from an
 earlier one only by its host scope.
+
+`runtime_db_pool` reads the connection pools of DBConnection, which
+Postgrex, Ecto, MyXQL and Tds use, without calling the pool, so it answers
+even when the pool is overloaded. It reads from DBConnection's internal
+tables the processes holding connections and the pids and wait times of the
+callers queued for one, and from the pool's process dictionary its
+connection module. It never reads the connections' state. These internals
+are DBConnection 2.x's; a future version may change them, and the tool would
+then find no pools.
 
 `runtime_trace` is read-only too, but it turns on tracing for up to its
 window, one trace at a time per node. Tracing every send or call costs the

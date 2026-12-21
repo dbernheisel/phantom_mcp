@@ -1,10 +1,10 @@
 defmodule Phantom.Tools.Runtime do
   @moduledoc """
   Tools that let an agent look inside your running application: memory,
-  processes, ETS tables, ports, supervision trees, short traces, recent
-  errors, a Phoenix application's endpoints, routes, LiveViews, channels and
-  PubSub topics, and code evaluation. Mount them in your router with
-  `Phantom.Router.mount_runtime_tools/1`:
+  processes, ETS tables, ports, supervision trees, database connection
+  pools, short traces, recent errors, a Phoenix application's endpoints,
+  routes, LiveViews, channels and PubSub topics, and code evaluation. Mount
+  them in your router with `Phantom.Router.mount_runtime_tools/1`:
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes]
 
@@ -13,10 +13,13 @@ defmodule Phantom.Tools.Runtime do
 
   All of them except `runtime_eval` are read-only and collect metadata only:
   never process state, process dictionaries, ETS contents or message
-  contents. The one exception: `runtime_phoenix` reads the state of a few
+  contents, except that `runtime_phoenix` reads the state of a few
   LiveViews to report the names and sizes of their assigns, never their
-  values (see `:max_assigns`). Results are cut to a size and say so in `truncated` and `notes`.
-  Collection runs at low priority, with a deadline, on this node or, when
+  values (see `:max_assigns`). `runtime_db_pool` reads only who holds and
+  who waits for a DBConnection pool's connections, and the pool's
+  connection module, never the connections' state. Results are cut to a
+  size and say so in `truncated` and `notes`. Collection runs at low
+  priority, with a deadline, on this node or, when
   the call names them in `nodes`, on connected nodes over `:erpc`. A node that
   doesn't answer is reported in `errors` instead of failing the call.
 
@@ -175,6 +178,17 @@ defmodule Phantom.Tools.Runtime do
 
     args
     |> on_nodes(opts, :supervisors, [collect_opts], 0)
+    |> reply(session, opts, [])
+  end
+
+  @doc "DBConnection pools, such as Postgrex's: who holds each connection and who waits."
+  def runtime_db_pool(args, session, opts \\ []) do
+    opts = merge(opts, args)
+    collect_opts = %{limit: opts[:max_rows], max_collect: opts[:max_collect]}
+
+    args
+    |> on_nodes(opts, :db_pools, [collect_opts], 0)
+    |> sort(:waiting)
     |> reply(session, opts, [])
   end
 
@@ -459,6 +473,25 @@ defmodule Phantom.Tools.Runtime do
             unquote(nodes)
           end
         end,
+      runtime_db_pool:
+        quote do
+          tool :runtime_db_pool,
+            description: """
+            Database connection pools of DBConnection, which Postgrex and Ecto use: \
+            each pool's connection module and its connections counted as idle, in \
+            use and connecting; the processes holding a connection, with their \
+            stacktrace; and the callers waiting for one, longest first, with how \
+            long each has waited and its stacktrace. Never the connections' state.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :limit, :integer,
+              minimum: 1,
+              description: "Pools, and holders and waiters per pool, to return at most."
+
+            unquote(nodes)
+          end
+        end,
       runtime_trace:
         quote do
           tool :runtime_trace,
@@ -647,13 +680,14 @@ defmodule Phantom.Tools.Runtime do
 
     nodes
     |> Enum.zip(results)
-    |> Enum.reduce(%{rows: [], total: 0, notes: [], errors: errors}, fn
+    |> Enum.reduce(%{rows: [], total: 0, notes: [], errors: errors, truncated: false}, fn
       {_node, {:ok, result}}, acc ->
         %{
           acc
           | rows: acc.rows ++ result.rows,
             total: acc.total + result.total,
-            notes: Enum.uniq(acc.notes ++ result.notes)
+            notes: Enum.uniq(acc.notes ++ result.notes),
+            truncated: acc.truncated or Map.get(result, :truncated, false)
         }
 
       {node, error}, acc ->

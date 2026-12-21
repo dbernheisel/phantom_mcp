@@ -3,7 +3,9 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   # Runs on each observed node, called over `:erpc` in a process of its own.
   # Reads metadata only: never process state, process dictionaries (beyond
-  # proc_lib's `$initial_call` and `$ancestors`) or ETS contents.
+  # proc_lib's `$initial_call` and `$ancestors`, and DBConnection's
+  # `:connection_module`) or ETS contents (beyond the waiters in a
+  # DBConnection pool's queue).
   #
   # Each collector returns `%{rows: rows, total: total, notes: notes}`, with
   # rows already filtered, sorted and cut to `limit`.
@@ -149,6 +151,35 @@ defmodule Phantom.Tools.Runtime.Collect do
     if :ets.whereis(opts.buffer) == :undefined,
       do: listen(opts),
       else: buffered_errors(opts)
+  end
+
+  def db_pools(opts) do
+    low_priority()
+    {tables, notes} = cap(:ets.all(), opts.max_collect, "tables")
+    {queues, holders} = pool_tables(tables)
+    owners_by_pool = holders |> Enum.flat_map(&holder_owner/1) |> Enum.group_by(&elem(&1, 0))
+
+    rows =
+      queues
+      |> Enum.map(&pool_row(&1, owners_by_pool, opts.limit))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.sort_by(&{&1.waiting, &1.in_use}, :desc)
+
+    cut = Enum.filter(rows, &(&1.in_use > opts.limit or &1.waiting > opts.limit))
+
+    notes =
+      cond do
+        rows == [] -> notes ++ ["No DBConnection pools are running on #{node()}."]
+        cut == [] -> notes
+        true -> notes ++ ["Listed the first #{opts.limit} holders and waiters of each pool."]
+      end
+
+    %{
+      rows: Enum.take(rows, opts.limit),
+      total: length(rows),
+      notes: notes,
+      truncated: cut != []
+    }
   end
 
   ## Memory
@@ -477,6 +508,139 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   defp child_module([module | _]), do: inspect(module)
   defp child_module(_), do: nil
+
+  ## Connection pools
+
+  # Internal to DBConnection 2.x, whose pool Postgrex and Ecto use. The pool
+  # keeps a queue table it owns. Each connection lives in a holder table whose
+  # heir is the pool: the pool owns an idle one, the caller that checked it
+  # out owns one in use, and the connection process owns one while it
+  # connects. While no connection is idle, the queue's keys are the callers
+  # waiting, `{sent_ms, unique, {pid, ref}}`, oldest first. Only those keys are
+  # read, never a holder's contents, which hold the connection's state.
+  @pool_queue DBConnection.ConnectionPool.Queue
+  @holder DBConnection.Holder
+  @waiter_keys [{{{:"$1", :_, {:"$2", :_}}}, [], [{{:"$1", :"$2"}}]}]
+  @waiter_count [{{{:_, :_, {:_, :_}}}, [], [true]}]
+
+  defp pool_tables(tables) do
+    Enum.reduce(tables, {[], []}, fn table, {queues, holders} ->
+      case :ets.info(table, :name) do
+        @pool_queue -> {[table | queues], holders}
+        @holder -> {queues, [table | holders]}
+        _ -> {queues, holders}
+      end
+    end)
+  end
+
+  # A table can go away between listing and reading it: :ets.info/2 then
+  # returns :undefined.
+  defp holder_owner(holder) do
+    with pool when is_pid(pool) <- :ets.info(holder, :heir),
+         owner when is_pid(owner) <- :ets.info(holder, :owner) do
+      [{pool, owner}]
+    else
+      _ -> []
+    end
+  end
+
+  defp pool_row(queue, owners_by_pool, limit) do
+    with pool when is_pid(pool) <- :ets.info(queue, :owner),
+         [_ | _] = info <- Process.info(pool, pool_items()) do
+      info = Map.new(info)
+      owners = owners_by_pool |> Map.get(pool, []) |> Enum.map(&elem(&1, 1))
+      {idle, owners} = Enum.split_with(owners, &(&1 == pool))
+      {connecting, in_use} = Enum.split_with(owners, &connection_process?/1)
+      {waiters, waiting} = waiters(queue, limit)
+      ancestors = info |> Map.get({:dictionary, :"$ancestors"}) |> List.wrap()
+
+      %{
+        node: node(),
+        pool: pool,
+        name: registered_name(info.registered_name),
+        supervisor: ancestors |> List.first() |> then(&(&1 && inspect(&1))),
+        connection_module: connection_module(info),
+        connections: length(idle) + length(connecting) + length(in_use),
+        idle: length(idle),
+        in_use: length(in_use),
+        connecting: length(connecting),
+        waiting: waiting,
+        longest_wait_ms: longest_wait(waiters),
+        holders: in_use |> Enum.take(limit) |> Enum.flat_map(&pool_client(&1, %{})),
+        waiters: waiters
+      }
+    else
+      _ -> nil
+    end
+  end
+
+  defp pool_items,
+    do: [:registered_name, {:dictionary, :"$ancestors"}, {:dictionary, :connection_module}]
+
+  defp connection_module(%{{:dictionary, :connection_module} => module})
+       when module != :undefined,
+       do: module
+
+  defp connection_module(_info), do: nil
+
+  defp longest_wait([%{waited_ms: waited_ms} | _]), do: waited_ms
+  defp longest_wait([]), do: nil
+
+  defp connection_process?(pid) do
+    match?(
+      {_, {DBConnection.Connection, _, _}},
+      Process.info(pid, {:dictionary, :"$initial_call"})
+    )
+  end
+
+  defp waiters(queue, limit) do
+    now = System.monotonic_time(:millisecond)
+
+    listed =
+      case :ets.select(queue, @waiter_keys, limit) do
+        {keys, _continuation} -> keys
+        :"$end_of_table" -> []
+      end
+
+    waiters =
+      Enum.flat_map(listed, fn {sent_ms, pid} -> pool_client(pid, %{waited_ms: now - sent_ms}) end)
+
+    {waiters, :ets.select_count(queue, @waiter_count)}
+  rescue
+    # The pool stopped and its queue went with it.
+    ArgumentError -> {[], 0}
+  end
+
+  # A process holding or waiting for a connection, and where it is.
+  defp pool_client(pid, fields) do
+    items = [
+      :registered_name,
+      :initial_call,
+      {:dictionary, :"$initial_call"},
+      :current_stacktrace,
+      :status,
+      :message_queue_len
+    ]
+
+    case Process.info(pid, items) do
+      nil ->
+        []
+
+      info ->
+        info = Map.new(info)
+
+        row = %{
+          pid: pid,
+          registered_name: registered_name(info.registered_name),
+          initial_call: initial_call(info),
+          current_stacktrace: Enum.map(info.current_stacktrace, &format_entry/1),
+          status: info.status,
+          message_queue_len: info.message_queue_len
+        }
+
+        [Map.merge(row, fields)]
+    end
+  end
 
   ## Shared
 
