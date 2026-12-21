@@ -190,8 +190,8 @@ that process's state with `:sys.get_state` and half of `:timeout` to answer,
 and reports assign names and their sizes as encoded, never their values.
 That pauses the LiveView while its state is copied into a short-lived process.
 The `:max_assigns` option, `3` by default, caps how many LiveViews it reads;
-`max_assigns: 0` never reads state. It works when Phoenix is loaded and
-otherwise says so in `notes`.
+`max_assigns: 0` never reads state. It's mounted only when your application
+depends on Phoenix, even if `:only` names it.
 
 An unreachable route is one an earlier route answers for every request it
 would match, as Phoenix itself decides for a sample request. The check can

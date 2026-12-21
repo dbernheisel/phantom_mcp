@@ -28,7 +28,8 @@
   endpoints and their settings, routes an earlier route makes unreachable,
   LiveViews by view with their memory and growth and the assigns that hold the
   largest, channels by module, and PubSub subscribers by topic, with IDs and
-  tokens in topics masked (`:mask_topic` takes your own function). See the
+  tokens in topics masked (`:mask_topic` takes your own function). It's mounted
+  only when your application depends on Phoenix. See the
   [Runtime Tools](guides/runtime_tools.md) guide.
 - New: `runtime_db_pool`, a runtime tool for the connection pools of
   DBConnection, which Postgrex and Ecto use: each pool's connections as idle,

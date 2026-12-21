@@ -120,13 +120,14 @@ defmodule Smoke.AsDependencyTest do
     |> Phantom.Test.assert_tool_text("test")
   end
 
+  # As a node without Phoenix answers a call from one that has it.
   test "runtime_phoenix says Phoenix isn't loaded" do
     Phantom.Test.start(router: Smoke.Router)
     session = Phantom.Test.build_session(Smoke.Router)
 
     for show <- ~w[endpoints unreachable_routes live_views channels pubsub] do
-      assert %{structuredContent: %{rows: [], errors: [], notes: [note]}} =
-               Phantom.Test.call_tool(session, :runtime_phoenix, %{show: show})
+      assert {:reply, %{structuredContent: %{rows: [], errors: [], notes: [note]}}, _session} =
+               Phantom.Tools.Runtime.runtime_phoenix(%{"show" => show}, session)
 
       assert note =~ "isn't loaded"
     end
@@ -145,11 +146,12 @@ defmodule Smoke.AsDependencyTest do
     assert note =~ "No Ecto SQL repo is running"
   end
 
-  test "runtime_oban isn't mounted without Oban and Ecto, even when named" do
+  test "tools whose dependencies are missing aren't mounted, even when named" do
     assert Smoke.Router.__phantom__(:info).tools |> Enum.map(& &1.name) |> Enum.sort() ==
-             ~w[echo runtime_phoenix runtime_telemetry]
+             ~w[echo runtime_telemetry]
 
     refute function_exported?(Smoke.Router, :runtime_oban, 2)
+    refute function_exported?(Smoke.Router, :runtime_phoenix, 2)
   end
 
   defp post_json(body, session_id \\ nil) do

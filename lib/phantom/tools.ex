@@ -65,6 +65,7 @@ defmodule Phantom.Tools do
   defp available?(:runtime_oban),
     do: Code.ensure_loaded?(Oban) and Code.ensure_loaded?(Phantom.Tools.Runtime.ObanQuery)
 
+  defp available?(:runtime_phoenix), do: Code.ensure_loaded?(Phoenix.Endpoint)
   defp available?(_name), do: true
 
   defp mount_name(Phantom.Tools.Runtime), do: "mount_runtime_tools"
