@@ -138,14 +138,15 @@ to a size, and say so in `truncated` and `notes`. Collection runs at low
 priority with a deadline.
 
 `runtime_errors` returns what your application logged at `:error` and above:
-the exception's message or the logged message, cut to 500 characters, with
-where it was logged and the stacktrace without arguments. It never shows a
-crash report's state or last message, and an exit reason shows only its
-class, such as `:timeout in GenServer.call/3`. An exception's message can
-hold runtime values, though: a `MatchError`, `KeyError` or
-`CaseClauseError` shows the term that didn't match, which may come from a
-process's state. Treat its results as you'd treat your error logs. To see errors logged before the call, add
-`Phantom.Tools.Runtime.ErrorBuffer` to your supervision tree:
+a crash's exception message, cut to 500 characters, with where it failed and
+the stacktrace without arguments. It never shows a logged message, or a crash
+report's state or last message: an error logged without a crash shows only
+where it was logged, and an exit reason shows only its class, such as
+`:timeout in GenServer.call/3`. An exception's message can hold runtime
+values, though: a `MatchError`, `KeyError` or `CaseClauseError` shows the
+term that didn't match, which may come from a process's state. Treat its
+results as you'd treat your error logs. To see errors logged before the call,
+add `Phantom.Tools.Runtime.ErrorBuffer` to your supervision tree:
 
 ```elixir
 children = [

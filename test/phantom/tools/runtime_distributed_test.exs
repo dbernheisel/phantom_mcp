@@ -57,7 +57,7 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
                timeout: 10_000
              )
 
-    assert [%{node: @node1, why: "failed on node1"}] = rows
+    assert [%{node: @node1, why: "logged (message not kept)"}] = rows
   end
 
   defp await_listening(node) do

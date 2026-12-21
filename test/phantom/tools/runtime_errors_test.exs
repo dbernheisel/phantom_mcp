@@ -11,6 +11,9 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
   # The handler that listens while no buffer is running.
   @window_handler Phantom.Tools.Runtime.ErrorBuffer.Window
 
+  # The why of an error logged without a crash.
+  @logged "logged (message not kept)"
+
   defmodule Router do
     use Phantom.Router, name: "RuntimeErrors", vsn: "1.0"
 
@@ -86,35 +89,55 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
       assert row.count == 1
     end
 
-    test "folds numbers in logged messages into one group", %{session: session, test: test} do
+    test "groups a logged error by where it was logged, without its message",
+         %{session: session, test: test} do
       start_supervised!({ErrorBuffer, name: test})
 
-      for id <- [1, 22], do: Logger.error("#{test} failed for id=#{id}")
-      Logger.warning("#{test} only a warning")
+      for id <- [1, 22], do: Logger.error("failed for secret-id=#{id}")
+      Logger.warning("only a warning")
 
       result = errors(%{}, session, buffer: test)
-      assert [row] = Enum.filter(result.rows, &(&1.why =~ "#{test}"))
-      assert %{count: 2, why: why, where: where, stacktrace: []} = row
-      assert why =~ "id=22"
-      assert where =~ "#{inspect(__MODULE__)}.\"test with a buffer folds"
+      assert [row] = Enum.filter(result.rows, &(&1.where =~ "by where it was logged"))
+      assert %{count: 2, why: @logged, stacktrace: []} = row
+      refute JSON.encode!(result) =~ "secret-id"
+    end
+
+    test "cuts a large term in a crash's reason", %{session: session, test: test} do
+      start_supervised!({ErrorBuffer, name: test})
+      supervisor = start_supervised!(Task.Supervisor)
+      large = List.duplicate(test, 10_000)
+
+      for fun <- [fn -> :ok = Enum.random([large]) end, fn -> exit({:large, large}) end] do
+        {:ok, pid} = Task.Supervisor.start_child(supervisor, fun)
+        ref = Process.monitor(pid)
+        assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 5_000
+      end
+
+      result = errors(%{}, session, buffer: test)
+      rows = Enum.filter(result.rows, &(&1.who =~ "cuts a large term"))
+      assert [match, exit] = Enum.sort_by(rows, & &1.why)
+      assert match.why =~ "MatchError"
+      assert String.length(match.why) <= 501
+      assert exit.why == "exit: :large"
+      assert byte_size(JSON.encode!(rows)) < 5_000
     end
 
     test "keeps a fixed number of errors and says so", %{session: session, test: test} do
       start_supervised!({ErrorBuffer, name: test, max_errors: 2})
 
-      for n <- 1..5, do: Logger.error("#{test} number #{n}")
+      for n <- 1..5, do: Logger.error("number #{n}")
 
       result = errors(%{}, session, buffer: test)
       assert Enum.any?(result.notes, &(&1 =~ "latest 2"))
-      assert [%{count: count}] = Enum.filter(result.rows, &(&1.why =~ "#{test}"))
+      assert [%{count: count}] = Enum.filter(result.rows, &(&1.where =~ "keeps a fixed number"))
       assert count <= 2
     end
 
     test "cuts rows over the cap and says so", %{session: session, test: test} do
       start_supervised!({ErrorBuffer, name: test})
 
-      Logger.error("#{test} first")
-      Logger.error("#{test} second, different")
+      Logger.error("first")
+      Logger.error("second, from another line")
 
       result = errors(%{"limit" => 1}, session, buffer: test)
       assert [_row] = result.rows
@@ -135,23 +158,23 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
       Logger.error("through the router")
 
       assert %{structuredContent: %{rows: rows}} = call_tool(session, :runtime_errors, %{})
-      assert Enum.any?(rows, &(&1.why =~ "through the router"))
+      assert Enum.any?(rows, &(&1.where =~ "is found through the router"))
     end
   end
 
   describe "without a buffer" do
-    test "listens for window_ms, then removes its handler", %{session: session, test: test} do
+    test "listens for window_ms, then removes its handler", %{session: session} do
       parent = self()
 
       spawn_link(fn ->
         await_handler()
-        Logger.error("#{test} while listening")
+        Logger.error("while listening")
         send(parent, :logged)
       end)
 
       result = errors(%{"window_ms" => 1_000}, session, buffer: :no_buffer)
       assert_received :logged
-      assert Enum.any?(result.rows, &(&1.why =~ "#{test} while listening"))
+      assert Enum.any?(result.rows, &(&1.where =~ "listens for window_ms"))
       assert Enum.any?(result.notes, &(&1 =~ "ErrorBuffer"))
       refute @window_handler in :logger.get_handler_ids()
     end
