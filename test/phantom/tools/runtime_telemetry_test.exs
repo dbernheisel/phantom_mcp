@@ -1,16 +1,6 @@
-# Stand in for Ecto, which isn't a dependency: a running repo is found through
-# `Ecto.Repo.all_running/0`, and the event it emits through its adapter's meta.
-defmodule Ecto.Repo do
-  def all_running, do: [Phantom.Tools.RuntimeTelemetryTest.Repo]
-end
-
-defmodule Ecto.Adapter do
-  def lookup_meta(repo),
-    do: %{telemetry: {repo, :debug, [:runtime_telemetry_test, :repo, :query]}}
-end
-
 defmodule Phantom.Tools.RuntimeTelemetryTest do
-  use ExUnit.Case, async: true
+  # Grouped with the tests that run Oban and a repo, whose events it would see.
+  use ExUnit.Case, async: true, group: :db_pools
 
   alias Phantom.Tools.Runtime
   alias Phantom.Tools.Runtime.TelemetryCollect
@@ -23,6 +13,10 @@ defmodule Phantom.Tools.RuntimeTelemetryTest do
     use Phantom.Router, name: "RuntimeTelemetry", vsn: "1.0"
 
     mount_runtime_tools only: [:runtime_telemetry]
+  end
+
+  defmodule Repo do
+    use Ecto.Repo, otp_app: :phantom_mcp, adapter: Ecto.Adapters.SQLite3
   end
 
   # LiveView's and Phoenix's own handlers get these events too, and are detached
@@ -38,6 +32,15 @@ defmodule Phantom.Tools.RuntimeTelemetryTest do
 
   setup do
     Phantom.Test.start(router: Router)
+
+    start_supervised!(
+      {Repo,
+       database: ":memory:",
+       pool_size: 1,
+       log: false,
+       telemetry_prefix: [:runtime_telemetry_test, :repo]}
+    )
+
     {:ok, session: build_session(Router)}
   end
 
