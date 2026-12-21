@@ -5,20 +5,15 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
   # process of its own, like `Phantom.Tools.Runtime.Collect`.
   #
   # Oban is optional, so its modules are called only once `with_oban/2` finds
-  # an instance running, and queries are SQL rather than `Ecto.Query` macros,
-  # which would need Ecto at compile time. The SQL is what Postgres, SQLite and
-  # MySQL share.
-  #
-  # `args` and `meta` are never selected. A job's errors are, for the
-  # exception each names; their text stays here.
+  # an instance running. A job's errors are read for the exception each names;
+  # their text stays here.
   #
   # Producers get a quarter of the node's timeout and the database half, so a
   # stuck one costs an error or a note, not the node's answer.
 
-  @compile {:no_warn_undefined, [Oban, Oban.Job, Oban.Met, Oban.Registry, Oban.Repo, Ecto.Type]}
+  alias Phantom.Tools.Runtime.ObanQuery
 
-  @job_columns ~w[id state queue worker attempt max_attempts priority tags errors attempted_by
-                  inserted_at scheduled_at attempted_at discarded_at]a
+  @compile {:no_warn_undefined, [Oban, Oban.Job, Oban.Met, Oban.Registry, Oban.Repo, ObanQuery]}
 
   # Not `completed` and `cancelled`, which can be most of the table.
   @counted_states ~w[available scheduled retryable executing discarded]
@@ -67,7 +62,7 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
       heard = met_producers(conf)
       now = DateTime.utc_now()
 
-      list_jobs(conf, opts, "executing", "attempted_at", fn job ->
+      list_jobs(conf, opts, "executing", [asc: :attempted_at], fn job ->
         seconds = age(job.attempted_at, now)
 
         if seconds == nil or seconds >= opts.older_than_s,
@@ -83,23 +78,22 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
     end)
   end
 
-  def retrying(opts), do: with_oban(opts, &list_jobs(&1, opts, "retryable", "scheduled_at"))
+  def retrying(opts), do: with_oban(opts, &list_jobs(&1, opts, "retryable", asc: :scheduled_at))
 
   def discarded(opts),
-    do: with_oban(opts, &list_jobs(&1, opts, "discarded", "discarded_at DESC"))
+    do: with_oban(opts, &list_jobs(&1, opts, "discarded", desc: :discarded_at))
 
-  def scheduled(opts), do: with_oban(opts, &list_jobs(&1, opts, "scheduled", "scheduled_at"))
+  def scheduled(opts), do: with_oban(opts, &list_jobs(&1, opts, "scheduled", asc: :scheduled_at))
 
   # Oban doesn't record a conflict, so this counts what a new unique job could
   # conflict with. Finished jobs can conflict too, within the period; counting
   # them could mean reading most of the table.
   def unique(opts) do
     with_oban(opts, fn conf ->
-      columns = "worker, state, inserted_at, scheduled_at"
-      aggregates = "worker, state, count(*), max(inserted_at), max(scheduled_at)"
+      query = ObanQuery.workers(@unfinished_states, opts.max_collect, filters(opts))
 
-      case query_groups(conf, aggregates, columns, "worker, state", @unfinished_states, opts) do
-        {:ok, rows} -> unique_rows(conf, rows, opts)
+      case query(conf, opts, & &1.(query)) do
+        {:ok, rows} -> unique_rows(rows, opts)
         {:error, message} -> %{rows: [], total: 0, notes: [], errors: [message]}
       end
     end)
@@ -110,14 +104,20 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
   defp with_oban(opts, collect) do
     Process.flag(:priority, :low)
 
-    if Code.ensure_loaded?(Oban) do
-      running = instances()
+    cond do
+      not Code.ensure_loaded?(Oban) ->
+        nothing("Oban isn't loaded on #{node()}.")
 
-      if opts.oban in running,
-        do: opts.oban |> Oban.config() |> collect.(),
-        else: nothing("No Oban instance named #{inspect(opts.oban)} runs#{others(running)}")
-    else
-      nothing("Oban isn't loaded on #{node()}.")
+      not Code.ensure_loaded?(ObanQuery) ->
+        nothing(
+          "Phantom was compiled without Ecto on #{node()}. Run mix deps.compile phantom_mcp --force."
+        )
+
+      opts.oban in instances() ->
+        opts.oban |> Oban.config() |> collect.()
+
+      true ->
+        nothing("No Oban instance named #{inspect(opts.oban)} runs#{others(instances())}")
     end
   end
 
@@ -333,9 +333,9 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
   # Met doesn't know how long jobs have waited.
   defp oldest_available(conf, queues, opts) do
     if Enum.any?(queues, fn {_queue, counts} -> Map.get(counts, "available", 0) > 0 end) do
-      sql = queue_counts_sql(conf, %{"available" => 1}, opts)
+      query = ObanQuery.queue_counts("available", 1, queue_filter(opts))
 
-      case query(conf, opts, & &1.(sql, queue_params(conf, 1, opts))) do
+      case query(conf, opts, & &1.(query)) do
         {:ok, rows} ->
           {oldest(conf, rows), []}
 
@@ -355,18 +355,23 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
           "Counts on #{node()} come from a query of oban_jobs, and producers are that node's " <>
             "only: Oban Met isn't running."
 
-    case query(conf, opts, &count_queues(&1, conf, opts)) do
-      {:ok, {rows, caps}} ->
+    case query(conf, opts, &count_queues(&1, opts)) do
+      {:ok, found} ->
         queues =
-          for [state, queue, count, _oldest] <- rows, reduce: %{} do
-            queues -> put_count(queues, queue, state, count)
+          for {state, _cap, rows} <- found, row <- rows, reduce: %{} do
+            queues -> put_count(queues, row.queue, state, row.count)
           end
 
-        capped = for {state, cap} <- caps, capped?(rows, state, cap), do: capped_note(state, cap)
+        capped =
+          for {state, cap, rows} <- found,
+              Enum.any?(rows, &(&1.count >= cap)),
+              do: capped_note(state, cap)
+
+        available = for {"available", _cap, rows} <- found, row <- rows, do: row
 
         %{
           queues: queues,
-          oldest: oldest(conf, rows),
+          oldest: oldest(conf, available),
           trend: nil,
           notes: [note | capped],
           errors: [],
@@ -380,31 +385,26 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
 
   # Each state's `:max_collect` is shared between the queues that have jobs in
   # it, so one queue's backlog can't hide another's.
-  defp count_queues(run, conf, opts) do
-    params = &queue_params(conf, &1, opts)
-    found = run.(queues_sql(conf, @counted_states, opts), params.(length(@counted_states)))
+  defp count_queues(run, opts) do
+    filter = queue_filter(opts)
 
-    caps =
-      for {state, rows} <- Enum.group_by(found, &hd/1),
-          into: %{},
-          do: {state, max(div(opts.max_collect, length(rows)), 1)}
-
-    rows =
-      if caps == %{},
-        do: [],
-        else: run.(queue_counts_sql(conf, caps, opts), params.(map_size(caps)))
-
-    {rows, caps}
+    for state <- @counted_states,
+        queues = run.(ObanQuery.queues(state, filter)),
+        queues != [] do
+      cap = max(div(opts.max_collect, length(queues)), 1)
+      {state, cap, run.(ObanQuery.queue_counts(state, cap, filter))}
+    end
   end
-
-  defp capped?(rows, state, cap),
-    do: Enum.any?(rows, fn [of, _queue, count, _oldest] -> of == state and count >= cap end)
 
   defp capped_note(state, cap),
     do: "Counted at most #{cap} #{state} jobs per queue. A count of #{cap} means at least #{cap}."
 
-  defp oldest(conf, rows),
-    do: for([_, queue, _, at] <- rows, at != nil, into: %{}, do: {queue, datetime(conf, at)})
+  # Ecto gives a subquery in a select no type, so its time isn't loaded yet.
+  defp oldest(conf, rows) do
+    Map.new(rows, fn row ->
+      {row.queue, Oban.Repo.load(conf, %{at: :utc_datetime_usec}, %{at: row.oldest}).at}
+    end)
+  end
 
   defp put_count(queues, queue, state, count),
     do: Map.update(queues, queue, %{state => count}, &Map.put(&1, state, count))
@@ -431,7 +431,7 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
 
   ## Unique jobs
 
-  defp unique_rows(conf, rows, opts) do
+  defp unique_rows(rows, opts) do
     by_worker = Enum.group_by(rows, &hd/1, &tl/1)
     now = DateTime.utc_now()
     options = Map.new(by_worker, fn {worker, _} -> {worker, unique_options(worker)} end)
@@ -444,7 +444,7 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
 
     rows =
       for {worker, %{} = unique} <- options,
-          row <- unique_row(conf, worker, unique, by_worker[worker], capped, now),
+          row <- unique_row(worker, unique, by_worker[worker], capped, now),
           do: row
 
     notes =
@@ -477,7 +477,7 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
     ArgumentError -> :unknown
   end
 
-  defp unique_row(conf, worker, unique, rows, capped, now) do
+  defp unique_row(worker, unique, rows, capped, now) do
     states = Enum.map(unique.states, &to_string/1)
 
     case Enum.filter(rows, fn [state | _] -> state in states end) do
@@ -490,8 +490,7 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
         latest =
           rows
           |> Enum.map(fn [_state, _count, inserted_at, scheduled_at] ->
-            at = if unique.timestamp == :scheduled_at, do: scheduled_at, else: inserted_at
-            datetime(conf, at)
+            if unique.timestamp == :scheduled_at, do: scheduled_at, else: inserted_at
           end)
           |> Enum.max(DateTime)
 
@@ -521,15 +520,11 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
   ## Jobs
 
   defp list_jobs(conf, opts, state, order, to_rows \\ &[job_row(&1)]) do
-    {where, params} = filters(conf, opts)
+    query = ObanQuery.jobs(state, order, opts.limit + 1, filters(opts))
 
-    sql =
-      "SELECT #{Enum.join(@job_columns, ", ")} FROM #{table(conf)} " <>
-        "WHERE state = '#{state}'#{where} ORDER BY #{order} LIMIT #{opts.limit + 1}"
-
-    case query(conf, opts, & &1.(sql, params)) do
+    case query(conf, opts, & &1.(query)) do
       {:ok, found} ->
-        rows = Enum.flat_map(found, &to_rows.(Oban.Repo.load(conf, Oban.Job, {@job_columns, &1})))
+        rows = Enum.flat_map(found, to_rows)
         more? = length(rows) > opts.limit
         rows = Enum.take(rows, opts.limit)
         note = "Listed the first #{opts.limit} #{state} jobs; there are more."
@@ -585,99 +580,10 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
 
   ## Queries
 
-  # Each state's jobs are cut on their own, so many of one state can't hide
-  # another's.
-  defp query_groups(conf, aggregates, columns, group_by, states, opts) do
-    {where, params} = filters(conf, opts)
+  defp filters(opts),
+    do: for({field, value} <- [queue: opts.queue, worker: opts.worker], value, do: {field, value})
 
-    jobs =
-      states
-      |> Enum.with_index()
-      |> Enum.map_join(" UNION ALL ", fn {state, index} ->
-        "SELECT * FROM (SELECT #{columns} FROM #{table(conf)} " <>
-          "WHERE state = '#{state}'#{where} LIMIT #{opts.max_collect}) s#{index}"
-      end)
-
-    sql = "SELECT #{aggregates} FROM (#{jobs}) j GROUP BY #{group_by}"
-
-    params =
-      if postgres?(conf), do: params, else: List.flatten(List.duplicate(params, length(states)))
-
-    query(conf, opts, & &1.(sql, params))
-  end
-
-  # Oban's index starts with state and queue, so finding the next queue after
-  # the last is one step in it, however many jobs each has.
-  defp queues_cte(conf, state, name, opts) do
-    {where, _params} = filters(conf, %{opts | worker: nil})
-    first = "SELECT min(queue) FROM #{table(conf)} WHERE state = '#{state}'#{where}"
-
-    "#{name}(queue) AS (#{first} UNION ALL SELECT (#{first} AND queue > #{name}.queue) " <>
-      "FROM #{name} WHERE #{name}.queue IS NOT NULL)"
-  end
-
-  defp each_state(conf, states, opts, select) do
-    named = Enum.with_index(states, &{&1, "q#{&2}"})
-    ctes = Enum.map_join(named, ", ", fn {state, name} -> queues_cte(conf, state, name, opts) end)
-
-    selects =
-      Enum.map_join(named, " UNION ALL ", fn {state, name} ->
-        "SELECT '#{state}', #{select.(state, name)} FROM #{name} WHERE #{name}.queue IS NOT NULL"
-      end)
-
-    "WITH RECURSIVE #{ctes} #{selects}"
-  end
-
-  defp queues_sql(conf, states, opts),
-    do: each_state(conf, states, opts, fn _state, name -> "#{name}.queue" end)
-
-  defp queue_counts_sql(conf, caps, opts) do
-    each_state(conf, Map.keys(caps), opts, fn state, name ->
-      jobs = "FROM #{table(conf)} WHERE state = '#{state}' AND queue = #{name}.queue"
-
-      "#{name}.queue, (SELECT count(*) FROM (SELECT 1 AS one #{jobs} LIMIT #{caps[state]}) c), " <>
-        "(#{oldest_sql(state, jobs)})"
-    end)
-  end
-
-  # One step in the same index for each priority.
-  defp oldest_sql("available", jobs) do
-    by_priority =
-      Enum.map_join(0..9, " UNION ALL ", fn priority ->
-        "SELECT min(scheduled_at) AS oldest #{jobs} AND priority = #{priority}"
-      end)
-
-    "SELECT min(oldest) FROM (#{by_priority}) o"
-  end
-
-  defp oldest_sql(_state, jobs), do: "SELECT min(scheduled_at) #{jobs} AND 1 = 0"
-
-  # Each state names the queue twice. Postgres's parameters are numbered.
-  defp queue_params(conf, states, opts) do
-    {_where, params} = filters(conf, %{opts | worker: nil})
-    if postgres?(conf), do: params, else: List.flatten(List.duplicate(params, 2 * states))
-  end
-
-  defp filters(conf, opts) do
-    given =
-      for {column, value} <- [queue: opts.queue, worker: opts.worker], value, do: {column, value}
-
-    where =
-      given
-      |> Enum.with_index(1)
-      |> Enum.map_join(fn {{column, _value}, index} ->
-        " AND #{column} = " <> if(postgres?(conf), do: "$#{index}", else: "?")
-      end)
-
-    {where, Keyword.values(given)}
-  end
-
-  defp table(%{prefix: prefix}) when is_binary(prefix),
-    do: ~s|"#{String.replace(prefix, ~s|"|, ~s|""|)}".oban_jobs|
-
-  defp table(_conf), do: "oban_jobs"
-
-  defp postgres?(conf), do: conf.repo.__adapter__() == Ecto.Adapters.Postgres
+  defp queue_filter(opts), do: filters(%{opts | worker: nil})
 
   # Passes `queries` a function that runs one, all on one connection. In a
   # process of its own, since a SQLite query runs in the caller, which its
@@ -704,41 +610,19 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
 
   defp time_left(deadline), do: max(deadline - System.monotonic_time(:millisecond), 1)
 
+  # Postgrex has the server cancel a query that times out.
   defp run_queries(conf, queries, deadline) do
-    options = [log: false, timeout: time_left(deadline)]
+    run = &Oban.Repo.all(conf, &1, log: false, timeout: time_left(deadline))
 
-    if postgres?(conf) do
-      in_transaction = fn ->
-        Oban.Repo.query!(conf, "SET TRANSACTION READ ONLY", [], log: false)
-        queries.(&run_on_postgres(conf, &1, &2, deadline))
-      end
-
-      Oban.Repo.transaction(conf, in_transaction, [retry: false] ++ options)
-    else
-      in_checkout = fn ->
-        queries.(&Oban.Repo.query!(conf, &1, &2, log: false, timeout: time_left(deadline)).rows)
-      end
-
-      {:ok, Oban.Repo.checkout(conf, in_checkout, options)}
-    end
+    {:ok,
+     Oban.Repo.checkout(conf, fn -> queries.(run) end, log: false, timeout: time_left(deadline))}
   rescue
     error -> {:error, error}
   catch
     :exit, _reason -> {:error, :exit}
   end
 
-  # The server ends the query first, at three quarters of what's left, so the
-  # connection isn't dropped for it.
-  defp run_on_postgres(conf, sql, params, deadline) do
-    limit = max(div(time_left(deadline) * 3, 4), 1)
-    Oban.Repo.query!(conf, "SET LOCAL statement_timeout = #{limit}", [], log: false)
-    Oban.Repo.query!(conf, sql, params, log: false).rows
-  end
-
   # Never the error's message, which can quote the query or a row.
-  defp query_error(%{postgres: %{code: :query_canceled}}),
-    do: "The query of oban_jobs didn't finish in time, so the database canceled it."
-
   defp query_error(%{postgres: %{code: code}}),
     do: "The query of oban_jobs failed: Postgrex.Error, #{code}."
 
@@ -749,9 +633,6 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
   defp query_error(:exit), do: "The query of oban_jobs failed: its connection exited."
 
   ## Times
-
-  defp datetime(conf, value),
-    do: Oban.Repo.load(conf, %{at: :utc_datetime_usec}, %{at: value}).at
 
   defp age(nil, _now), do: nil
   defp age(at, now), do: max(DateTime.diff(now, at), 0)

@@ -297,11 +297,12 @@ counted.
 
 A job's `args` and `meta` are never read from the database, and of its errors
 only the exception's name, attempt and time are returned: a message can quote
-the args. Tags are returned, so don't keep secrets in them. A call queries
-`oban_jobs` once or twice, with half of `:timeout` for both, on one connection
-of the pool your application uses. On Postgres the query runs in a read-only
-transaction with a `statement_timeout`. Nodes that share a database return
-each job once.
+the args. Tags are returned, so don't keep secrets in them. The queries are
+Ecto's and only select. `queues` without Met makes up to ten short ones and
+the rest one, with half of `:timeout` for them all, on one connection of the
+pool your application uses. A query that runs out of time costs the pool that
+connection, which it replaces; on Postgres the server is told to cancel the
+query. Nodes that share a database return each job once.
 
 `runtime_trace` is read-only too, but it turns on tracing for up to its
 window, one trace at a time per node. Tracing every send or call costs the

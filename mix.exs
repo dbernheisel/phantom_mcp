@@ -62,6 +62,8 @@ defmodule Phantom.MixProject do
       {:group, "~> 0.3.2"},
       # Phantom.A2A.Client
       {:req, "~> 0.5", optional: true},
+      # runtime_oban's queries. Oban brings it.
+      {:ecto, "~> 3.12", optional: true},
       ## Test
       {:phoenix_live_view, "~> 1.0", only: [:dev, :test, :stdio]},
       {:ex_doc, "~> 0.31", only: :dev, warn_if_outdated: true, runtime: false},
