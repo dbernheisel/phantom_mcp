@@ -25,7 +25,7 @@ defmodule Phantom.TrackerDistributedTest do
       ])
 
     for node <- [node(), @node2] do
-      eventually(fn -> on(node, :get_session, [session_id]) == pid end)
+      await_replicated(fn -> on(node, :get_session, [session_id]) == pid end)
       assert {session_id, %{"name" => "remote", pid: pid}} in on(node, :list_sessions, [])
       assert on(node, :get_request, [request_id]) == pid
       assert on(node, :get_request, [Integer.to_string(request_id)]) == nil
@@ -73,7 +73,7 @@ defmodule Phantom.TrackerDistributedTest do
     {pid1, _results} = RemoteMember.start(@node1, [{:subscribe_resource, [uri]}])
     {pid2, _results} = RemoteMember.start(@node2, [{:subscribe_resource, [uri]}])
 
-    eventually(fn ->
+    await_replicated(fn ->
       Enum.count(Tracker.list_resource_listeners(), &match?({^uri, _meta}, &1)) == 2
     end)
 
@@ -85,7 +85,7 @@ defmodule Phantom.TrackerDistributedTest do
   test "an in-flight claim on one node is a duplicate on another" do
     session_id = unique("session")
     {pid, [:ok]} = RemoteMember.start(@node1, [{:track_in_flight, [session_id, 1]}])
-    eventually(fn -> on(@node2, :in_flight, [session_id, 1]) == pid end)
+    await_replicated(fn -> on(@node2, :in_flight, [session_id, 1]) == pid end)
 
     assert {_pid, [:duplicate]} =
              RemoteMember.start(@node2, [{:track_in_flight, [session_id, 1]}])
@@ -94,12 +94,12 @@ defmodule Phantom.TrackerDistributedTest do
   test "an entry leaves every node when its process ends" do
     session_id = unique("session")
     {pid, _results} = RemoteMember.start(@node1, [{:track_session, [:self, session_id]}])
-    eventually(fn -> on(@node2, :get_session, [session_id]) == pid end)
+    await_replicated(fn -> on(@node2, :get_session, [session_id]) == pid end)
 
     RemoteMember.stop(pid)
 
     for node <- [node(), @node2] do
-      eventually(fn -> on(node, :get_session, [session_id]) == nil end)
+      await_replicated(fn -> on(node, :get_session, [session_id]) == nil end)
     end
   end
 
@@ -110,25 +110,17 @@ defmodule Phantom.TrackerDistributedTest do
     {pid, _results} = RemoteMember.start(node3, [{:track_session, [:self, session_id]}])
 
     for node <- [node(), @node1, @node2] do
-      eventually(fn -> on(node, :get_session, [session_id]) == pid end)
+      await_replicated(fn -> on(node, :get_session, [session_id]) == pid end)
     end
 
     :rpc.cast(node3, :erlang, :halt, [])
 
     for node <- [node(), @node1, @node2] do
-      eventually(fn -> on(node, :get_session, [session_id]) == nil end)
+      await_replicated(fn -> on(node, :get_session, [session_id]) == nil end)
     end
   end
 
   defp unique(prefix), do: "#{prefix}-#{System.unique_integer([:positive])}"
 
   defp on(node, function, args), do: :rpc.call(node, Tracker, function, args)
-
-  defp eventually(fun, attempts \\ 250) do
-    cond do
-      fun.() -> :ok
-      attempts == 0 -> flunk("condition never became true")
-      true -> Process.sleep(20) && eventually(fun, attempts - 1)
-    end
-  end
 end

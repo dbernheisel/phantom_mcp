@@ -209,49 +209,26 @@ defmodule Phantom.Test.NodeCase do
   end
 
   @doc """
-  Wait until a session is visible in the Tracker on a given node.
+  Wait until `fun` returns a truthy value, and return it.
+
+  Group replicates a join or leave to other nodes in about 10 ms, so a test
+  that reads another node's view polls for it here instead of sleeping.
   """
-  def await_session_tracked(node, session_id, timeout \\ 5_000) do
-    deadline = System.monotonic_time(:millisecond) + timeout
-    do_await_session(node, session_id, deadline)
+  def await_replicated(fun, timeout \\ @timeout) do
+    do_await_replicated(fun, System.monotonic_time(:millisecond) + timeout)
   end
 
-  @doc """
-  Wait until a resource subscription is visible in the Tracker on a given node.
-  """
-  def await_resource_tracked(node, uri, timeout \\ 5_000) do
-    deadline = System.monotonic_time(:millisecond) + timeout
-    do_await_resource(node, uri, deadline)
-  end
-
-  defp do_await_resource(node, uri, deadline) do
-    listeners = :rpc.call(node, Phantom.Tracker, :list_resource_listeners, [])
-
+  defp do_await_replicated(fun, deadline) do
     cond do
-      List.keymember?(listeners, uri, 0) ->
-        :ok
+      result = fun.() ->
+        result
 
       System.monotonic_time(:millisecond) < deadline ->
-        Process.sleep(50)
-        do_await_resource(node, uri, deadline)
+        Process.sleep(to_timeout(millisecond: 10))
+        do_await_replicated(fun, deadline)
 
       true ->
-        raise "Resource #{uri} not visible on #{node} within timeout"
-    end
-  end
-
-  defp do_await_session(node, session_id, deadline) do
-    case :rpc.call(node, Phantom.Tracker, :get_session, [session_id]) do
-      pid when is_pid(pid) ->
-        pid
-
-      _ ->
-        if System.monotonic_time(:millisecond) < deadline do
-          Process.sleep(50)
-          do_await_session(node, session_id, deadline)
-        else
-          raise "Session #{session_id} not visible on #{node} within timeout"
-        end
+        ExUnit.Assertions.flunk("condition not replicated within timeout")
     end
   end
 

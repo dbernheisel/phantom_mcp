@@ -245,7 +245,9 @@ defmodule Phantom.DistributedTest do
       assert is_binary(session_id)
 
       # Wait for session to be replicated to node 2
-      await_session_tracked(@node2, session_id)
+      await_replicated(fn ->
+        is_pid(:rpc.call(@node2, Phantom.Tracker, :get_session, [session_id]))
+      end)
 
       # Get resource URI from node 1 (cache lives on peer nodes)
       {:ok, uri} =
@@ -260,7 +262,9 @@ defmodule Phantom.DistributedTest do
       GenServer.cast(stream_pid, {:subscribe_resource, uri})
 
       # Wait for resource subscription to replicate to node 2
-      await_resource_tracked(@node2, uri)
+      await_replicated(fn ->
+        List.keymember?(:rpc.call(@node2, Phantom.Tracker, :list_resource_listeners, []), uri, 0)
+      end)
 
       # Trigger resource update from NODE 2
       :rpc.call(@node2, Phantom.Tracker, :notify_resource_updated, [uri])
@@ -285,7 +289,9 @@ defmodule Phantom.DistributedTest do
       assert is_binary(session_id)
 
       # Wait for session to be replicated to node 2
-      await_session_tracked(@node2, session_id)
+      await_replicated(fn ->
+        is_pid(:rpc.call(@node2, Phantom.Tracker, :get_session, [session_id]))
+      end)
 
       # Step 2: Set log level to "info" on node 1
       log_level_resp =
@@ -473,7 +479,9 @@ defmodule Phantom.DistributedTest do
           ]
         )
 
-      await_task_tracked(@node2, task_id)
+      await_replicated(fn ->
+        List.keymember?(:rpc.call(@node2, Phantom.Tracker, :list_task_listeners, []), task_id, 0)
+      end)
 
       assert {:ok, 1} = :rpc.call(@node2, Phantom.Tracker, :notify_task_updated, [task_id])
 
@@ -520,22 +528,6 @@ defmodule Phantom.DistributedTest do
       refute notification["params"]["message"] =~ "#{@node1}"
     end
   end
-
-  defp await_task_tracked(node, task_id, attempts \\ 100)
-
-  defp await_task_tracked(node, task_id, attempts) when attempts > 0 do
-    listeners = :rpc.call(node, Phantom.Tracker, :list_task_listeners, [])
-
-    if Enum.any?(listeners, &match?({^task_id, _}, &1)) do
-      :ok
-    else
-      Process.sleep(50)
-      await_task_tracked(node, task_id, attempts - 1)
-    end
-  end
-
-  defp await_task_tracked(node, task_id, 0),
-    do: flunk("Task #{task_id} not visible on #{node} within timeout")
 
   describe "stateless core (2026-07-28) — no Tracker, no sticky session" do
     # Node A returns `inputRequired` with an encrypted `requestState`.
