@@ -1,5 +1,11 @@
 ## Unreleased
 
+- New: `runtime_call_latency`, a runtime tool that traces one GenServer for a
+  short window and reports each message's time waiting in the mailbox and
+  handling it (p50, p95, max) by request, its callers, and how busy it was.
+  It never reports the state or message contents. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
+
 ## 0.10.0-rc.0 (2026-12-20)
 
 - **Breaking** Phantom depends on [Group](https://hex.pm/packages/group)

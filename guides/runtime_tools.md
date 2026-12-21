@@ -22,6 +22,7 @@ call them.
 | `runtime_ports` | ports and sockets with their addresses and I/O counters |
 | `runtime_supervisors` | the applications' supervision trees |
 | `runtime_trace` | who sends to a process, calls per function, or a process's exits, for a short window |
+| `runtime_call_latency` | one GenServer over a short window: each message's mailbox wait and handling time, its callers, how busy it was |
 | `runtime_eval` | evaluates Elixir code on the node |
 | `get_docs` | docs for a module or function |
 | `get_source_location` | the file and line of a module or function |
@@ -81,7 +82,7 @@ defmodule MyApp.MCP.Router do
   alias Phantom.Session
 
   @runtime_tools ~w[runtime_memory runtime_processes runtime_process runtime_ets
-                    runtime_ports runtime_supervisors]
+                    runtime_ports runtime_supervisors runtime_call_latency]
 
   mount_runtime_tools only: [
                         :runtime_memory,
@@ -89,7 +90,8 @@ defmodule MyApp.MCP.Router do
                         :runtime_process,
                         :runtime_ets,
                         :runtime_ports,
-                        :runtime_supervisors
+                        :runtime_supervisors,
+                        :runtime_call_latency
                       ]
 
   # ... your other tools
@@ -121,6 +123,28 @@ priority with a deadline.
 window, one trace at a time per node. Tracing every send or call costs the
 node something while it runs. Mount it in production when you'd otherwise
 reach for a remote console to trace.
+
+`runtime_call_latency` traces one GenServer for up to its window, and shares
+`runtime_trace`'s one trace at a time. It's safe to mount in production: it
+costs that process alone something, in proportion to how many messages it
+gets. Its callbacks are traced by arity, so their arguments, and the state
+among them, are never copied. Each message it receives is copied to the
+tracer, which keeps only its kind, such as `call :get` or `info :tick`, and
+the call's reply tag. It times each message from its arrival in the mailbox
+to its callback starting (wait) and to the callback returning (handling), and
+reports them by request with p50, p95 and max:
+
+- `summary`: the share of the window the process was busy, the messages it
+  handled, and those already queued when the trace began, which count as
+  busy time only.
+- `calls`: calls by request, ranked by their total time.
+- `messages`: casts and other messages by kind.
+- `callers`: who called, with the calls each made and how long each was
+  blocked, waiting plus handling, longest first.
+
+`limit` caps each section. Handling ends when the callback returns, so a call
+answered later with `GenServer.reply/2` counts until then, not until the
+reply.
 
 ### `runtime_eval`
 
@@ -167,8 +191,9 @@ The collecting tools look at the node that serves the request by default. To
 look at others, a call names them in `nodes`, or passes `["all"]` for every
 connected node. Each row says which node it came from. A node that doesn't
 answer in time is listed in `errors`, and the call still returns the other
-nodes' rows. `runtime_process` follows the pid to its node. `runtime_trace` and
-`runtime_eval` run on the node that serves the request.
+nodes' rows. `runtime_process` follows the pid to its node. `runtime_trace`,
+`runtime_call_latency` and `runtime_eval` run on the node that serves the
+request.
 
 ## Options
 

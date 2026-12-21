@@ -32,8 +32,8 @@ defmodule Phantom.Tools.Runtime do
     may run. Default `30_000`.
   - `:max_window_ms` - the longest `window_ms` a call may ask for. Default
     `10_000`.
-  - `:max_events` - trace events collected at most by `runtime_trace`.
-    Default `10_000`.
+  - `:max_events` - trace events collected at most by `runtime_trace` and
+    `runtime_call_latency`. Default `10_000`.
   """
 
   alias Phantom.Tools.Runtime.Collect
@@ -163,6 +163,27 @@ defmodule Phantom.Tools.Runtime do
       notes = if capped, do: ["Stopped after #{opts[:max_events]} events." | notes], else: notes
       result = %{rows: rows, total: length(rows), notes: notes, errors: [], truncated: capped}
       reply(result, session, opts, [])
+    else
+      {:error, message} -> {:reply, Phantom.Tool.error(message), session}
+    end
+  end
+
+  @doc "One GenServer's messages over a short window: mailbox wait and handling time, callers, busy time."
+  def runtime_call_latency(%{"process" => ref} = args, session, opts \\ []) do
+    opts = merge(opts, args)
+    {window, notes} = window(Map.put_new(args, "window_ms", 1_000), opts)
+
+    with {:ok, pid} <- trace_target("call_latency", args),
+         {:ok, module} <- gen_server_module(pid, ref),
+         target = %{pid: pid, module: module, limit: opts[:max_rows]},
+         {:ok, result} <- Trace.run("call_latency", target, window, opts[:max_events]) do
+      notes =
+        if result.capped, do: ["Stopped after #{opts[:max_events]} events." | notes], else: notes
+
+      result =
+        Map.merge(result, %{errors: [], truncated: result.capped})
+
+      reply(result, session, Keyword.put(opts, :max_rows, length(result.rows)), notes)
     else
       {:error, message} -> {:reply, Phantom.Tool.error(message), session}
     end
@@ -387,6 +408,30 @@ defmodule Phantom.Tools.Runtime do
             field :window_ms, :integer,
               minimum: 1,
               description: "How long to trace, in milliseconds. Default 1000."
+          end
+        end,
+      runtime_call_latency:
+        quote do
+          tool :runtime_call_latency,
+            description: """
+            Traces one GenServer on this node for a short window and times each \
+            message it handles: how long it waited in the mailbox and how long its \
+            callback ran (p50, p95, max). Rows by section: summary (how busy the \
+            process was), calls by request, messages (casts and others) by kind, \
+            and callers by the time they were blocked. Never the state or message \
+            contents. One trace at a time per node, shared with runtime_trace.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :process, :string,
+              required: true,
+              description: "A pid such as <0.123.0>, or a registered name such as MyApp.Cache."
+
+            field :window_ms, :integer,
+              minimum: 1,
+              description: "How long to trace, in milliseconds. Default 1000."
+
+            field :limit, :integer, minimum: 1, description: "Rows per section at most."
           end
         end,
       runtime_eval:
@@ -621,6 +666,24 @@ defmodule Phantom.Tools.Runtime do
   end
 
   defp trace_target(mode, _args), do: {:error, "Mode #{mode} needs a process."}
+
+  defp gen_server_module(pid, ref) do
+    with {_, {module, :init, 1}} <- Process.info(pid, {:dictionary, :"$initial_call"}),
+         true <- gen_server?(module) do
+      {:ok, module}
+    else
+      _ -> {:error, "#{ref} isn't a GenServer."}
+    end
+  end
+
+  defp gen_server?(module) do
+    attributes = module.module_info(:attributes)
+
+    behaviours =
+      Keyword.get_values(attributes, :behaviour) ++ Keyword.get_values(attributes, :behavior)
+
+    Enum.any?(List.flatten(behaviours), &(&1 in [GenServer, :gen_server]))
+  end
 
   ## Eval
 
