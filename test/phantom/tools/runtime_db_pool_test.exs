@@ -70,16 +70,19 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
     end
   end
 
+  # Holds a checked-out connection while "running" a query, until killed.
+  def run_query(test, _conn, _query, _params) do
+    send(test, {:holding, self()})
+    receive do: (:never -> :ok)
+  end
+
   # Starts a process that checks out a connection and holds it until killed.
-  defp holder(pool) do
+  defp holder(pool, query \\ "SELECT 1", params \\ []) do
     test = self()
 
     pid =
       spawn(fn ->
-        DBConnection.run(pool, fn _conn ->
-          send(test, {:holding, self()})
-          receive do: (:never -> :ok)
-        end)
+        DBConnection.run(pool, &__MODULE__.run_query(test, &1, query, params))
       end)
 
     assert_receive {:holding, ^pid}
@@ -167,11 +170,29 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
     assert Enum.any?(notes, &(&1 =~ "first 1"))
   end
 
-  test "never returns the connections' state", %{session: session, secret: secret} do
+  test "never returns the connections' state, query text or parameters",
+       %{session: session, secret: secret} do
     pool = start_pool(secret, 2)
-    holder(pool)
+    holding = holder(pool, "SELECT '#{secret}'", [secret])
 
-    refute JSON.encode!(call_tool(session, :runtime_db_pool)) =~ secret
+    result = call_tool(session, :runtime_db_pool)
+
+    assert %{holders: [%{pid: pid, current_stacktrace: stacktrace}]} =
+             result |> structured() |> Map.fetch!(:rows) |> pool_row(pool)
+
+    assert pid == inspect(holding)
+    assert Enum.any?(stacktrace, &(&1 =~ "run_query/4"))
+    refute JSON.encode!(result) =~ secret
+  end
+
+  test "answers while the pool itself doesn't", %{session: session, secret: secret} do
+    pool = start_pool(secret, 1)
+    holder(pool)
+    waiter(pool)
+    :ok = :sys.suspend(pool)
+
+    assert %{rows: rows} = session |> call_tool(:runtime_db_pool) |> structured()
+    assert %{in_use: 1, waiting: 1} = pool_row(rows, pool)
   end
 
   test "with no pools, returns no rows and says so", %{session: session} do
