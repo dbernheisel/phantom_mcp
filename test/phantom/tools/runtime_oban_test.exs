@@ -225,6 +225,18 @@ defmodule Phantom.Tools.RuntimeObanTest do
       assert Enum.any?(notes, &(&1 =~ "oldest available"))
     end
 
+    test "lists a producer that stopped answering once, whatever Met last heard" do
+      start_met()
+
+      eventually(fn -> Enum.any?(Oban.Met.checks(@oban), &(&1["queue"] == "busy")) end)
+      producer = Oban.Registry.whereis(@oban, {:producer, "busy"})
+      :sys.suspend(producer)
+      on_exit(fn -> if Process.alive?(producer), do: :sys.resume(producer) end)
+
+      assert %{rows: [%{producer_count: 1, producers: [%{responding: false}]}]} =
+               QuickRouter |> build_session() |> oban("queues", %{queue: "busy"})
+    end
+
     test "falls back to the query while Met has no counts yet", %{session: session} do
       insert_job(queue: "idle", state: "available")
 
@@ -236,6 +248,7 @@ defmodule Phantom.Tools.RuntimeObanTest do
       assert %{rows: rows, notes: [note]} = oban(session, "queues", %{queue: "idle"})
       assert [%{available: 1}] = rows
       assert note =~ "query of oban_jobs"
+      refute note =~ "that node's only"
     end
   end
 

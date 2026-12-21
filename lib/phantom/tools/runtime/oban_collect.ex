@@ -136,11 +136,17 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
 
   ## Producers
 
-  # This node's own, and with Met those of the nodes it hears from.
+  # This node's own, and with Met those of the nodes it hears from. Met keeps
+  # the last check of a producer that stopped answering for half a minute.
   defp producers(conf, opts) do
     local = local_producers(conf, opts)
-    uuids = MapSet.new(local, & &1.uuid)
-    local ++ Enum.reject(met_producers(conf), &(&1.uuid in uuids))
+    uuids = for producer <- local, producer.responding, do: producer.uuid
+    silent = for producer <- local, not producer.responding, do: {producer.node, producer.queue}
+
+    others =
+      Enum.reject(met_producers(conf), &(&1.uuid in uuids or {&1.node, &1.queue} in silent))
+
+    local ++ others
   end
 
   # Asked one by one: Oban.check_all_queues/1 exits when one doesn't answer.
@@ -292,8 +298,11 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
 
   defp query_counts(conf, opts) do
     note =
-      "Counts on #{node()} come from a query of oban_jobs, and producers are that node's only: " <>
-        "Oban Met isn't running or has no counts yet."
+      if met?(conf),
+        do: "Counts on #{node()} come from a query of oban_jobs: Oban Met has none yet.",
+        else:
+          "Counts on #{node()} come from a query of oban_jobs, and producers are that node's " <>
+            "only: Oban Met isn't running."
 
     case query_states(conf, @counted_states, opts) do
       {:ok, counts} ->
