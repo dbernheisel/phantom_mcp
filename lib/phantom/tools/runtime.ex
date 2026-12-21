@@ -195,6 +195,7 @@ defmodule Phantom.Tools.Runtime do
     args
     |> on_nodes(opts, :db_pools, [collect_opts], window)
     |> sort(:waiting)
+    |> fit_pools(opts)
     |> reply(session, opts, notes)
   end
 
@@ -739,6 +740,44 @@ defmodule Phantom.Tools.Runtime do
 
   defp sort(result, field),
     do: %{result | rows: Enum.sort_by(result.rows, &Map.get(&1, field, 0), :desc)}
+
+  # An exhausted pool's holders and waiters, each with its stacktrace, can
+  # outgrow the byte cap, which would drop the pool's row just when it
+  # matters. Each row gets an equal share of the cap, and its longer list is
+  # halved until the row fits; its counts always stay.
+  defp fit_pools(result, opts) do
+    rows = Enum.take(result.rows, opts[:max_rows])
+    share = div(opts[:max_bytes] - 1, max(length(rows), 1)) - 1
+    {rows, cut?} = Enum.map_reduce(rows, false, &fit_pool(&1, share, &2))
+
+    if cut?,
+      do: %{
+        result
+        | rows: rows,
+          truncated: true,
+          notes:
+            result.notes ++
+              [
+                "Cut the holders and waiters of the busiest pools to fit; in_use and waiting count them all."
+              ]
+      },
+      else: %{result | rows: rows}
+  end
+
+  defp fit_pool(%{holders: [], waiters: []} = row, _max_bytes, cut?), do: {row, cut?}
+
+  defp fit_pool(row, max_bytes, cut?) do
+    if byte_size(JSON.encode!(jsonify(row))) <= max_bytes,
+      do: {row, cut?},
+      else: row |> halve_longer() |> fit_pool(max_bytes, true)
+  end
+
+  defp halve_longer(%{holders: holders, waiters: waiters} = row)
+       when length(holders) >= length(waiters),
+       do: %{row | holders: Enum.take(holders, div(length(holders), 2))}
+
+  defp halve_longer(%{waiters: waiters} = row),
+    do: %{row | waiters: Enum.take(waiters, div(length(waiters), 2))}
 
   # Cuts the rows to the row and byte caps, then replies.
   defp reply(result, session, opts, notes) do

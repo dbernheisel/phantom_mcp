@@ -200,7 +200,9 @@ callers queued for one, and from the pool's process dictionary its
 connection module. It counts the connections that haven't connected, still
 connecting or waiting to retry, from the children of the supervisor
 DBConnection starts them under, asking it with a one-second timeout; when it
-doesn't answer, the pool's `unconnected` is null and a note says so. With
+doesn't answer, the pool's `unconnected` is null and a note says so. An
+exhausted pool's holders and waiters are cut to fit `:max_bytes`, with a
+note, so its row and counts still come back. With
 `window_ms`, it also reads each held connection's
 checkout reference twice, that window apart, and reports the holders that
 kept the same checkout throughout in `held_ms_at_least`. It never reads the

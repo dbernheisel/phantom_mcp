@@ -124,6 +124,19 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
     pid
   end
 
+  # Starts `count` processes that wait for a connection, and returns once all
+  # are queued.
+  defp waiters(pool, count) do
+    queued = metrics(pool).checkout_queue_length
+
+    for _ <- 1..count do
+      pid = spawn(fn -> DBConnection.run(pool, fn _conn -> :ok end) end)
+      on_exit(fn -> Process.exit(pid, :kill) end)
+    end
+
+    eventually(fn -> metrics(pool).checkout_queue_length == queued + count end)
+  end
+
   defp pool_row(rows, pool), do: Enum.find(rows, &(&1.pool == inspect(pool)))
 
   test "lists each pool with its connection module and connection counts",
@@ -224,6 +237,24 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
     assert %{waiting: 2, waiters: [%{pid: pid}]} = pool_row(rows, pool)
     assert pid == inspect(first)
     assert Enum.any?(notes, &(&1 =~ "first 1"))
+  end
+
+  test "keeps an exhausted pool's row within the byte cap by cutting its waiters",
+       %{session: session, secret: secret} do
+    pool = start_pool(secret, 1)
+    holder(pool)
+    # About 500 bytes each with its stacktrace: past the default 50_000.
+    waiters(pool, 150)
+
+    assert %{rows: rows, truncated: true, notes: notes} =
+             session |> call_tool(:runtime_db_pool) |> structured()
+
+    assert %{waiting: 150, longest_wait_ms: longest, holders: [_], waiters: listed} =
+             pool_row(rows, pool)
+
+    assert is_integer(longest)
+    assert length(listed) in 1..149
+    assert Enum.any?(notes, &(&1 =~ "to fit"))
   end
 
   test "never returns the connections' state, query text or parameters",
