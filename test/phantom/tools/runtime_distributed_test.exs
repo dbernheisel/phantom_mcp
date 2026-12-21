@@ -4,7 +4,12 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
   defmodule Router do
     use Phantom.Router, name: "RuntimeDistributed", vsn: "1.0"
 
-    mount_runtime_tools only: [:runtime_memory, :runtime_processes, :runtime_errors]
+    mount_runtime_tools only: [
+                          :runtime_memory,
+                          :runtime_processes,
+                          :runtime_errors,
+                          :runtime_telemetry
+                        ]
   end
 
   defmodule ImpatientRouter do
@@ -69,6 +74,39 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
            ) do
       Process.sleep(5)
       await_listening(node)
+    end
+  end
+
+  test "runtime_telemetry listens on each named node" do
+    event = [:oban, :job, :stop]
+    metadata = %{job: %{worker: "OnNode1", queue: "default"}}
+
+    Task.start_link(fn ->
+      await_handler(String.to_atom(@node1), event)
+
+      :erpc.call(String.to_atom(@node1), :telemetry, :execute, [
+        event,
+        %{duration: 1_000_000, queue_time: 0},
+        metadata
+      ])
+    end)
+
+    assert %{structuredContent: %{rows: rows, errors: []}} =
+             Router
+             |> build_session()
+             |> call_tool(
+               :runtime_telemetry,
+               %{nodes: [@node1, @node2], show: "oban", window_ms: 1_000},
+               timeout: 10_000
+             )
+
+    assert [%{node: @node1, name: "OnNode1 (default)", count: 1}] = rows
+  end
+
+  defp await_handler(node, event) do
+    if :erpc.call(node, :telemetry, :list_handlers, [event]) == [] do
+      Process.sleep(5)
+      await_handler(node, event)
     end
   end
 
