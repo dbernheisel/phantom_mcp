@@ -467,8 +467,8 @@ defmodule Phantom.Tools.Runtime do
             Errors the application logged, grouped by who failed (registered name, \
             process label or initial call) and why (the exception or exit reason, or \
             the logged message), each with its count, first and last time, where it \
-            failed and the latest crash's stacktrace. Never a process's state or last \
-            message. Reads the errors kept by Phantom.Tools.Runtime.ErrorBuffer, or \
+            failed and the latest crash's stacktrace. Never a crash report's state or \
+            last message, though an exception's message shows the values it names. Reads the errors kept by Phantom.Tools.Runtime.ErrorBuffer, or \
             without one, listens for window_ms.\
             """,
             read_only: true,

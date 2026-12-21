@@ -14,7 +14,9 @@ defmodule Phantom.Tools.Runtime.ErrorBuffer do
   each error into a fixed number of slots, overwriting the oldest, so it never
   grows past `:max_errors`. The handler runs in the process that logged, and
   keeps who logged, where, the reason and the stacktrace without arguments;
-  never a crash report's state or last message.
+  never a crash report's state or last message. An exception's message is
+  kept as it reads, cut to 500 characters, so a `MatchError` or `KeyError`
+  keeps the term it shows, as your logs do.
 
   Options:
 

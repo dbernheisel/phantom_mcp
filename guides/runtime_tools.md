@@ -141,8 +141,10 @@ priority with a deadline.
 the exception's message or the logged message, cut to 500 characters, with
 where it was logged and the stacktrace without arguments. It never shows a
 crash report's state or last message, and an exit reason shows only its
-class, such as `:timeout in GenServer.call/3`. Treat its results as you'd
-treat your error logs. To see errors logged before the call, add
+class, such as `:timeout in GenServer.call/3`. An exception's message can
+hold runtime values, though: a `MatchError`, `KeyError` or
+`CaseClauseError` shows the term that didn't match, which may come from a
+process's state. Treat its results as you'd treat your error logs. To see errors logged before the call, add
 `Phantom.Tools.Runtime.ErrorBuffer` to your supervision tree:
 
 ```elixir
