@@ -4,7 +4,8 @@ defmodule Phantom.Tools.RuntimeTest do
   alias Phantom.Tools.Runtime
 
   @runtime_tools ~w[runtime_memory runtime_processes runtime_process runtime_ets
-                    runtime_ports runtime_supervisors runtime_trace runtime_eval]a
+                    runtime_ports runtime_supervisors runtime_trace runtime_call_latency
+                    runtime_eval]a
 
   defmodule Router do
     use Phantom.Router, name: "Runtime", vsn: "1.0"
@@ -19,6 +20,7 @@ defmodule Phantom.Tools.RuntimeTest do
                           :runtime_processes,
                           runtime_ets: [max_bytes: 1_000, max_rows: 100],
                           runtime_trace: [max_events: 5],
+                          runtime_call_latency: [max_events: 5],
                           runtime_eval: [timeout: 100]
                         ],
                         max_rows: 2
@@ -33,10 +35,79 @@ defmodule Phantom.Tools.RuntimeTest do
     def init(state), do: {:ok, state}
   end
 
+  # Each request names its kind first and how long handling it takes.
+  defmodule Latency do
+    use GenServer
+
+    def start_link(state), do: GenServer.start_link(__MODULE__, state)
+
+    @impl true
+    def init(state), do: {:ok, state}
+
+    @impl true
+    def handle_call({:hold, gate}, _from, state),
+      do: {:reply, GenServer.call(gate, :pass, :infinity), state}
+
+    def handle_call({kind, ms, _payload}, from, state), do: handle_call({kind, ms}, from, state)
+
+    def handle_call({_kind, ms}, _from, state) do
+      Process.sleep(ms)
+      {:reply, :ok, state}
+    end
+
+    @impl true
+    def handle_cast({_kind, ms}, state) do
+      Process.sleep(ms)
+      {:noreply, state}
+    end
+
+    @impl true
+    def handle_info(:await, state) do
+      Task.async(fn -> :ok end) |> Task.await()
+      {:noreply, state}
+    end
+
+    def handle_info({:write, device}, state) do
+      IO.write(device, "x")
+      {:noreply, state}
+    end
+
+    def handle_info({_kind, ms}, state) when is_integer(ms) do
+      Process.sleep(ms)
+      {:noreply, state}
+    end
+
+    def handle_info(_message, state), do: {:noreply, state}
+  end
+
   defmodule Traced do
     def work(n), do: n + 1
   end
 
+  # Stand in for Phoenix endpoints. The code reloader asks an endpoint which
+  # apps to recompile; none, so reloading compiles nothing.
+  defmodule ReloadingEndpoint do
+    def config(:code_reloader), do: true
+    def config(:reloadable_compilers), do: [:elixir]
+
+    def config(:reloadable_apps) do
+      if pid = Process.whereis(Phantom.Tools.RuntimeTest.ReloadWatcher), do: send(pid, :reloaded)
+      []
+    end
+  end
+
+  defmodule NotReloadingEndpoint do
+    def config(:code_reloader), do: false
+  end
+
+  defmodule ReloadRouter do
+    use Phantom.Router, name: "RuntimeReload", vsn: "1.0"
+
+    mount_runtime_tools only: [:runtime_eval],
+                        endpoint: Phantom.Tools.RuntimeTest.ReloadingEndpoint
+  end
+
+  import ExUnit.CaptureIO
   import Phantom.Test
 
   setup do
@@ -80,7 +151,7 @@ defmodule Phantom.Tools.RuntimeTest do
 
     test "only mounts the tools named" do
       assert CappedRouter.__phantom__(:info).tools |> Enum.map(& &1.name) |> Enum.sort() ==
-               ~w[runtime_ets runtime_eval runtime_processes runtime_trace]
+               ~w[runtime_call_latency runtime_ets runtime_eval runtime_processes runtime_trace]
     end
 
     test "an unknown tool name doesn't compile" do
@@ -427,6 +498,280 @@ defmodule Phantom.Tools.RuntimeTest do
     end
   end
 
+  describe "runtime_call_latency" do
+    test "splits each call into mailbox wait and handling, by request", %{session: session} do
+      server = start_supervised!({Latency, nil})
+
+      rows =
+        trace_latency(session, server, fn ->
+          1..3
+          |> Enum.map(fn _ -> Task.async(fn -> GenServer.call(server, {:work, 20}) end) end)
+          |> Task.await_many()
+        end)
+
+      assert %{count: 3, handle_p50_us: handle, handle_max_us: handle_max, wait_max_us: wait} =
+               row(rows, "calls", "call :work")
+
+      assert handle >= 20_000 and handle_max >= handle
+      # The last of three calls sent together waits for the two before it.
+      assert wait >= 30_000
+
+      assert %{busy_percent: busy, window_ms: window, handled: 3, queued_before: 0} =
+               section(rows, "summary")
+
+      # Busy for at least the three 20 ms calls, give or take rounding.
+      assert busy * window / 100 >= 55
+    end
+
+    test "reports casts and other messages by kind", %{session: session} do
+      server = start_supervised!({Latency, nil})
+
+      rows =
+        trace_latency(session, server, fn ->
+          GenServer.cast(server, {:bump, 10})
+          GenServer.cast(server, {:bump, 10})
+          send(server, :tick)
+          GenServer.call(server, {:sync, 0})
+        end)
+
+      assert %{count: 2, handle_max_us: handle} = row(rows, "messages", "cast :bump")
+      assert handle >= 10_000
+      assert %{count: 1} = row(rows, "messages", "info :tick")
+    end
+
+    test "ranks callers by the time they were blocked", %{session: session} do
+      server = start_supervised!({Latency, nil})
+      parent = self()
+
+      rows =
+        trace_latency(session, server, fn ->
+          busy = Task.async(fn -> for _ <- 1..3, do: GenServer.call(server, {:work, 20}) end)
+          idle = Task.async(fn -> GenServer.call(server, {:work, 0}) end)
+          send(parent, {:callers, busy.pid, idle.pid})
+          Task.await_many([busy, idle])
+        end)
+
+      assert_received {:callers, busy, idle}
+      callers = Enum.filter(rows, &(&1.section == "callers"))
+
+      assert [%{caller: first, calls: 3, blocked_total_us: total}, %{caller: second, calls: 1}] =
+               callers
+
+      assert {first, second} == {inspect(busy), inspect(idle)}
+      assert total >= 60_000
+    end
+
+    test "counts what was queued before the trace without misattributing it",
+         %{session: session} do
+      server = start_supervised!({Latency, nil})
+      gate = gate()
+      holding = Task.async(fn -> GenServer.call(server, {:hold, gate}) end)
+      assert_receive :held
+      GenServer.cast(server, {:queued, 50})
+      await_queue(server, 1)
+
+      result =
+        trace_latency_result(session, server, fn ->
+          send(gate, :open)
+          GenServer.cast(server, {:fresh, 0})
+        end)
+
+      Task.await(holding)
+
+      assert %{rows: rows, notes: notes} = structured(result)
+      assert Enum.any?(notes, &(&1 =~ "1 message was already queued"))
+      assert %{queued_before: 1} = section(rows, "summary")
+      assert %{count: 1, handle_max_us: handle} = row(rows, "messages", "cast :fresh")
+      assert handle < 50_000
+
+      requests = for %{request: request} <- rows, do: request
+      refute "call :hold" in requests or "cast :queued" in requests
+      refute Enum.any?(requests, &String.starts_with?(&1, "info "))
+    end
+
+    test "counts a callback already running when the trace began as busy until it returns",
+         %{session: session} do
+      server = start_supervised!({Latency, nil})
+      gate = gate()
+      holding = Task.async(fn -> GenServer.call(server, {:hold, gate}) end)
+      assert_receive :held
+
+      rows =
+        trace_latency(session, server, fn ->
+          Process.sleep(200)
+          send(gate, :open)
+        end)
+
+      Task.await(holding)
+
+      assert %{busy_percent: busy, window_ms: window, handled: 1} = section(rows, "summary")
+      assert busy * window / 100 >= 190
+      assert busy < 80
+    end
+
+    test "says when a callback running before the trace is still running at its end",
+         %{session: session} do
+      server = start_supervised!({Latency, nil})
+      gate = gate()
+      holding = Task.async(fn -> GenServer.call(server, {:hold, gate}) end)
+      assert_receive :held
+
+      result = trace_latency_result(session, server, fn -> :ok end, %{window_ms: 300})
+      send(gate, :open)
+      Task.await(holding)
+
+      assert %{rows: rows, notes: notes} = structured(result)
+      assert %{busy_percent: busy, handled: 0} = section(rows, "summary")
+      assert busy >= 95
+      assert Enum.any?(notes, &(&1 =~ "still running"))
+    end
+
+    test "pairs each message with its own callback when a callback receives others itself",
+         %{session: session} do
+      server = start_supervised!({Latency, nil})
+      {:ok, device} = StringIO.open("")
+
+      rows =
+        trace_latency(session, server, fn ->
+          # Each after the one before is handled, so the replies the callbacks
+          # take themselves arrive between them.
+          for message <- [:await, {:write, device}, {:slow, 30}, {:tick, 0}] do
+            send(server, message)
+            GenServer.call(server, {:sync, 0})
+          end
+        end)
+
+      infos = for %{request: "info " <> _ = request} <- rows, do: request
+      assert Enum.sort(infos) == ["info :await", "info :slow", "info :tick", "info :write"]
+      assert %{count: 1, handle_max_us: slow} = row(rows, "messages", "info :slow")
+      assert slow >= 30_000
+      assert %{count: 1, handle_max_us: tick} = row(rows, "messages", "info :tick")
+      assert tick < 30_000
+      assert %{unmatched: 0} = section(rows, "summary")
+    end
+
+    test "a system message queued before the trace doesn't shift later messages",
+         %{session: session} do
+      server = start_supervised!({Latency, nil})
+      gate = gate()
+      holding = Task.async(fn -> GenServer.call(server, {:hold, gate}) end)
+      assert_receive :held
+      get_state = Task.async(fn -> :sys.get_state(server) end)
+      await_queue(server, 1)
+      GenServer.cast(server, {:queued, 0})
+      await_queue(server, 2)
+
+      rows =
+        trace_latency(session, server, fn ->
+          send(gate, :open)
+          GenServer.cast(server, {:b, 0})
+          GenServer.cast(server, {:c, 50})
+          GenServer.call(server, {:sync, 0})
+        end)
+
+      Task.await(holding)
+      Task.await(get_state)
+
+      assert %{queued_before: 2} = section(rows, "summary")
+      assert %{count: 1, handle_max_us: b} = row(rows, "messages", "cast :b")
+      assert b < 50_000
+      assert %{count: 1, handle_max_us: c} = row(rows, "messages", "cast :c")
+      assert c >= 50_000
+    end
+
+    test "returns at most limit rows in all, and says it cut them", %{session: session} do
+      server = start_supervised!({Latency, nil})
+
+      result =
+        trace_latency_result(
+          session,
+          server,
+          fn ->
+            for kind <- [:a, :b, :c], do: GenServer.cast(server, {kind, 0})
+            GenServer.call(server, {:sync, 0})
+          end,
+          %{limit: 3}
+        )
+
+      assert %{rows: rows, truncated: true, notes: notes} = structured(result)
+      assert [%{section: "summary"}, _, _] = rows
+      assert Enum.any?(notes, &(&1 =~ ~r/Showing 3 of \d+ rows/))
+    end
+
+    test "never shows the state or message contents", %{session: session} do
+      secret = "s3cr3t-call-latency"
+      server = start_supervised!({Latency, secret})
+
+      result =
+        trace_latency_result(session, server, fn ->
+          GenServer.call(server, {:work, 0, secret})
+          GenServer.cast(server, {:bump, 0})
+          send(server, {:tick, secret})
+        end)
+
+      assert %{rows: [_ | _]} = structured(result)
+      refute JSON.encode!(result) =~ secret
+    end
+
+    test "stops at its event cap and says so", %{capped: capped} do
+      server = start_supervised!({Latency, nil})
+
+      result =
+        trace_latency_result(capped, server, fn ->
+          for _ <- 1..10, do: GenServer.call(server, {:work, 0})
+        end)
+
+      assert %{truncated: true, notes: notes} = structured(result)
+      assert Enum.any?(notes, &(&1 =~ "Stopped after 5 events"))
+      refute_session()
+    end
+
+    test "refuses a process that isn't a GenServer", %{session: session} do
+      target = spawn_link(fn -> sink() end)
+
+      session
+      |> call_tool(:runtime_call_latency, %{process: inspect(target)})
+      |> assert_tool_error(~r/isn't a GenServer/)
+    end
+
+    test "refuses a name nothing is registered as", %{session: session} do
+      session
+      |> call_tool(:runtime_call_latency, %{process: "NoSuchServer"})
+      |> assert_tool_error(~r/No process is registered/)
+    end
+
+    test "refuses a process that has exited", %{session: session} do
+      {pid, ref} = spawn_monitor(fn -> :ok end)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _}
+
+      session
+      |> call_tool(:runtime_call_latency, %{process: inspect(pid)})
+      |> assert_tool_error(~r/No process .* is running/)
+    end
+
+    test "refuses a pid on a node it can't reach", %{session: session} do
+      session
+      |> call_tool(:runtime_call_latency, %{process: "<13762.0.1>"})
+      |> assert_tool_error(~r/No process/)
+    end
+
+    test "waits its turn behind another trace and leaves no session behind",
+         %{session: session} do
+      server = start_supervised!({Latency, nil})
+      target = spawn_link(fn -> sink() end)
+      args = %{mode: "messages_to", process: inspect(target), window_ms: 300}
+      first = Task.async(fn -> call_tool(session, :runtime_trace, args) end)
+      await_session()
+
+      session
+      |> call_tool(:runtime_call_latency, %{process: inspect(server)})
+      |> assert_tool_error(~r/already running/)
+
+      Task.await(first)
+      refute_session()
+    end
+  end
+
   describe "runtime_eval" do
     test "returns the result and captured output", %{session: session} do
       assert %{result: ":done", output: "hello\n"} =
@@ -451,6 +796,61 @@ defmodule Phantom.Tools.RuntimeTest do
       |> assert_tool_error(~r/timed out/)
 
       refute Process.whereis(name)
+    end
+
+    @tag :capture_log
+    test "a crash in a linked process is a tool error", %{session: session} do
+      session
+      |> call_tool(:runtime_eval, %{
+        code: ~S{Task.async(fn -> raise "linked" end) |> Task.await()}
+      })
+      |> assert_tool_error(~r/linked/)
+    end
+
+    test "stops the evaluation when its caller exits", %{session: session} do
+      test_pid = :erlang.pid_to_list(self())
+
+      code = """
+      send(:erlang.list_to_pid(#{inspect(test_pid)}), {:evaluating, self()})
+      Process.sleep(:infinity)
+      """
+
+      caller = spawn(fn -> Runtime.runtime_eval(%{"code" => code}, session) end)
+      assert_receive {:evaluating, evaluation}, 1_000
+      ref = Process.monitor(evaluation)
+
+      Process.exit(caller, :kill)
+
+      assert_receive {:DOWN, ^ref, :process, ^evaluation, :killed}, 1_000
+    end
+
+    test "killing its own process is a tool error", %{session: session} do
+      session
+      |> call_tool(:runtime_eval, %{code: "Process.exit(self(), :kill)"})
+      |> assert_tool_error(~r/killed/)
+    end
+
+    test "reloads code through the endpoint's code reloader first" do
+      Phantom.Test.start(router: ReloadRouter)
+      Process.register(self(), Phantom.Tools.RuntimeTest.ReloadWatcher)
+
+      # Phoenix warns that this project has no Phoenix.CodeReloader listener.
+      capture_io(:stderr, fn ->
+        assert %{result: "2"} =
+                 ReloadRouter
+                 |> build_session()
+                 |> call_tool(:runtime_eval, %{code: "1 + 1"})
+                 |> structured()
+      end)
+
+      assert_received :reloaded
+    end
+
+    test "doesn't reload when the endpoint has no code reloader", %{session: session} do
+      assert %{result: "2"} =
+               %{session | endpoint: NotReloadingEndpoint}
+               |> call_tool(:runtime_eval, %{code: "1 + 1"})
+               |> structured()
     end
   end
 
@@ -497,6 +897,60 @@ defmodule Phantom.Tools.RuntimeTest do
       Keyword.has_key?(:trace.session_info(:all), @session_name) -> :ok
       tries == 0 -> flunk("no trace session started")
       true -> Process.sleep(10) && await_session(tries - 1)
+    end
+  end
+
+  # A window long enough for the calls in it on a loaded machine.
+  defp trace_latency(session, server, fun) do
+    %{rows: rows} = session |> trace_latency_result(server, fun) |> structured()
+    rows
+  end
+
+  # Starts the trace, waits until it's on, runs `fun`, and returns the tool's result.
+  defp trace_latency_result(session, server, fun, args \\ %{}) do
+    args = Map.merge(%{process: inspect(server), window_ms: 1_000}, args)
+    # The window plus room for a loaded machine.
+    timeout = to_timeout(second: 5)
+
+    trace =
+      Task.async(fn -> call_tool(session, :runtime_call_latency, args, timeout: timeout) end)
+
+    await_traced(server)
+    fun.()
+    Task.await(trace, timeout)
+  end
+
+  # Holds the caller until the test sends it :open.
+  defp gate do
+    parent = self()
+
+    spawn_link(fn ->
+      receive do
+        {:"$gen_call", from, :pass} ->
+          send(parent, :held)
+          receive do: (:open -> GenServer.reply(from, :ok))
+      end
+    end)
+  end
+
+  defp section(rows, name), do: Enum.find(rows, &(&1.section == name))
+
+  defp row(rows, section, request),
+    do: Enum.find(rows, &(&1.section == section and &1.request == request))
+
+  defp await_traced(pid, tries \\ 300) do
+    cond do
+      Keyword.has_key?(:trace.session_info(pid), @session_name) -> :ok
+      tries == 0 -> flunk("#{inspect(pid)} was never traced")
+      true -> Process.sleep(10) && await_traced(pid, tries - 1)
+    end
+  end
+
+  defp await_queue(pid, length, tries \\ 100) do
+    cond do
+      Process.info(pid, :message_queue_len) == {:message_queue_len, length} -> :ok
+      tries == 0 -> flunk("#{inspect(pid)} never had #{length} queued messages")
+      true -> Process.sleep(10) && await_queue(pid, length, tries - 1)
     end
   end
 

@@ -28,6 +28,22 @@ defmodule Phantom.PlugTest do
     end
   end
 
+  test "the session keeps the Phoenix endpoint that serves the request" do
+    ref = :telemetry_test.attach_event_handlers(self(), [[:phantom, :plug, :request, :connect]])
+    on_exit(fn -> :telemetry.detach(ref) end)
+
+    :post
+    |> conn("/mcp", %{jsonrpc: "2.0", id: 1, method: "ping"})
+    |> put_req_header("content-type", "application/json")
+    |> put_private(:phoenix_endpoint, Test.Endpoint)
+    |> call()
+
+    assert_receive {:conn, %{status: 200}}, 1_000
+
+    assert_received {[:phantom, :plug, :request, :connect], ^ref, _,
+                     %{session: %{endpoint: Test.Endpoint}}}
+  end
+
   describe "CORS preflight requests" do
     test "handles valid preflight request" do
       :options

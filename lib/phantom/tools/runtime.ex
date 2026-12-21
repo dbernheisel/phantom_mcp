@@ -32,10 +32,16 @@ defmodule Phantom.Tools.Runtime do
     may run. Default `30_000`.
   - `:max_window_ms` - the longest `window_ms` a call may ask for. Default
     `10_000`.
-  - `:max_events` - trace events collected at most by `runtime_trace`.
-    Default `10_000`.
+  - `:max_events` - trace events collected at most by `runtime_trace` and
+    `runtime_call_latency`. Default `10_000`.
+  - `:endpoint` - for `runtime_eval`, the Phoenix endpoint whose code
+    reloader recompiles changed code before the code runs. Default: the
+    endpoint serving the request.
   """
 
+  @compile {:no_warn_undefined, Phoenix.CodeReloader}
+
+  alias Phantom.Tools.Dev.LogBuffer
   alias Phantom.Tools.Runtime.Collect
   alias Phantom.Tools.Runtime.Trace
 
@@ -168,30 +174,40 @@ defmodule Phantom.Tools.Runtime do
     end
   end
 
-  @doc "Evaluates Elixir code on this node and returns the result and its output."
+  @doc "One GenServer's messages over a short window: mailbox wait and handling time, callers, busy time."
+  def runtime_call_latency(%{"process" => ref} = args, session, opts \\ []) do
+    opts = merge(opts, args)
+    {window, notes} = window(Map.put_new(args, "window_ms", 1_000), opts)
+
+    with {:ok, pid} <- trace_target("call_latency", args),
+         {:ok, module} <- gen_server_module(pid, ref),
+         target = %{pid: pid, module: module, limit: opts[:max_rows]},
+         {:ok, result} <- Trace.run("call_latency", target, window, opts[:max_events]) do
+      notes =
+        if result.capped, do: ["Stopped after #{opts[:max_events]} events." | notes], else: notes
+
+      result =
+        Map.merge(result, %{errors: [], truncated: result.capped})
+
+      reply(result, session, opts, notes)
+    else
+      {:error, message} -> {:reply, Phantom.Tool.error(message), session}
+    end
+  end
+
+  @doc """
+  Evaluates Elixir code on this node and returns the result and its output.
+  When the endpoint has a code reloader, changed code is recompiled first.
+  """
   def runtime_eval(%{"code" => code}, session, opts \\ []) do
     timeout = Keyword.get(opts, :timeout, @eval_timeout)
-    parent = self()
-    ref = make_ref()
-    pid = spawn_link(fn -> send(parent, {ref, evaluate(code)}) end)
 
-    receive do
-      {^ref, {:ok, result, output}} ->
-        {:reply, Phantom.Tool.structured(%{result: result, output: output}), session}
+    case reload(opts[:endpoint] || session.endpoint) do
+      :ok ->
+        {:reply, evaluate(code, timeout), session}
 
-      {^ref, {:error, message, output}} ->
-        {:reply, Phantom.Tool.error(Enum.join([output, message], "")), session}
-    after
-      timeout ->
-        Process.unlink(pid)
-        monitor = Process.monitor(pid)
-        Process.exit(pid, :kill)
-
-        receive do
-          {:DOWN, ^monitor, :process, _, _} -> :ok
-        end
-
-        {:reply, Phantom.Tool.error("The code timed out after #{timeout} ms and was stopped."),
+      {:error, output} ->
+        {:reply, Phantom.Tool.error("The code didn't compile, so nothing ran.\n\n" <> output),
          session}
     end
   end
@@ -387,6 +403,32 @@ defmodule Phantom.Tools.Runtime do
             field :window_ms, :integer,
               minimum: 1,
               description: "How long to trace, in milliseconds. Default 1000."
+          end
+        end,
+      runtime_call_latency:
+        quote do
+          tool :runtime_call_latency,
+            description: """
+            Traces one GenServer on this node for a short window and times each \
+            message it handles: how long it waited in the mailbox and how long its \
+            callback ran (p50, p95, max). Rows by section: summary (how busy the \
+            process was), calls by request, messages (casts and others) by kind, \
+            and callers by the time they were blocked. Never the state or message \
+            contents. One trace at a time per node, shared with runtime_trace.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :process, :string,
+              required: true,
+              description: "A pid such as <0.123.0>, or a registered name such as MyApp.Cache."
+
+            field :window_ms, :integer,
+              minimum: 1,
+              description: "How long to trace, in milliseconds. Default 1000."
+
+            field :limit, :integer,
+              minimum: 1,
+              description: "Rows at most, the summary among them, shared between the sections."
           end
         end,
       runtime_eval:
@@ -622,7 +664,80 @@ defmodule Phantom.Tools.Runtime do
 
   defp trace_target(mode, _args), do: {:error, "Mode #{mode} needs a process."}
 
+  defp gen_server_module(pid, ref) do
+    with {_, {module, :init, 1}} <- Process.info(pid, {:dictionary, :"$initial_call"}),
+         true <- gen_server?(module) do
+      {:ok, module}
+    else
+      _ -> {:error, "#{ref} isn't a GenServer."}
+    end
+  end
+
+  defp gen_server?(module) do
+    attributes = module.module_info(:attributes)
+
+    behaviours =
+      Keyword.get_values(attributes, :behaviour) ++ Keyword.get_values(attributes, :behavior)
+
+    Enum.any?(List.flatten(behaviours), &(&1 in [GenServer, :gen_server]))
+  end
+
   ## Eval
+
+  defp reload(nil), do: :ok
+
+  defp reload(endpoint) do
+    if endpoint.config(:code_reloader), do: Phoenix.CodeReloader.reload(endpoint), else: :ok
+  end
+
+  # Monitored rather than linked, so the code can crash or kill its own
+  # process without taking the caller down.
+  defp evaluate(code, timeout) do
+    parent = self()
+
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        send(parent, {self(), LogBuffer.unbuffered(fn -> evaluate(code) end)})
+      end)
+
+    stop_with_caller(pid, parent)
+
+    receive do
+      {^pid, {:ok, result, output}} ->
+        Process.demonitor(monitor, [:flush])
+        Phantom.Tool.structured(%{result: result, output: output})
+
+      {^pid, {:error, message, output}} ->
+        Process.demonitor(monitor, [:flush])
+        Phantom.Tool.error(output <> message)
+
+      {:DOWN, ^monitor, :process, ^pid, reason} ->
+        Phantom.Tool.error("The code's process exited: " <> Exception.format_exit(reason))
+    after
+      timeout ->
+        Process.exit(pid, :kill)
+
+        receive do
+          {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+        end
+
+        Phantom.Tool.error("The code timed out after #{timeout} ms and was stopped.")
+    end
+  end
+
+  # Without a link, the evaluation would outlive a caller that exits first,
+  # such as when the client cancels the request.
+  defp stop_with_caller(pid, caller) do
+    spawn(fn ->
+      caller_monitor = Process.monitor(caller)
+      evaluation_monitor = Process.monitor(pid)
+
+      receive do
+        {:DOWN, ^caller_monitor, :process, _, _} -> Process.exit(pid, :kill)
+        {:DOWN, ^evaluation_monitor, :process, _, _} -> :ok
+      end
+    end)
+  end
 
   defp evaluate(code) do
     {:ok, io} = StringIO.open("")

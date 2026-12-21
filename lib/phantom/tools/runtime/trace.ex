@@ -7,6 +7,8 @@ defmodule Phantom.Tools.Runtime.Trace do
   # destroys the session too. Only metadata leaves the trace: senders,
   # message kinds, function names, exit reason classes. Never message contents.
 
+  alias Phantom.Tools.Runtime.CallLatency
+
   @session_name :phantom_runtime_trace
 
   @type result :: %{rows: [map()], capped: boolean()}
@@ -80,6 +82,9 @@ defmodule Phantom.Tools.Runtime.Trace do
     {:ok, %{rows: Enum.sort_by(rows, & &1.time_us, :desc), capped: false}}
   end
 
+  defp trace("call_latency", session, target, window_ms, max_events),
+    do: CallLatency.trace(session, target, window_ms, max_events)
+
   defp trace("exits", session, target, window_ms, max_events) do
     :trace.process(session, target, true, [:procs])
     {events, capped} = collect(deadline(window_ms), max_events, &exit_of?(&1, target))
@@ -140,24 +145,25 @@ defmodule Phantom.Tools.Runtime.Trace do
   defp reason_class({reason, _}) when is_atom(reason), do: to_string(reason)
   defp reason_class(_reason), do: "other"
 
+  @doc false
   # What kind of message it is, without what's in it.
-  defp kind({:"$gen_call", _from, request}), do: "call " <> kind(request)
-  defp kind({:"$gen_cast", request}), do: "cast " <> kind(request)
-  defp kind(message) when is_atom(message), do: inspect(message)
+  def kind({:"$gen_call", _from, request}), do: "call " <> kind(request)
+  def kind({:"$gen_cast", request}), do: "cast " <> kind(request)
+  def kind(message) when is_atom(message), do: inspect(message)
 
-  defp kind(message) when is_tuple(message) and is_atom(elem(message, 0)),
+  def kind(message) when is_tuple(message) and is_atom(elem(message, 0)),
     do: inspect(elem(message, 0))
 
-  defp kind(message) when is_tuple(message), do: "tuple"
-  defp kind(message) when is_binary(message), do: "binary"
-  defp kind(message) when is_list(message), do: "list"
-  defp kind(message) when is_map(message), do: "map"
-  defp kind(message) when is_number(message), do: "number"
-  defp kind(_message), do: "other"
+  def kind(message) when is_tuple(message), do: "tuple"
+  def kind(message) when is_binary(message), do: "binary"
+  def kind(message) when is_list(message), do: "list"
+  def kind(message) when is_map(message), do: "map"
+  def kind(message) when is_number(message), do: "number"
+  def kind(_message), do: "other"
 
   defp flush do
     receive do
-      event when elem(event, 0) == :trace -> flush()
+      event when elem(event, 0) in [:trace, :trace_ts] -> flush()
     after
       0 -> :ok
     end

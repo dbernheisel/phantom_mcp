@@ -1,5 +1,23 @@
 ## Unreleased
 
+- New: `runtime_call_latency`, a runtime tool that traces one GenServer for a
+  short window and reports each message's time waiting in the mailbox and
+  handling it (p50, p95, max) by request, its callers, and how busy it was.
+  It never reports the state or message contents. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
+- New: `runtime_eval` recompiles changed code through the Phoenix endpoint's
+  code reloader before it runs the code, and returns the compiler's output
+  when it doesn't compile. Code that crashes a linked process or kills its
+  own process now returns a tool error instead of crashing the request.
+- New: `execute_sql` uses the first of the Phoenix app's `:ecto_repos` when
+  neither the options nor the call name a repo, and its description says how
+  to cast UUIDs.
+- New: `get_source_location` takes `dep:name` for a dependency's folder.
+- New: `get_logs` takes `regex`. `Phantom.Tools.Dev.LogBuffer` leaves out
+  what Phantom logs and what the built-in tools log while they run.
+- New: `Phantom.Session` has the `endpoint` that served the request, from
+  `Phantom.Plug`. Runtime and dev tools take an `endpoint:` option.
+
 ## 0.10.0-rc.0 (2026-12-20)
 
 - **Breaking** Phantom depends on [Group](https://hex.pm/packages/group)
