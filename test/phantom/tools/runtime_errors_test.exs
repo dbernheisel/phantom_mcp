@@ -137,6 +137,40 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
       assert byte_size(JSON.encode!(rows)) < 5_000
     end
 
+    test "keeps an OTP report's label, but not a label that carries a value",
+         %{session: session, test: test} do
+      start_supervised!({ErrorBuffer, name: test})
+
+      Logger.error(%{label: {:supervisor, :child_terminated}, report: %{}})
+      Logger.error(%{label: {:payment_failed, "card-SECRET-4242"}, report: %{}})
+
+      result = errors(%{}, session, buffer: test)
+      rows = Enum.filter(result.rows, &(&1.where =~ "keeps an OTP report's label"))
+      whys = rows |> Enum.map(& &1.why) |> Enum.sort()
+      assert whys == [@logged, "report: {:supervisor, :child_terminated}"]
+      refute JSON.encode!(result) =~ "SECRET"
+    end
+
+    test "doesn't name the logger as who failed for another process",
+         %{session: session, test: test} do
+      start_supervised!({ErrorBuffer, name: test})
+
+      for _ <- 1..2 do
+        {pid, ref} = spawn_monitor(fn -> raise RuntimeError, "#{test}" end)
+        assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 5_000
+      end
+
+      # :logger_proxy logs the crash after the process is down.
+      rows =
+        await_rows(fn ->
+          errors(%{}, session, buffer: test).rows
+          |> Enum.filter(&(&1.where =~ "doesn't name the logger"))
+          |> Enum.filter(&(&1.count == 2))
+        end)
+
+      assert [%{who: nil, why: "RuntimeError", count: 2, processes: 2}] = rows
+    end
+
     test "keeps a fixed number of errors and says so", %{session: session, test: test} do
       start_supervised!({ErrorBuffer, name: test, max_errors: 2})
 
@@ -229,6 +263,13 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
     test "window_ms is capped", %{session: session} do
       result = errors(%{"window_ms" => 60_000}, session, buffer: :no_buffer, max_window_ms: 10)
       assert "window_ms was cut to 10." in result.notes
+    end
+  end
+
+  defp await_rows(fun, tries \\ 200) do
+    case fun.() do
+      [] when tries > 0 -> Process.sleep(10) && await_rows(fun, tries - 1)
+      rows -> rows
     end
   end
 

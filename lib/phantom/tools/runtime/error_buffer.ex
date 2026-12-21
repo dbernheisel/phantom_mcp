@@ -132,8 +132,11 @@ defmodule Phantom.Tools.Runtime.ErrorBuffer do
   end
 
   # Who failed: the logging process, by its registered name, label or initial
-  # call. The handler runs in that process, so these are its own.
+  # call. The handler runs in that process, so these are its own. An error
+  # logged on another process's behalf, such as a plain spawn's crash that
+  # :logger_proxy logs, names no one: it's grouped by where it failed.
   defp who(%{registered_name: name}), do: inspect(name)
+  defp who(%{pid: pid}) when pid != self(), do: nil
 
   defp who(_meta) do
     case Process.info(self(), :registered_name) do
@@ -181,12 +184,21 @@ defmodule Phantom.Tools.Runtime.ErrorBuffer do
     {"exit: #{class}", "exit: #{class}", stack}
   end
 
+  # OTP's report labels are atoms, such as {:supervisor, :child_terminated}.
+  # A label that carries any other term is a logged message.
   defp reason(%{msg: {:report, %{label: label}}}) do
-    why = "report: #{inspect(label)}"
+    why = if otp_label?(label), do: "report: #{inspect(label)}", else: @logged
     {why, why, []}
   end
 
   defp reason(_event), do: {@logged, @logged, []}
+
+  defp otp_label?(label) when is_atom(label), do: true
+
+  defp otp_label?(label) when is_tuple(label),
+    do: label |> Tuple.to_list() |> Enum.all?(&is_atom/1)
+
+  defp otp_label?(_label), do: false
 
   # An exit's reason without the terms it carries, which can hold a call's
   # message: {:timeout, {GenServer, :call, [pid, request, 5000]}} is
