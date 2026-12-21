@@ -264,16 +264,19 @@ defmodule Phantom.Tools.RuntimeTelemetryTest do
             result: :ok
           })
 
-          :telemetry.execute([:phoenix, :channel_handled_in], %{duration: ms(2)}, %{
-            socket: socket,
-            event: "new_msg",
-            params: %{"body" => @secret}
-          })
+          for {event, ms} <- [{"new_msg", 3}, {"join", 2}] do
+            :telemetry.execute([:phoenix, :channel_handled_in], %{duration: ms(ms)}, %{
+              socket: socket,
+              event: event,
+              params: %{"body" => @secret}
+            })
+          end
         end)
 
       assert [
-               %{section: "channels", name: "MyApp.RoomChannel new_msg", max_us: 2_000},
-               %{section: "channels", name: "MyApp.RoomChannel join", max_us: 1_000}
+               %{section: "channels", name: "MyApp.RoomChannel new_msg", max_us: 3_000},
+               %{section: "channels", name: "MyApp.RoomChannel join", max_us: 2_000},
+               %{section: "channels", name: "MyApp.RoomChannel (join)", max_us: 1_000}
              ] = rows(result, "MyApp.RoomChannel")
 
       refute JSON.encode!(result) =~ @secret
@@ -326,7 +329,13 @@ defmodule Phantom.Tools.RuntimeTelemetryTest do
     test "times Finch and Tesla calls by method and host", %{session: session} do
       result =
         telemetry(session, %{"show" => "http"}, fn ->
-          for {event, result} <- [stop: {:ok, %{}}, stop: {:error, @secret}, exception: nil] do
+          # Finch.stream/5, which Req uses, returns its accumulator with an error.
+          for {event, result} <- [
+                stop: {:ok, %{}},
+                stop: {:error, @secret},
+                stop: {:error, @secret, []},
+                exception: nil
+              ] do
             :telemetry.execute([:finch, :request, event], %{duration: ms(5)}, %{
               name: MyFinch,
               request: %{method: "GET", host: "api.runtime-telemetry.test", path: "/#{@secret}"},
@@ -349,7 +358,7 @@ defmodule Phantom.Tools.RuntimeTelemetryTest do
           tesla.("https://me:" <> String.duplicate(@secret, 1_000), %{})
         end)
 
-      assert %{section: "http", count: 3, errors: 2} =
+      assert %{section: "http", count: 4, errors: 3} =
                row(result, "GET api.runtime-telemetry.test")
 
       assert %{count: 2, errors: 1} = row(result, "POST hooks.runtime-telemetry.test")

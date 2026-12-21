@@ -128,7 +128,8 @@ defmodule Phantom.Tools.Runtime.TelemetryCollect do
   defp format("live_view", {module, callback, event}),
     do: "#{inspect(module)} #{callback} #{mask(event)}"
 
-  defp format("channels", {channel, :join}), do: "#{inspect(channel)} join"
+  # In parentheses, which mask/1 never leaves in, so no message shares its name.
+  defp format("channels", {channel, :join}), do: "#{inspect(channel)} (join)"
   defp format("channels", {channel, event}), do: "#{inspect(channel)} #{mask(event)}"
   defp format("ecto", {repo, nil}), do: "#{inspect(repo)} (no table)"
   defp format("ecto", {repo, table}), do: "#{inspect(repo)} #{table}"

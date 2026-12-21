@@ -226,7 +226,8 @@ and the p50, p95 and max in microseconds, with the slowest p95 first. Rows by
   both routes.
 - `live_view`: each LiveView's `mount`, `handle_params`, `handle_event` and
   `render`, and each LiveComponent's `update` and `handle_event`.
-- `channels`: joins and incoming messages by channel module and event.
+- `channels`: incoming messages by channel module and event, and joins as
+  `(join)`.
 - `ecto`: queries by repo and table, with the wait for a pool connection in
   `queue_p50_us`, `queue_p95_us` and `queue_max_us`. The time taken includes
   that wait. A query without a table, such as raw SQL, shows as `(no table)`,
@@ -235,7 +236,8 @@ and the p50, p95 and max in microseconds, with the slowest p95 first. Rows by
   the same `queue_*` fields, apart from the time taken.
 - `http`: calls through Finch, and so Req, and through Tesla's
   `Tesla.Middleware.Telemetry`, by method and host. A Tesla call that Finch
-  makes counts twice.
+  makes counts twice. Finch emits no event for `Finch.async_request/3`, which
+  Req uses for `into: :self`, so those calls aren't seen.
 
 It sees only what finishes during the window, so an empty section means that
 nothing did, or that the library isn't there. It never keeps params, SQL, job

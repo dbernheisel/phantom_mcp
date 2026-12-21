@@ -162,6 +162,8 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
   defp raised?(outcome), do: outcome == :exception
 
   defp failed?({:error, _reason}), do: true
+  # Finch.stream/5, which Req uses, returns its accumulator too.
+  defp failed?({:error, _reason, _acc}), do: true
   defp failed?(_result), do: false
 
   defp verb(method), do: Map.get(@verbs, method, "*")
