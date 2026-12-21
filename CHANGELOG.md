@@ -20,7 +20,7 @@
   notifications and logging. Setting the log level or subscribing to a
   resource with it, from a handler or from the test, returns `:ok` at once
   instead of `:error` after 5 seconds.
-- **Breaking (A2A) ** Set a session's principal with `Phantom.Session.put_principal/2`
+- **Breaking (A2A)** Set a session's principal with `Phantom.Session.put_principal/2`
   instead of `session.assigns[:request_state_principal]`. `requestState` and
   `subscriptions/listen` read it from `session.principal`.
 - **Breaking (aligning with spec)** A JSON-RPC batch over Streamable HTTP from a client whose

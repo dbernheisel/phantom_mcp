@@ -81,6 +81,7 @@ defmodule Phantom.MixProject do
       links: %{
         "MCP Specification" => "https://modelcontextprotocol.io",
         "MCP Inspector" => "https://github.com/modelcontextprotocol/inspector",
+        "A2A Specfiication" => "https://a2a-protocol.org/",
         "GitHub" => "https://github.com/dbernheisel/phantom_mcp"
       }
     ]
