@@ -94,9 +94,9 @@ defmodule Phantom.Tools.RuntimeObanDistributedTest do
 
     on_exit(fn -> ObanRepo.stop_held(there) end)
 
-    :erpc.call(node1, Oban.Notifier, :notify, [Oban, :insert, %{queue: "there"}])
-
+    # Each time, since a producer misses what's sent before it listens.
     await_replicated(fn ->
+      :erpc.call(node1, Oban.Notifier, :notify, [Oban, :insert, %{queue: "there"}])
       job.id in :erpc.call(node1, Oban, :check_queue, [[queue: :there]]).running
     end)
 
@@ -144,9 +144,9 @@ defmodule Phantom.Tools.RuntimeObanDistributedTest do
     on_exit(fn -> ObanRepo.stop_held(there) end)
 
     {:ok, job} = Oban.insert(Phantom.Test.ObanWorkers.Blocking.new(%{}, queue: :work))
-    :erpc.call(node1, Oban.Notifier, :notify, [other, :insert, %{queue: "work"}])
 
     await_replicated(fn ->
+      :erpc.call(node1, Oban.Notifier, :notify, [other, :insert, %{queue: "work"}])
       checks = Oban.Met.checks()
 
       Enum.any?(checks, &(&1["name"] == "Oban" and &1["queue"] == "work")) and
@@ -158,6 +158,25 @@ defmodule Phantom.Tools.RuntimeObanDistributedTest do
 
     assert %{rows: [%{attempted_by: @node1, holder: "running"}]} =
              oban(session, %{show: "stuck", nodes: [to_string(node())]})
+  end
+
+  test "a node whose Phantom was compiled without Ecto says so", %{session: session} do
+    node2 = String.to_atom(@node2)
+    query = Phantom.Tools.Runtime.ObanQuery
+    path = :erpc.call(node2, :code, :which, [query]) |> Path.dirname() |> String.to_charlist()
+
+    # Loads the tool's other modules there, which share the path.
+    assert %{notes: ["No Oban instance" <> _]} = oban(session, %{show: "queues", nodes: [@node2]})
+
+    true = :erpc.call(node2, :code, :del_path, [path])
+    on_exit(fn -> true = :erpc.call(node2, :code, :add_patha, [path]) end)
+    :erpc.call(node2, :code, :delete, [query])
+    :erpc.call(node2, :code, :purge, [query])
+
+    assert %{rows: [], errors: [], notes: [note]} =
+             oban(session, %{show: "queues", nodes: [@node2]})
+
+    assert note =~ "Phantom was compiled without Ecto on #{@node2}."
   end
 
   test "a node without Oban says so", %{session: session} do

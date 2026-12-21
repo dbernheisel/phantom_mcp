@@ -118,8 +118,13 @@ defmodule Phantom.Tools.RuntimeObanTest do
   # Runs a job that never ends, and returns it once its producer has it.
   defp run_blocking(oban, queue) do
     {:ok, job} = Oban.insert(oban, ObanWorkers.Blocking.new(%{}, queue: queue))
-    Oban.Notifier.notify(oban, :insert, %{queue: to_string(queue)})
-    eventually(fn -> job.id in Oban.check_queue(oban, queue: queue).running end)
+
+    # Each time, since a producer misses what's sent before it listens.
+    eventually(fn ->
+      Oban.Notifier.notify(oban, :insert, %{queue: to_string(queue)})
+      job.id in Oban.check_queue(oban, queue: queue).running
+    end)
+
     ObanRepo.reload!(job)
   end
 

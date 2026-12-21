@@ -50,7 +50,8 @@
   those states with the exceptions they failed with; and the unfinished jobs
   a unique job can conflict with. It takes counts from Oban Met when that
   runs, never changes a job, and never returns args, meta or error messages.
-  Phantom still doesn't need Oban. See the
+  Phantom still doesn't need Oban. Ecto is a new optional dependency: an app
+  that uses it needs 3.12 or later. See the
   [Runtime Tools](guides/runtime_tools.md) guide.
 
 ## 0.10.0-rc.0 (2026-12-20)
