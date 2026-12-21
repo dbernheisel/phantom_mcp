@@ -6,9 +6,9 @@ You mount them in your own router with `mount_runtime_tools` and
 call them.
 
 - `Phantom.Tools.Runtime` reads the running system: memory, processes, ETS
-  tables, ports, supervision trees, short traces, recent errors and a Phoenix
-  application's endpoints, routes, LiveViews, channels and PubSub topics, and
-  evaluates code.
+  tables, ports, supervision trees, database connection pools, short traces,
+  recent errors and a Phoenix application's endpoints, routes, LiveViews,
+  channels and PubSub topics, and evaluates code.
   Its read-only tools are safe to mount in production behind your own
   authorization.
 - `Phantom.Tools.Dev` helps while you build: docs and source locations for any
@@ -23,6 +23,7 @@ call them.
 | `runtime_ets` | ETS tables with their size and memory |
 | `runtime_ports` | ports and sockets with their addresses and I/O counters |
 | `runtime_supervisors` | the applications' supervision trees |
+| `runtime_db_pool` | database connection pools: who holds each connection and where, and who waits and how long |
 | `runtime_trace` | who sends to a process, calls per function, or a process's exits, for a short window |
 | `runtime_call_latency` | one GenServer over a short window: each message's mailbox wait and handling time, its callers, how busy it was |
 | `runtime_errors` | errors logged, grouped by who failed and why, with the latest crash's stacktrace |
@@ -101,7 +102,7 @@ defmodule MyApp.MCP.Router do
 
   @runtime_tools ~w[runtime_memory runtime_processes runtime_process runtime_ets
                     runtime_ports runtime_supervisors runtime_call_latency
-                    runtime_errors runtime_phoenix]
+                    runtime_errors runtime_phoenix runtime_db_pool]
 
   mount_runtime_tools only: [
                         :runtime_memory,
@@ -112,7 +113,8 @@ defmodule MyApp.MCP.Router do
                         :runtime_supervisors,
                         :runtime_call_latency,
                         :runtime_errors,
-                        :runtime_phoenix
+                        :runtime_phoenix,
+                        :runtime_db_pool
                       ]
 
   # ... your other tools
@@ -137,7 +139,8 @@ end
 
 The read-only tools collect metadata only. They never read process state,
 process dictionaries, ETS contents or message contents, except that
-`runtime_phoenix` sizes a few LiveViews' assigns (below). Their results are cut
+`runtime_phoenix` sizes a few LiveViews' assigns and `runtime_db_pool` reads
+a few keys, both below. Their results are cut
 to a size, and say so in `truncated` and `notes`. Collection runs at low
 priority with a deadline.
 
@@ -188,6 +191,26 @@ would match, as Phoenix itself decides for a sample request. The check can
 miss a route that only a trailing glob, a `forward` or `match :*` hides
 behind a narrower earlier route, and it lists a route that differs from an
 earlier one only by its host scope.
+
+`runtime_db_pool` reads the connection pools of DBConnection, which
+Postgrex, Ecto, MyXQL and Tds use, without calling the pool, so it answers
+even when the pool is overloaded. It reads from DBConnection's internal
+tables the processes holding connections and the pids and wait times of the
+callers queued for one, and from the pool's process dictionary its
+connection module. It counts the connections that haven't connected, still
+connecting or waiting to retry, from the children of the supervisor
+DBConnection starts them under; a healthy connection counts as `unconnected`
+too for the moment the pool pings it after idling. All those supervisors
+share half of `:timeout` to answer; when one doesn't, its pool's
+`unconnected` is null and a note says so. An
+exhausted pool's holders and waiters are cut to fit `:max_bytes`, with a
+note, so its row and counts still come back. With
+`window_ms`, it also reads each held connection's
+checkout reference twice, that window apart, and reports the holders that
+kept the same checkout throughout in `held_ms_at_least`. It never reads the
+connections' state. These internals
+are DBConnection 2.x's; a future version may change them, and the tool would
+then find no pools.
 
 `runtime_trace` is read-only too, but it turns on tracing for up to its
 window, one trace at a time per node. Tracing every send or call costs the

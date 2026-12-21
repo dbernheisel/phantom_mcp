@@ -30,6 +30,14 @@
   largest, channels by module, and PubSub subscribers by topic, with IDs and
   tokens in topics masked (`:mask_topic` takes your own function). See the
   [Runtime Tools](guides/runtime_tools.md) guide.
+- New: `runtime_db_pool`, a runtime tool for the connection pools of
+  DBConnection, which Postgrex and Ecto use: each pool's connections as idle,
+  in use and not connected yet, the processes holding one with their stacktrace, and
+  the callers waiting for one, longest first, with how long each has waited.
+  With `window_ms`, it says which holders kept their checkout throughout. It
+  reads the pool without calling it, never the connections' state, and is
+  safe to mount in production. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
 
 ## 0.10.0-rc.0 (2026-12-20)
 

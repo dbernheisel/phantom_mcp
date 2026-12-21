@@ -1,10 +1,10 @@
 defmodule Phantom.Tools.Runtime do
   @moduledoc """
   Tools that let an agent look inside your running application: memory,
-  processes, ETS tables, ports, supervision trees, short traces, recent
-  errors, a Phoenix application's endpoints, routes, LiveViews, channels and
-  PubSub topics, and code evaluation. Mount them in your router with
-  `Phantom.Router.mount_runtime_tools/1`:
+  processes, ETS tables, ports, supervision trees, database connection
+  pools, short traces, recent errors, a Phoenix application's endpoints,
+  routes, LiveViews, channels and PubSub topics, and code evaluation. Mount
+  them in your router with `Phantom.Router.mount_runtime_tools/1`:
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes]
 
@@ -13,10 +13,13 @@ defmodule Phantom.Tools.Runtime do
 
   All of them except `runtime_eval` are read-only and collect metadata only:
   never process state, process dictionaries, ETS contents or message
-  contents. The one exception: `runtime_phoenix` reads the state of a few
+  contents, except that `runtime_phoenix` reads the state of a few
   LiveViews to report the names and sizes of their assigns, never their
-  values (see `:max_assigns`). Results are cut to a size and say so in `truncated` and `notes`.
-  Collection runs at low priority, with a deadline, on this node or, when
+  values (see `:max_assigns`). `runtime_db_pool` reads only who holds and
+  who waits for a DBConnection pool's connections, how many it has, and
+  the pool's connection module, never the connections' state. Results are
+  cut to a size and say so in `truncated` and `notes`. Collection runs at
+  low priority, with a deadline, on this node or, when
   the call names them in `nodes`, on connected nodes over `:erpc`. A node that
   doesn't answer is reported in `errors` instead of failing the call.
 
@@ -176,6 +179,25 @@ defmodule Phantom.Tools.Runtime do
     args
     |> on_nodes(opts, :supervisors, [collect_opts], 0)
     |> reply(session, opts, [])
+  end
+
+  @doc "DBConnection pools, such as Postgrex's: who holds each connection and who waits."
+  def runtime_db_pool(args, session, opts \\ []) do
+    opts = merge(opts, args)
+    {window, notes} = window(args, opts)
+
+    collect_opts = %{
+      limit: opts[:max_rows],
+      max_collect: opts[:max_collect],
+      window_ms: window,
+      timeout: opts[:timeout]
+    }
+
+    args
+    |> on_nodes(opts, :db_pools, [collect_opts], window)
+    |> sort(:waiting)
+    |> fit_pools(opts)
+    |> reply(session, opts, notes)
   end
 
   @doc "A short trace on this node: who sends to a process, calls per function, or a process's exits."
@@ -459,6 +481,35 @@ defmodule Phantom.Tools.Runtime do
             unquote(nodes)
           end
         end,
+      runtime_db_pool:
+        quote do
+          tool :runtime_db_pool,
+            description: """
+            Database connection pools of DBConnection, which Postgrex and Ecto use: \
+            each pool's connection module and its connections counted as idle, in \
+            use and unconnected (connecting, waiting to retry, or for a moment \
+            while pinged after idling); the processes \
+            holding a connection, with their \
+            stacktrace; and the callers waiting for one, longest first, with how \
+            long each has waited and its stacktrace. With window_ms, which holders \
+            kept the same checkout through the window. Never the connections' state.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :limit, :integer,
+              minimum: 1,
+              description: "Pools, and holders and waiters per pool, to return at most."
+
+            field :window_ms, :integer,
+              minimum: 0,
+              description: """
+              Sample twice this many milliseconds apart. A holder that kept the same \
+              checkout throughout gets held_ms_at_least, and is listed first.\
+              """
+
+            unquote(nodes)
+          end
+        end,
       runtime_trace:
         quote do
           tool :runtime_trace,
@@ -647,13 +698,14 @@ defmodule Phantom.Tools.Runtime do
 
     nodes
     |> Enum.zip(results)
-    |> Enum.reduce(%{rows: [], total: 0, notes: [], errors: errors}, fn
+    |> Enum.reduce(%{rows: [], total: 0, notes: [], errors: errors, truncated: false}, fn
       {_node, {:ok, result}}, acc ->
         %{
           acc
           | rows: acc.rows ++ result.rows,
             total: acc.total + result.total,
-            notes: Enum.uniq(acc.notes ++ result.notes)
+            notes: Enum.uniq(acc.notes ++ result.notes),
+            truncated: acc.truncated or Map.get(result, :truncated, false)
         }
 
       {node, error}, acc ->
@@ -690,6 +742,57 @@ defmodule Phantom.Tools.Runtime do
 
   defp sort(result, field),
     do: %{result | rows: Enum.sort_by(result.rows, &Map.get(&1, field, 0), :desc)}
+
+  # An exhausted pool's holders and waiters, each with its stacktrace, can
+  # outgrow the byte cap, which would drop the pool's row just when it
+  # matters. While the rows together pass the cap, the largest row's longer
+  # list is halved; the rows' counts always stay.
+  defp fit_pools(result, opts) do
+    sized = result.rows |> Enum.take(opts[:max_rows]) |> Enum.map(&{&1, json_size(&1)})
+    {rows, cut?} = fit_rows(sized, opts[:max_bytes], false)
+
+    if cut?,
+      do: %{
+        result
+        | rows: rows,
+          truncated: true,
+          notes:
+            result.notes ++
+              [
+                "Cut the holders and waiters of the busiest pools to fit; in_use and waiting count them all."
+              ]
+      },
+      else: %{result | rows: rows}
+  end
+
+  # Sized as take_bytes/2 counts them.
+  defp fit_rows(sized, max_bytes, cut?) do
+    total = Enum.sum_by(sized, fn {_row, size} -> size + 1 end) + 1
+
+    cuttable =
+      for {{row, size}, index} <- Enum.with_index(sized),
+          row.holders != [] or row.waiters != [],
+          do: {size, index}
+
+    if total > max_bytes and cuttable != [] do
+      {_size, index} = Enum.max(cuttable)
+      {row, _size} = Enum.at(sized, index)
+      row = halve_longer(row)
+      sized |> List.replace_at(index, {row, json_size(row)}) |> fit_rows(max_bytes, true)
+    else
+      {Enum.map(sized, &elem(&1, 0)), cut?}
+    end
+  end
+
+  defp json_size(row), do: byte_size(JSON.encode!(jsonify(row)))
+
+  # Waiters go first on a tie, so a pool keeps a holder while it can.
+  defp halve_longer(%{holders: holders, waiters: waiters} = row)
+       when length(holders) > length(waiters),
+       do: %{row | holders: Enum.take(holders, div(length(holders), 2))}
+
+  defp halve_longer(%{waiters: waiters} = row),
+    do: %{row | waiters: Enum.take(waiters, div(length(waiters), 2))}
 
   # Cuts the rows to the row and byte caps, then replies.
   defp reply(result, session, opts, notes) do

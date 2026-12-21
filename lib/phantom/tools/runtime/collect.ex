@@ -3,7 +3,9 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   # Runs on each observed node, called over `:erpc` in a process of its own.
   # Reads metadata only: never process state, process dictionaries (beyond
-  # proc_lib's `$initial_call` and `$ancestors`) or ETS contents.
+  # proc_lib's `$initial_call` and `$ancestors`, and DBConnection's
+  # `:connection_module`) or ETS contents (beyond the waiters in a
+  # DBConnection pool's queue).
   #
   # Each collector returns `%{rows: rows, total: total, notes: notes}`, with
   # rows already filtered, sorted and cut to `limit`.
@@ -149,6 +151,38 @@ defmodule Phantom.Tools.Runtime.Collect do
     if :ets.whereis(opts.buffer) == :undefined,
       do: listen(opts),
       else: buffered_errors(opts)
+  end
+
+  def db_pools(opts) do
+    low_priority()
+    {tables, notes} = cap(:ets.all(), opts.max_collect, "tables")
+    {queues, holders} = pool_tables(tables)
+    {connections, notes} = pool_connections(queues, notes, opts.timeout)
+    locks = first_locks(holders, opts.window_ms)
+    owners_by_pool = holders |> Enum.flat_map(&holder_owner/1) |> Enum.group_by(&elem(&1, 0))
+    held = &held_ms_at_least(&1, locks, opts.window_ms)
+
+    rows =
+      queues
+      |> Enum.map(&pool_row(&1, owners_by_pool, connections, held, opts.limit))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.sort_by(&{&1.waiting, &1.in_use}, :desc)
+
+    cut = Enum.filter(rows, &(&1.in_use > opts.limit or &1.waiting > opts.limit))
+
+    notes =
+      cond do
+        rows == [] -> notes ++ ["No DBConnection pools are running on #{node()}."]
+        cut == [] -> notes
+        true -> notes ++ ["Listed at most #{opts.limit} holders and waiters of each pool."]
+      end
+
+    %{
+      rows: Enum.take(rows, opts.limit),
+      total: length(rows),
+      notes: notes,
+      truncated: cut != []
+    }
   end
 
   ## Memory
@@ -477,6 +511,233 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   defp child_module([module | _]), do: inspect(module)
   defp child_module(_), do: nil
+
+  ## Connection pools
+
+  # Internal to DBConnection 2.x, whose pool Postgrex and Ecto use. The pool
+  # keeps a queue table it owns. Each connected connection lives in a holder
+  # table whose heir is the pool: the pool owns an idle one, the caller that
+  # checked it out owns one in use, and the connection process owns one only
+  # between making it and handing it to the pool. A connection that is
+  # connecting, waiting to retry, or being pinged after idling has no holder:
+  # those are counted from the child ids, `{module, pool, index}`, of the
+  # supervisor DBConnection starts the pool's connections under. While no connection is idle, the
+  # queue's keys are the callers waiting, `{sent_ms, unique, {pid, ref}}`,
+  # oldest first. A holder's `:conn` record keeps, as its 5th element, the
+  # monitor ref of the checkout that holds it, or nil while checked in. Only
+  # those keys and that ref are read, never the rest of a holder, which holds
+  # the connection's state.
+  @pool_queue DBConnection.ConnectionPool.Queue
+  @holder DBConnection.Holder
+  @pool_supervisor DBConnection.ConnectionPool.Supervisor
+  @waiter_keys [{{{:"$1", :_, {:"$2", :_}}}, [], [{{:"$1", :"$2"}}]}]
+  @waiter_count [{{{:_, :_, {:_, :_}}}, [], [true]}]
+
+  defp pool_tables(tables) do
+    Enum.reduce(tables, {[], []}, fn table, {queues, holders} ->
+      case :ets.info(table, :name) do
+        @pool_queue -> {[table | queues], holders}
+        @holder -> {queues, [table | holders]}
+        _ -> {queues, holders}
+      end
+    end)
+  end
+
+  # The number of connection processes of each pool, connected or not. All
+  # the calls to supervisors share half the node's timeout, so stuck
+  # supervisors cost a note, not the node's answer.
+  defp pool_connections([], notes, _timeout), do: {%{}, notes}
+
+  defp pool_connections(_queues, notes, timeout) do
+    deadline = System.monotonic_time(:millisecond) + div(timeout, 2)
+
+    with top when is_pid(top) <- Process.whereis(@pool_supervisor),
+         {:ok, supervisors} <- which_children(top, time_left(deadline)) do
+      {counts, failed} =
+        for {_id, supervisor, :supervisor, _modules} <- supervisors,
+            is_pid(supervisor),
+            reduce: {%{}, []} do
+          {counts, failed} ->
+            case which_children(supervisor, time_left(deadline)) do
+              {:ok, children} -> {Enum.reduce(children, counts, &count_connection/2), failed}
+              {:error, reason} -> {counts, [{supervisor, reason} | failed]}
+            end
+        end
+
+      {counts, notes ++ uncounted_note(Enum.reverse(failed))}
+    else
+      nil -> {%{}, notes}
+      {:error, reason} -> {%{}, notes ++ ["Couldn't list DBConnection's pools: #{reason}."]}
+    end
+  end
+
+  defp time_left(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
+
+  defp uncounted_note([]), do: []
+
+  defp uncounted_note(failed) do
+    supervisors = Enum.map_join(failed, ", ", &inspect(elem(&1, 0)))
+    reasons = failed |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.join("; ")
+    ["Couldn't count the connections under #{supervisors}: #{reasons}."]
+  end
+
+  defp count_connection({{_module, pool, _index}, _pid, :worker, _}, counts) when is_pid(pool),
+    do: Map.update(counts, pool, 1, &(&1 + 1))
+
+  defp count_connection(_child, counts), do: counts
+
+  # A table can go away between listing and reading it: :ets.info/2 then
+  # returns :undefined.
+  defp holder_owner(holder) do
+    with pool when is_pid(pool) <- :ets.info(holder, :heir),
+         owner when is_pid(owner) <- :ets.info(holder, :owner) do
+      [{pool, owner, holder}]
+    else
+      _ -> []
+    end
+  end
+
+  # Each held holder's checkout ref, then a wait of the window.
+  defp first_locks(_holders, 0), do: %{}
+
+  defp first_locks(holders, window_ms) do
+    locks =
+      for holder <- holders, lock <- [holder_lock(holder)], lock != nil, into: %{} do
+        {holder, lock}
+      end
+
+    Process.sleep(window_ms)
+    locks
+  end
+
+  # Copies only the ref out of the table, never the connection's state.
+  defp holder_lock(holder) do
+    :ets.lookup_element(holder, :conn, 5)
+  rescue
+    ArgumentError -> nil
+  end
+
+  # The same checkout ref at both ends of the window is one checkout.
+  defp held_ms_at_least(holder, locks, window_ms) do
+    case locks do
+      %{^holder => lock} -> if holder_lock(holder) == lock, do: window_ms
+      _ -> nil
+    end
+  end
+
+  defp pool_row(queue, owners_by_pool, connections, held, limit) do
+    with pool when is_pid(pool) <- :ets.info(queue, :owner),
+         [_ | _] = info <- Process.info(pool, pool_items()) do
+      info = Map.new(info)
+      owners = owners_by_pool |> Map.get(pool, []) |> Enum.map(&Tuple.delete_at(&1, 0))
+      # One its connection is still handing to the pool is idle too.
+      {idle, in_use} =
+        Enum.split_with(owners, fn {owner, _holder} ->
+          owner == pool or connection_process?(owner)
+        end)
+
+      connected = length(owners)
+      count = Map.get(connections, pool)
+
+      {waiters, waiting} = waiters(queue, limit)
+      ancestors = info |> Map.get({:dictionary, :"$ancestors"}) |> List.wrap()
+
+      %{
+        node: node(),
+        pool: pool,
+        name: registered_name(info.registered_name),
+        supervisor: ancestors |> List.first() |> then(&(&1 && inspect(&1))),
+        connection_module: connection_module(info),
+        connections: count || connected,
+        idle: length(idle),
+        in_use: length(in_use),
+        unconnected: count && max(count - connected, 0),
+        waiting: waiting,
+        longest_wait_ms: longest_wait(waiters),
+        holders: holders(in_use, held, limit),
+        waiters: waiters
+      }
+    else
+      _ -> nil
+    end
+  end
+
+  # Those held through the window first.
+  defp holders(in_use, held, limit) do
+    in_use
+    |> Enum.map(fn {owner, holder} -> {owner, held.(holder)} end)
+    |> Enum.sort_by(fn {_owner, held_ms} -> held_ms || -1 end, :desc)
+    |> Enum.take(limit)
+    |> Enum.flat_map(fn {owner, held_ms} -> pool_client(owner, %{held_ms_at_least: held_ms}) end)
+  end
+
+  defp pool_items,
+    do: [:registered_name, {:dictionary, :"$ancestors"}, {:dictionary, :connection_module}]
+
+  defp connection_module(%{{:dictionary, :connection_module} => module})
+       when module != :undefined,
+       do: module
+
+  defp connection_module(_info), do: nil
+
+  defp longest_wait([%{waited_ms: waited_ms} | _]), do: waited_ms
+  defp longest_wait([]), do: nil
+
+  defp connection_process?(pid) do
+    match?(
+      {_, {DBConnection.Connection, _, _}},
+      Process.info(pid, {:dictionary, :"$initial_call"})
+    )
+  end
+
+  defp waiters(queue, limit) do
+    now = System.monotonic_time(:millisecond)
+
+    listed =
+      case :ets.select(queue, @waiter_keys, limit) do
+        {keys, _continuation} -> keys
+        :"$end_of_table" -> []
+      end
+
+    waiters =
+      Enum.flat_map(listed, fn {sent_ms, pid} -> pool_client(pid, %{waited_ms: now - sent_ms}) end)
+
+    {waiters, :ets.select_count(queue, @waiter_count)}
+  rescue
+    # The pool stopped and its queue went with it.
+    ArgumentError -> {[], 0}
+  end
+
+  # A process holding or waiting for a connection, and where it is.
+  defp pool_client(pid, fields) do
+    items = [
+      :registered_name,
+      :initial_call,
+      {:dictionary, :"$initial_call"},
+      :current_stacktrace,
+      :status,
+      :message_queue_len
+    ]
+
+    case Process.info(pid, items) do
+      nil ->
+        []
+
+      info ->
+        info = Map.new(info)
+
+        row = %{
+          pid: pid,
+          registered_name: registered_name(info.registered_name),
+          initial_call: initial_call(info),
+          current_stacktrace: Enum.map(info.current_stacktrace, &format_entry/1),
+          status: info.status,
+          message_queue_len: info.message_queue_len
+        }
+
+        [Map.merge(row, fields)]
+    end
+  end
 
   ## Shared
 

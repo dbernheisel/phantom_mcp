@@ -68,7 +68,9 @@ defmodule Phantom.MixProject do
       {:tidewave, "~> 0.5", only: [:dev, :test], warn_if_outdated: true},
       {:makeup_javascript, "~> 0.1", only: :dev},
       {:phoenix_live_reload, "~> 1.5", only: [:dev, :test, :stdio]},
-      {:bandit, "~> 1.0", only: [:dev, :test]}
+      {:bandit, "~> 1.0", only: [:dev, :test]},
+      # runtime_db_pool's tests run a real pool over a stub connection
+      {:db_connection, "~> 2.0", only: :test}
     ]
   end
 
