@@ -257,7 +257,8 @@ listens on a node.
 
 `runtime_oban` shows one view of an Oban instance at a time, and changes
 nothing: it can't retry, cancel or pause. Name the instance when it isn't the
-default `Oban`: `mount_runtime_tools oban: MyApp.Oban`.
+default `Oban`: `mount_runtime_tools oban: MyApp.Oban`. It needs Oban 2.19 or
+later.
 
 - `queues`: each queue's jobs by state, how long its oldest available job has
   waited, and its producers: their node, whether they're paused or shutting
@@ -266,30 +267,37 @@ default `Oban`: `mount_runtime_tools oban: MyApp.Oban`.
   works on, at least on the nodes the tool can see.
 - `stuck`: jobs that have been executing for `older_than_s`, ten minutes by
   default. `holder` says whether a producer still runs each: `running`;
-  `orphaned`, when the job's node answers but doesn't run it; `node_not_seen`,
-  when Oban Met hears nothing from that node, so it's down or cut off; or
-  `unknown`.
+  `orphaned`, when the producer of its queue on the node that took it answers
+  but doesn't run it; `node_not_seen`, when Oban Met hears nothing from that
+  node, so it's down or cut off; or `unknown`. To be surer, ask the job's node
+  too, with `nodes`: only it sees a second Oban instance it runs over the same
+  table.
 - `retrying`, `discarded` and `scheduled`: the next to retry, the latest
   discarded and the soonest due first, so overdue scheduled jobs lead.
 - `unique`: for each worker with `unique` options, the unfinished jobs in its
-  unique states, and in `conflicts` whether the latest is within the period.
+  unique states, and in `conflicts` whether the latest is within the period,
+  or null when there were too many to count.
   Oban doesn't record conflicts, so this shows what a new job can conflict
   with, if its unique fields match too. Finished jobs aren't counted.
 
 When [Oban Met](https://hexdocs.pm/oban_met) runs, `queues` takes its counts,
 which cover the cluster's producers and don't query the table, and adds
 `available_by_minute`, the most jobs available in each of the last ten
-minutes. Met estimates counts of a state past 50,000 jobs. The oldest
-available job's age still comes from a query. Without Met, a query counts at
-most `:max_collect` jobs of each state, and the producers are those of the
-node asked. A note says which it was.
+minutes. Past 50,000 jobs in a state, Met estimates that state's counts on
+Postgres, so even a small queue's can be off. The oldest available job's age
+still comes from a query. Without Met, a query counts at most `:max_collect`
+jobs of each state, shared between the queues that have any, and a note says
+when a count stopped there; the producers are those of the node asked. A note
+says which source it was. Jobs `completed`, `cancelled` or `suspended` aren't
+counted.
 
 A job's `args` and `meta` are never read from the database, and of its errors
 only the exception's name, attempt and time are returned: a message can quote
-the args. Tags are returned, so don't keep secrets in them. Each call makes at
-most one query of `oban_jobs`, with half of `:timeout` to finish, in the pool
-your application uses. On Postgres the query runs in a read-only transaction
-with a `statement_timeout`. Nodes that share a database return each job once.
+the args. Tags are returned, so don't keep secrets in them. A call queries
+`oban_jobs` once or twice, with half of `:timeout` for both, on one connection
+of the pool your application uses. On Postgres the query runs in a read-only
+transaction with a `statement_timeout`. Nodes that share a database return
+each job once.
 
 `runtime_trace` is read-only too, but it turns on tracing for up to its
 window, one trace at a time per node. Tracing every send or call costs the

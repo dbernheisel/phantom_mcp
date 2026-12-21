@@ -74,6 +74,42 @@ defmodule Phantom.Tools.RuntimeObanDistributedTest do
              ])
   end
 
+  @tag :tmp_dir
+  test "keeps the answer of the node that runs a job", %{session: session, tmp_dir: tmp_dir} do
+    repo = [database: Path.join(tmp_dir, "oban.db"), pool_size: 1, log: false]
+    oban = [repo: ObanRepo, engine: Oban.Engines.Lite, stage_interval: :infinity]
+
+    start_supervised!({ObanRepo, repo})
+    ObanRepo.migrate!()
+    start_supervised!({Oban, [queues: [here: 1]] ++ oban})
+
+    {:ok, job} = Oban.insert(Phantom.Test.ObanWorkers.Blocking.new(%{}, queue: :there))
+    node1 = String.to_atom(@node1)
+
+    there =
+      :erpc.call(node1, ObanRepo, :start_unlinked, [
+        repo,
+        [queues: [there: 1], shutdown_grace_period: 10] ++ oban
+      ])
+
+    on_exit(fn -> Process.exit(there, :shutdown) end)
+
+    :erpc.call(node1, Oban.Notifier, :notify, [Oban, :insert, %{queue: "there"}])
+
+    await_replicated(fn ->
+      job.id in :erpc.call(node1, Oban, :check_queue, [[queue: :there]]).running
+    end)
+
+    old = DateTime.add(DateTime.utc_now(), -3600)
+    job |> ObanRepo.reload!() |> Ecto.Changeset.change(attempted_at: old) |> ObanRepo.update!()
+
+    for nodes <- [["all"], [@node1], [to_string(node()), @node1]] do
+      assert %{rows: [row]} = oban(session, %{show: "stuck", nodes: nodes})
+      assert row.holder == "running"
+      refute Map.has_key?(row, :taken_here)
+    end
+  end
+
   test "a node without Oban says so", %{session: session} do
     node2 = String.to_atom(@node2)
     path = :erpc.call(node2, :code, :which, [Oban]) |> Path.dirname() |> String.to_charlist()

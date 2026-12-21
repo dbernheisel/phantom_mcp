@@ -115,6 +115,16 @@ defmodule Phantom.Tools.RuntimeObanTest do
     end
   end
 
+  # Runs a job that never ends, and returns it once its producer has it.
+  defp run_blocking(oban, queue) do
+    {:ok, job} = Oban.insert(oban, ObanWorkers.Blocking.new(%{}, queue: queue))
+    Oban.Notifier.notify(oban, :insert, %{queue: to_string(queue)})
+    eventually(fn -> job.id in Oban.check_queue(oban, queue: queue).running end)
+    ObanRepo.reload!(job)
+  end
+
+  defp recorder?({_id, _pid, _type, [module]}), do: module == Oban.Met.Recorder
+
   defp start_met do
     start_supervised!({Oban.Met, conf: Oban.config(@oban)})
   end
@@ -176,15 +186,31 @@ defmodule Phantom.Tools.RuntimeObanTest do
       assert [%{queue: "busy", producers: [%{responding: false, running: nil}]}] = rows
     end
 
-    test "counts at most :max_collect jobs of each state and says so" do
-      for _ <- 1..5, do: insert_job(queue: "idle", state: "scheduled")
-      insert_job(queue: "idle", state: "available")
+    # CappedRouter counts 3 jobs of a state, shared between its queues.
+    test "a queue over the cap doesn't hide another, or its age" do
+      for _ <- 1..5, do: insert_job(queue: "aaa", state: "available")
+      insert_job(queue: "zzz", state: "available", scheduled_at: ago(3 * 3600))
 
-      assert %{rows: rows, notes: notes, truncated: true} =
-               CappedRouter |> build_session() |> oban("queues", %{queue: "idle"})
+      # The oldest is past the cap and behind a lower priority.
+      insert_job(queue: "aaa", state: "available", scheduled_at: ago(7200), priority: 9)
 
-      assert [%{scheduled: 3, available: 1}] = rows
-      assert Enum.any?(notes, &(&1 =~ "first 3 scheduled jobs"))
+      for queue <- ["aaa", "zzz"] do
+        assert %{rows: [row], notes: notes} =
+                 CappedRouter |> build_session() |> oban("queues", %{queue: queue})
+
+        assert row.available == if(queue == "aaa", do: 3, else: 1)
+        assert Enum.any?(notes, &(&1 =~ "at least")) == (queue == "aaa")
+      end
+
+      assert %{rows: [first, second], notes: notes, truncated: true} =
+               CappedRouter |> build_session() |> oban("queues")
+
+      assert [%{queue: "aaa", available: 1} = aaa, %{queue: "zzz", available: 1} = zzz] =
+               Enum.sort_by([first, second], & &1.queue)
+
+      assert aaa.oldest_available_s in 7200..7210
+      assert zzz.oldest_available_s in 10_800..10_810
+      assert Enum.any?(notes, &(&1 =~ "A count of 1 means at least 1"))
     end
   end
 
@@ -237,6 +263,46 @@ defmodule Phantom.Tools.RuntimeObanTest do
                QuickRouter |> build_session() |> oban("queues", %{queue: "busy"})
     end
 
+    test "gives each queue's exact age, whatever the cap" do
+      for _ <- 1..5, do: insert_job(queue: "aaa", state: "available")
+      insert_job(queue: "zzz", state: "available", scheduled_at: ago(3 * 3600))
+      start_met()
+      eventually(fn -> Oban.Met.latest(@oban, :full_count) != %{} end)
+
+      assert %{rows: rows, notes: notes} = CappedRouter |> build_session() |> oban("queues")
+      assert [%{queue: "aaa", available: 5}, %{queue: "zzz", available: 1} = zzz] = rows
+      assert zzz.oldest_available_s in 10_800..10_810
+      refute Enum.any?(notes, &(&1 =~ "at least"))
+    end
+
+    test "falls back to the query while Met's recorder is down", %{session: session} do
+      insert_job(queue: "idle", state: "available")
+      met = start_met()
+      {id, _, _, _} = met |> Supervisor.which_children() |> Enum.find(&recorder?/1)
+      :ok = Supervisor.terminate_child(met, id)
+
+      assert %{rows: [%{available: 1}], errors: [], notes: [note]} =
+               oban(session, "queues", %{queue: "idle"})
+
+      assert note =~ "query of oban_jobs"
+    end
+
+    test "doesn't add a previous leader's counts to the new one's", %{session: session} do
+      for _ <- 1..3, do: insert_job(queue: "idle", state: "available")
+      start_met()
+      eventually(fn -> Oban.Met.latest(@oban, :full_count) != %{} end)
+
+      Oban.Met.Recorder.store(
+        Oban.Registry.via(@oban, Oban.Met.Recorder),
+        :full_count,
+        Oban.Met.Values.Gauge.new(3),
+        %{"node" => "old@leader", "queue" => "idle", "state" => "available"},
+        time: System.system_time(:second) - 4
+      )
+
+      assert %{rows: [%{available: 3}]} = oban(session, "queues", %{queue: "idle"})
+    end
+
     test "falls back to the query while Met has no counts yet", %{session: session} do
       insert_job(queue: "idle", state: "available")
 
@@ -256,7 +322,15 @@ defmodule Phantom.Tools.RuntimeObanTest do
     test "lists jobs executing past the threshold, longest first, with who holds them",
          %{session: session} do
       gone = insert_job(state: "executing", attempted_at: ago(7200), attempted_by: ["gone@host"])
-      ours = insert_job(state: "executing", attempted_at: ago(3600), attempted_by: [@oban_node])
+
+      ours =
+        insert_job(
+          state: "executing",
+          queue: "idle",
+          attempted_at: ago(3600),
+          attempted_by: [@oban_node]
+        )
+
       insert_job(state: "executing", attempted_at: ago(5), attempted_by: [@oban_node])
 
       assert %{rows: [first, second], truncated: false, errors: []} = oban(session, "stuck")
@@ -265,23 +339,73 @@ defmodule Phantom.Tools.RuntimeObanTest do
       assert id == gone.id
       assert first.executing_s in 7200..7210
 
-      # Its node runs Oban, but none of its producers runs the job.
+      # Its queue's producer on its node answers, but doesn't run it.
       assert %{id: id, holder: "orphaned"} = second
       assert id == ours.id
     end
 
     test "tells a job that's still running from an orphan", %{session: session} do
-      {:ok, job} = Oban.insert(@oban, ObanWorkers.Blocking.new(%{}))
-      Oban.Notifier.notify(@oban, :insert, %{queue: "busy"})
-
-      eventually(fn ->
-        %{running: running} = Oban.check_queue(@oban, queue: :busy)
-        job.id in running
-      end)
+      run_blocking(@oban, :busy)
 
       assert %{rows: []} = oban(session, "stuck")
       assert %{rows: [row]} = oban(session, "stuck", %{older_than_s: 0})
       assert %{holder: "running", worker: "Phantom.Test.ObanWorkers.Blocking"} = row
+    end
+
+    test "doesn't call a job orphaned when its queue has no producer to ask", %{session: session} do
+      insert_job(
+        state: "executing",
+        queue: "slow",
+        attempted_at: ago(3600),
+        attempted_by: [@oban_node]
+      )
+
+      assert %{rows: [%{holder: "unknown"}]} = oban(session, "stuck")
+
+      # Nor when Met hears from another queue of its node, but not from its own.
+      start_met()
+
+      Oban.Met.Examiner.store(Oban.Registry.via(@oban, Oban.Met.Examiner), %{
+        "node" => "worker1",
+        "name" => inspect(@oban),
+        "queue" => "other",
+        "uuid" => "w1-other",
+        "running" => []
+      })
+
+      for {queue, holder} <- [{"slow", "unknown"}, {"other", "orphaned"}] do
+        insert_job(
+          state: "executing",
+          queue: queue,
+          worker: "OnWorker1",
+          attempted_at: ago(3600),
+          attempted_by: ["worker1"]
+        )
+
+        assert %{rows: [%{holder: ^holder}]} =
+                 oban(session, "stuck", %{queue: queue, worker: "OnWorker1"})
+      end
+    end
+
+    test "finds a job another instance over the same table runs", %{session: session} do
+      other = Module.concat(@oban, Other)
+
+      start_supervised!(
+        {Oban,
+         name: other,
+         node: @oban_node,
+         repo: ObanRepo,
+         engine: Oban.Engines.Lite,
+         queues: [idle: 1],
+         stage_interval: :infinity,
+         shutdown_grace_period: 10},
+        id: other
+      )
+
+      job = run_blocking(other, :idle)
+      job |> Ecto.Changeset.change(attempted_at: ago(3600)) |> ObanRepo.update!()
+
+      assert %{rows: [%{holder: "running"}]} = oban(session, "stuck")
     end
 
     test "with Met, says when it hears nothing from the job's node", %{session: session} do
@@ -397,6 +521,19 @@ defmodule Phantom.Tools.RuntimeObanTest do
     test "says when every such job is older than the unique period", %{session: session} do
       insert_job(worker: inspect(ObanWorkers.Unique), state: "retryable", inserted_at: ago(900))
       assert %{rows: [%{jobs: 1, conflicts: false}]} = oban(session, "unique")
+    end
+
+    test "doesn't rule a conflict out from the jobs it could count" do
+      for _ <- 1..4,
+          do:
+            insert_job(
+              worker: inspect(ObanWorkers.Unique),
+              state: "retryable",
+              inserted_at: ago(900)
+            )
+
+      assert %{rows: [%{jobs: 3, conflicts: nil}], truncated: true} =
+               CappedRouter |> build_session() |> oban("unique")
     end
   end
 

@@ -804,16 +804,25 @@ defmodule Phantom.Tools.Runtime do
 
   defp oban_collector(show), do: Map.fetch!(@oban_collectors, show)
 
-  # Nodes that share a database each return its jobs.
+  # Nodes that share a database each return its jobs. One job's rows differ
+  # only in who holds it, which the node that took it knows best.
   defp uniq_jobs(result) do
-    rows =
-      Enum.uniq_by(result.rows, fn
-        %{id: id, inserted_at: inserted_at, worker: worker} -> {id, inserted_at, worker}
-        row -> row
-      end)
-
+    best = result.rows |> Enum.group_by(&job_key/1) |> Map.new(&best_holder/1)
+    keys = result.rows |> Enum.map(&job_key/1) |> Enum.uniq()
+    rows = for key <- keys, do: Map.delete(best[key], :taken_here)
     %{result | rows: rows, total: result.total - (length(result.rows) - length(rows))}
   end
+
+  defp job_key(%{id: id, inserted_at: inserted_at, worker: worker}), do: {id, inserted_at, worker}
+  defp job_key(row), do: row
+
+  defp best_holder({key, rows}), do: {key, Enum.min_by(rows, &holder_rank/1)}
+
+  defp holder_rank(%{holder: "running"}), do: 0
+  defp holder_rank(%{taken_here: true}), do: 1
+  defp holder_rank(%{holder: "orphaned"}), do: 2
+  defp holder_rank(%{holder: "node_not_seen"}), do: 3
+  defp holder_rank(_row), do: 4
 
   defp phoenix_order("live_views", 0), do: :memory
   defp phoenix_order("live_views", _window), do: :memory_delta
