@@ -5,7 +5,7 @@ shape of that deployment depends on which MCP protocol versions you serve:
 
 | Client protocol | Sticky session required? | What the LB needs to do |
 |---|---|---|
-| `≤ 2025-11-25` (legacy) | Yes, *or* run `Phantom.Tracker` for cross-node routing | Hash on `mcp-session-id` header, OR enable cross-node session routing via `Phoenix.PubSub` |
+| `≤ 2025-11-25` (legacy) | Yes, *or* connect your nodes with Erlang distribution | Hash on the `mcp-session-id` header, OR plain round-robin across connected nodes |
 | `2026-07-28` (stateless core) | No | Plain round-robin |
 
 You can serve both from the same router; the load balancer just needs to
@@ -33,36 +33,20 @@ connections:
 All connections may provide an `mcp-session-id` header to resume a session.
 
 Resource subscriptions, logging, and list-changed notifications need these
-streams. To support them, Phantom tracks connection pids in your cluster with
-`Phoenix.Tracker` (`phoenix_pubsub`). Start `Phantom.Tracker` and pass your
-PubSub to `Phantom.Plug`:
+streams. Phantom tracks them with [Group](https://hex.pm/packages/group),
+which Phantom's application starts, so there is nothing to add to your
+supervision tree and no option to pass to `Phantom.Plug`.
 
-```elixir
-# Add to your application supervision tree:
-{Phoenix.PubSub, name: MyApp.PubSub},
-{Phantom.Tracker, [name: Phantom.Tracker, pubsub_server: MyApp.PubSub]},
-```
+Group shares what it tracks across nodes connected with Erlang distribution,
+such as with `dns_cluster`, which `mix phx.new` sets up, or `libcluster`.
+Nodes joined only through a `Phoenix.PubSub` adapter, such as Redis, don't
+share streams: route their legacy clients with
+[sticky sessions](#sticky-sessions-for-legacy-clients).
 
-<!-- tabs-open -->
-
-### Phoenix
-
-```elixir
-forward "/", Phantom.Plug,
-  router: MyApp.MCP.Router,
-  pubsub: MyApp.PubSub
-```
-
-### Plug.Router
-
-```elixir
-forward "/mcp", to: Phantom.Plug, init_opts: [
-  router: MyApp.MCP.Router,
-  pubsub: MyApp.PubSub
-]
-```
-
-<!-- tabs-close -->
+Before 0.10, this needed a `Phantom.Tracker` child and `pubsub:` on
+`Phantom.Plug`. Both still work but log a deprecation warning, and Phantom
+0.11 removes them. Keep `Phoenix.PubSub` if your app or
+[A2A agents](a2a.md) use it.
 
 **Not yet supported** is resuming broken connections with missed messages
 with the `last-event-id` header.
@@ -94,9 +78,10 @@ backend phantom_mcp
 ```
 
 **If you can't configure header-based hashing** (cloud load balancers without
-L7 hashing, for example), run `Phantom.Tracker` and `Phoenix.PubSub` as in
-[Persistent streams](#persistent-streams). Any node can then route
-session-bound traffic to the owning node internally.
+L7 hashing, for example), connect your nodes with Erlang distribution as in
+[Persistent streams](#persistent-streams). Any node can then serve a
+session's requests, and Phantom delivers what belongs on the session's stream
+to the node that holds it.
 
 ### Stateless clients need no configuration
 
