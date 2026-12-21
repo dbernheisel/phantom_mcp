@@ -5,7 +5,7 @@ defmodule Phantom.Tools.RuntimeTest do
 
   @runtime_tools ~w[runtime_memory runtime_processes runtime_process runtime_ets
                     runtime_ports runtime_supervisors runtime_trace runtime_call_latency
-                    runtime_eval]a
+                    runtime_errors runtime_eval]a
 
   defmodule Router do
     use Phantom.Router, name: "Runtime", vsn: "1.0"
