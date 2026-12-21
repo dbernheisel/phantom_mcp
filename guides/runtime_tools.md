@@ -257,8 +257,8 @@ listens on a node.
 
 `runtime_oban` shows one view of an Oban instance at a time, and changes
 nothing: it can't retry, cancel or pause. Name the instance when it isn't the
-default `Oban`: `mount_runtime_tools oban: MyApp.Oban`. It needs Oban 2.19 or
-later.
+default `Oban`: `mount_runtime_tools oban: MyApp.Oban`. It's mounted only when
+your application depends on Oban, 2.19 or later, even if `:only` names it.
 
 - `queues`: each queue's jobs by state, how long its oldest available job has
   waited, and its producers: their node, whether they're paused or shutting

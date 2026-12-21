@@ -145,16 +145,11 @@ defmodule Smoke.AsDependencyTest do
     assert note =~ "No Ecto SQL repo is running"
   end
 
-  test "runtime_oban says Oban isn't loaded" do
-    Phantom.Test.start(router: Smoke.Router)
-    session = Phantom.Test.build_session(Smoke.Router)
+  test "runtime_oban isn't mounted without Oban and Ecto, even when named" do
+    assert Smoke.Router.__phantom__(:info).tools |> Enum.map(& &1.name) |> Enum.sort() ==
+             ~w[echo runtime_phoenix runtime_telemetry]
 
-    for show <- ~w[queues stuck retrying discarded scheduled unique] do
-      assert %{structuredContent: %{rows: [], errors: [], notes: [note]}} =
-               Phantom.Test.call_tool(session, :runtime_oban, %{show: show})
-
-      assert note =~ "Oban isn't loaded"
-    end
+    refute function_exported?(Smoke.Router, :runtime_oban, 2)
   end
 
   defp post_json(body, session_id \\ nil) do

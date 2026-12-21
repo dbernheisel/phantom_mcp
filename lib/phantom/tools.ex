@@ -49,7 +49,7 @@ defmodule Phantom.Tools do
               "It has #{inspect(Keyword.keys(declarations))}"
     end
 
-    for {name, tool_opts} <- tools do
+    for {name, tool_opts} <- tools, available?(name) do
       quote do
         unquote(Keyword.fetch!(declarations, name))
 
@@ -59,6 +59,13 @@ defmodule Phantom.Tools do
       end
     end
   end
+
+  # Checked when the router compiles. A tool named in `:only` is left out too,
+  # so a router can name it whatever the application depends on.
+  defp available?(:runtime_oban),
+    do: Code.ensure_loaded?(Oban) and Code.ensure_loaded?(Phantom.Tools.Runtime.ObanQuery)
+
+  defp available?(_name), do: true
 
   defp mount_name(Phantom.Tools.Runtime), do: "mount_runtime_tools"
   defp mount_name(Phantom.Tools.Dev), do: "mount_dev_tools"
