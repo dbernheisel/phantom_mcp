@@ -3,8 +3,9 @@ defmodule Phantom.Tools.Runtime do
   Tools that let an agent look inside your running application: memory,
   processes, ETS tables, ports, supervision trees, database connection
   pools, short traces, recent errors, a Phoenix application's endpoints,
-  routes, LiveViews, channels and PubSub topics, and code evaluation. Mount
-  them in your router with `Phantom.Router.mount_runtime_tools/1`:
+  routes, LiveViews, channels and PubSub topics, timings from telemetry, and
+  code evaluation. Mount them in your router with
+  `Phantom.Router.mount_runtime_tools/1`:
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes]
 
@@ -39,8 +40,11 @@ defmodule Phantom.Tools.Runtime do
   - `:max_window_ms` - the longest `window_ms` a call may ask for. Default
     `10_000`.
   - `:max_events` - trace events collected at most by `runtime_trace` and
-    `runtime_call_latency`, and errors kept at most by `runtime_errors` while
-    it listens. Default `10_000`.
+    `runtime_call_latency`, errors kept at most by `runtime_errors` while it
+    listens, and telemetry events timed at most by `runtime_telemetry`.
+    Default `10_000`.
+  - `:max_names` - routes, callbacks, tables, workers and hosts that
+    `runtime_telemetry` tells apart at most per node. Default `1_000`.
   - `:endpoint` - for `runtime_eval`, the Phoenix endpoint whose code
     reloader recompiles changed code before the code runs. Default: the
     endpoint serving the request.
@@ -62,6 +66,7 @@ defmodule Phantom.Tools.Runtime do
   alias Phantom.Tools.Runtime.Collect
   alias Phantom.Tools.Runtime.ErrorBuffer
   alias Phantom.Tools.Runtime.PhoenixCollect
+  alias Phantom.Tools.Runtime.TelemetryCollect
   alias Phantom.Tools.Runtime.Trace
 
   @defaults [
@@ -71,6 +76,7 @@ defmodule Phantom.Tools.Runtime do
     timeout: 5_000,
     max_window_ms: 10_000,
     max_events: 10_000,
+    max_names: 1_000,
     max_assigns: 3
   ]
 
@@ -78,6 +84,9 @@ defmodule Phantom.Tools.Runtime do
 
   # How long runtime_errors listens on a node without an ErrorBuffer.
   @listen_ms 1_000
+
+  # How long runtime_telemetry listens when the call doesn't say.
+  @telemetry_ms 5_000
 
   ## Tools
 
@@ -276,6 +285,26 @@ defmodule Phantom.Tools.Runtime do
     args
     |> on_nodes(opts, {PhoenixCollect, phoenix_collector(show)}, [collect_opts], window)
     |> sort(phoenix_order(show, window))
+    |> reply(session, opts, notes)
+  end
+
+  @doc "How long requests, LiveView callbacks, channel messages, queries, jobs and HTTP calls took over a window."
+  def runtime_telemetry(args, session, opts \\ []) do
+    opts = merge(opts, args)
+    default_window = min(@telemetry_ms, opts[:max_window_ms])
+    {window, notes} = window(Map.put_new(args, "window_ms", default_window), opts)
+
+    collect_opts = %{
+      show: args["show"],
+      window_ms: window,
+      max_events: opts[:max_events],
+      max_names: opts[:max_names],
+      limit: limit(args, opts)
+    }
+
+    args
+    |> on_nodes(opts, {TelemetryCollect, :telemetry}, [collect_opts], window)
+    |> sort(:p95_us)
     |> reply(session, opts, notes)
   end
 
@@ -618,6 +647,32 @@ defmodule Phantom.Tools.Runtime do
 
             unquote(limit)
             unquote(window)
+            unquote(nodes)
+          end
+        end,
+      runtime_telemetry:
+        quote do
+          tool :runtime_telemetry,
+            description: """
+            Listens to the application's telemetry for a short window and times what \
+            finished in it, slowest p95 first: Phoenix requests by route, LiveView \
+            callbacks, channel messages, Ecto queries by table with the wait for a \
+            pool connection (queue_*), Oban jobs with their time in the queue, and \
+            Finch, Req and Tesla calls by host. Each row has its count, errors, p50, \
+            p95 and max. Never params, SQL, job arguments or paths. IDs and tokens in \
+            client event names are masked as *. One at a time per node.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :show, :string,
+              enum: ~w[requests live_view channels ecto oban http],
+              description: "Listen to this section only. Default all of them."
+
+            field :window_ms, :integer,
+              minimum: 1,
+              description: "How long to listen, in milliseconds. Default 5000."
+
+            unquote(limit)
             unquote(nodes)
           end
         end,

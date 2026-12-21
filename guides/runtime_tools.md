@@ -7,8 +7,8 @@ call them.
 
 - `Phantom.Tools.Runtime` reads the running system: memory, processes, ETS
   tables, ports, supervision trees, database connection pools, short traces,
-  recent errors and a Phoenix application's endpoints, routes, LiveViews,
-  channels and PubSub topics, and evaluates code.
+  recent errors, timings from telemetry and a Phoenix application's endpoints,
+  routes, LiveViews, channels and PubSub topics, and evaluates code.
   Its read-only tools are safe to mount in production behind your own
   authorization.
 - `Phantom.Tools.Dev` helps while you build: docs and source locations for any
@@ -28,6 +28,7 @@ call them.
 | `runtime_call_latency` | one GenServer over a short window: each message's mailbox wait and handling time, its callers, how busy it was |
 | `runtime_errors` | errors logged, grouped by who failed and why, with the latest crash's stacktrace |
 | `runtime_phoenix` | a Phoenix application's endpoints, unreachable routes, LiveViews by view, channels by module, or PubSub subscribers by topic |
+| `runtime_telemetry` | over a short window, the time taken by requests, LiveView callbacks, channel messages, Ecto queries, Oban jobs and HTTP calls, slowest first |
 | `runtime_eval` | evaluates Elixir code on the node, after reloading changed code |
 | `get_docs` | docs for a module or function |
 | `get_source_location` | the file and line of a module or function, or a dependency's folder |
@@ -102,7 +103,8 @@ defmodule MyApp.MCP.Router do
 
   @runtime_tools ~w[runtime_memory runtime_processes runtime_process runtime_ets
                     runtime_ports runtime_supervisors runtime_call_latency
-                    runtime_errors runtime_phoenix runtime_db_pool]
+                    runtime_errors runtime_phoenix runtime_db_pool
+                    runtime_telemetry]
 
   mount_runtime_tools only: [
                         :runtime_memory,
@@ -114,7 +116,8 @@ defmodule MyApp.MCP.Router do
                         :runtime_call_latency,
                         :runtime_errors,
                         :runtime_phoenix,
-                        :runtime_db_pool
+                        :runtime_db_pool,
+                        :runtime_telemetry
                       ]
 
   # ... your other tools
@@ -211,6 +214,41 @@ kept the same checkout throughout in `held_ms_at_least`. It never reads the
 connections' state. These internals
 are DBConnection 2.x's; a future version may change them, and the tool would
 then find no pools.
+
+`runtime_telemetry` is read-only. It attaches `:telemetry` handlers for
+`window_ms` (five seconds by default) and always detaches them, at the latest
+when the window ends, also when the call fails or is cancelled. Each row has a `count`, how many ended in `errors`,
+and the p50, p95 and max in microseconds, with the slowest p95 first. Rows by
+`section`, one of which `show` can pick:
+
+- `requests`: Phoenix requests by method and route, such as
+  `GET /users/:id`. A request forwarded to another Phoenix router counts for
+  both routes.
+- `live_view`: each LiveView's `mount`, `handle_params`, `handle_event` and
+  `render`, and each LiveComponent's `update` and `handle_event`.
+- `channels`: joins and incoming messages by channel module and event.
+- `ecto`: queries by repo and table, with the wait for a pool connection in
+  `queue_p50_us`, `queue_p95_us` and `queue_max_us`. The time taken includes
+  that wait. A query without a table, such as raw SQL, shows as `(no table)`,
+  and one with its own `:telemetry_event` isn't seen.
+- `oban`: jobs by worker and queue, with their time waiting in the queue in
+  the same `queue_*` fields, apart from the time taken.
+- `http`: calls through Finch, and so Req, and through Tesla's
+  `Tesla.Middleware.Telemetry`, by method and host. A Tesla call that Finch
+  makes counts twice.
+
+It sees only what finishes during the window, so an empty section means that
+nothing did, or that the library isn't there. It never keeps params, SQL, job
+arguments, or a request's path or query. The client names LiveView and
+channel events, so IDs and tokens in those are masked as in
+`Phantom.Tools.Runtime.mask_topic/1`.
+
+Its handlers run in the process that emitted each event, a request's own for
+example, and add a few microseconds: they write one small row to an ETS table,
+and the timings are worked out after the window. After `:max_events` (10,000
+by default) it stops early and says how far it got. Names after the first
+1,000 (`:max_names`) count together as `(other)`. Only one call at a time
+listens on a node.
 
 `runtime_trace` is read-only too, but it turns on tracing for up to its
 window, one trace at a time per node. Tracing every send or call costs the

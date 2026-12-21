@@ -25,7 +25,7 @@ defmodule Smoke.Router do
 
   def note(%{"id" => id}, session), do: {:reply, Phantom.Resource.text("note #{id}"), session}
 
-  mount_runtime_tools only: [:runtime_phoenix]
+  mount_runtime_tools only: [:runtime_phoenix, :runtime_telemetry]
 end
 
 defmodule Smoke.Endpoint do
@@ -130,6 +130,19 @@ defmodule Smoke.AsDependencyTest do
 
       assert note =~ "isn't loaded"
     end
+  end
+
+  test "runtime_telemetry listens without the libraries it knows" do
+    Phantom.Test.start(router: Smoke.Router)
+    session = Phantom.Test.build_session(Smoke.Router)
+
+    assert %{structuredContent: %{rows: [], errors: [], notes: []}} =
+             Phantom.Test.call_tool(session, :runtime_telemetry, %{window_ms: 10})
+
+    assert %{structuredContent: %{rows: [], errors: [], notes: [note]}} =
+             Phantom.Test.call_tool(session, :runtime_telemetry, %{show: "ecto", window_ms: 10})
+
+    assert note =~ "No Ecto SQL repo is running"
   end
 
   defp post_json(body, session_id \\ nil) do
