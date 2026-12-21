@@ -34,8 +34,14 @@ defmodule Phantom.Tools.Runtime do
     `10_000`.
   - `:max_events` - trace events collected at most by `runtime_trace` and
     `runtime_call_latency`. Default `10_000`.
+  - `:endpoint` - for `runtime_eval`, the Phoenix endpoint whose code
+    reloader recompiles changed code before the code runs. Default: the
+    endpoint serving the request.
   """
 
+  @compile {:no_warn_undefined, Phoenix.CodeReloader}
+
+  alias Phantom.Tools.Dev.LogBuffer
   alias Phantom.Tools.Runtime.Collect
   alias Phantom.Tools.Runtime.Trace
 
@@ -189,30 +195,19 @@ defmodule Phantom.Tools.Runtime do
     end
   end
 
-  @doc "Evaluates Elixir code on this node and returns the result and its output."
+  @doc """
+  Evaluates Elixir code on this node and returns the result and its output.
+  When the endpoint has a code reloader, changed code is recompiled first.
+  """
   def runtime_eval(%{"code" => code}, session, opts \\ []) do
     timeout = Keyword.get(opts, :timeout, @eval_timeout)
-    parent = self()
-    ref = make_ref()
-    pid = spawn_link(fn -> send(parent, {ref, evaluate(code)}) end)
 
-    receive do
-      {^ref, {:ok, result, output}} ->
-        {:reply, Phantom.Tool.structured(%{result: result, output: output}), session}
+    case reload(opts[:endpoint] || session.endpoint) do
+      :ok ->
+        {:reply, evaluate(code, timeout), session}
 
-      {^ref, {:error, message, output}} ->
-        {:reply, Phantom.Tool.error(Enum.join([output, message], "")), session}
-    after
-      timeout ->
-        Process.unlink(pid)
-        monitor = Process.monitor(pid)
-        Process.exit(pid, :kill)
-
-        receive do
-          {:DOWN, ^monitor, :process, _, _} -> :ok
-        end
-
-        {:reply, Phantom.Tool.error("The code timed out after #{timeout} ms and was stopped."),
+      {:error, output} ->
+        {:reply, Phantom.Tool.error("The code didn't compile, so nothing ran.\n\n" <> output),
          session}
     end
   end
@@ -688,6 +683,61 @@ defmodule Phantom.Tools.Runtime do
   end
 
   ## Eval
+
+  defp reload(nil), do: :ok
+
+  defp reload(endpoint) do
+    if endpoint.config(:code_reloader), do: Phoenix.CodeReloader.reload(endpoint), else: :ok
+  end
+
+  # Monitored rather than linked, so the code can crash or kill its own
+  # process without taking the caller down.
+  defp evaluate(code, timeout) do
+    parent = self()
+
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        send(parent, {self(), LogBuffer.unbuffered(fn -> evaluate(code) end)})
+      end)
+
+    stop_with_caller(pid, parent)
+
+    receive do
+      {^pid, {:ok, result, output}} ->
+        Process.demonitor(monitor, [:flush])
+        Phantom.Tool.structured(%{result: result, output: output})
+
+      {^pid, {:error, message, output}} ->
+        Process.demonitor(monitor, [:flush])
+        Phantom.Tool.error(output <> message)
+
+      {:DOWN, ^monitor, :process, ^pid, reason} ->
+        Phantom.Tool.error("The code's process exited: " <> Exception.format_exit(reason))
+    after
+      timeout ->
+        Process.exit(pid, :kill)
+
+        receive do
+          {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+        end
+
+        Phantom.Tool.error("The code timed out after #{timeout} ms and was stopped.")
+    end
+  end
+
+  # Without a link, the evaluation would outlive a caller that exits first,
+  # such as when the client cancels the request.
+  defp stop_with_caller(pid, caller) do
+    spawn(fn ->
+      caller_monitor = Process.monitor(caller)
+      evaluation_monitor = Process.monitor(pid)
+
+      receive do
+        {:DOWN, ^caller_monitor, :process, _, _} -> Process.exit(pid, :kill)
+        {:DOWN, ^evaluation_monitor, :process, _, _} -> :ok
+      end
+    end)
+  end
 
   defp evaluate(code) do
     {:ok, io} = StringIO.open("")

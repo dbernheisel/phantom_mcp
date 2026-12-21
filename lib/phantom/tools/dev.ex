@@ -11,7 +11,8 @@ defmodule Phantom.Tools.Dev do
 
   `get_logs` needs `Phantom.Tools.Dev.LogBuffer` in your supervision tree.
   `execute_sql` runs through the repo you pass as an option, or else the one
-  the call names; Phantom doesn't depend on Ecto.
+  the call names, or else the first of the Phoenix app's `:ecto_repos`;
+  Phantom doesn't depend on Ecto.
 
   See the [Runtime Tools](runtime_tools.md) guide.
 
@@ -20,7 +21,10 @@ defmodule Phantom.Tools.Dev do
   - `:repo` - for `execute_sql`, the Ecto repo to use, or a list of them.
     With a list, the call picks one by name and gets the first if it names
     none. When it's set, the call can't name a repo it doesn't list. Without
-    it, the call names any loaded repo.
+    it, the call names any loaded repo, or names none and gets the first of
+    the `:ecto_repos` of the Phoenix endpoint's app.
+  - `:endpoint` - for `execute_sql`, the Phoenix endpoint whose app's
+    `:ecto_repos` it falls back to. Default: the endpoint serving the request.
   - `:max_rows` - for `execute_sql`, rows returned at most. Default `100`.
   - `:buffer` - for `get_logs`, the name of the `Phantom.Tools.Dev.LogBuffer`.
   """
@@ -43,8 +47,24 @@ defmodule Phantom.Tools.Dev do
     end
   end
 
-  @doc "The file and line where a module or function is defined."
-  def get_source_location(%{"reference" => reference}, session, _opts \\ []) do
+  @doc """
+  The file and line where a module or function is defined, or with
+  `dep:name`, the folder of a dependency.
+  """
+  def get_source_location(args, session, opts \\ [])
+
+  def get_source_location(%{"reference" => "dep:" <> name}, session, _opts) do
+    case dependency_folder(name) do
+      {:ok, folder} ->
+        location = %{file: folder, line: nil, function: nil}
+        {:reply, Phantom.Tool.structured(%{locations: [location]}), session}
+
+      {:error, message} ->
+        error(message, session)
+    end
+  end
+
+  def get_source_location(%{"reference" => reference}, session, _opts) do
     with {:ok, module, function, arity} <- parse_reference(reference),
          {:ok, locations} <- locations(module, function, arity) do
       case locations do
@@ -60,23 +80,19 @@ defmodule Phantom.Tools.Dev do
   def get_logs(args, session, opts \\ []) do
     buffer = Keyword.get(opts, :buffer, LogBuffer)
 
-    case LogBuffer.lines(buffer) do
-      {:ok, lines} ->
-        lines =
-          lines
-          |> Enum.filter(&level?(&1.level, args["level"]))
-          |> Enum.filter(&grep?(&1.message, args["grep"]))
-          |> Enum.take(-(args["tail"] || 50))
-          |> Enum.map(&log_line/1)
+    with {:ok, regex} <- compile_regex(args["regex"]),
+         {:ok, lines} <- buffered_lines(buffer) do
+      lines =
+        lines
+        |> Enum.filter(&level?(&1.level, args["level"]))
+        |> Enum.filter(&grep?(&1.message, args["grep"]))
+        |> Enum.filter(&regex?(&1.message, regex))
+        |> Enum.take(-(args["tail"] || 50))
+        |> Enum.map(&log_line/1)
 
-        {:reply, Phantom.Tool.structured(%{lines: lines}), session}
-
-      :error ->
-        error(
-          "No logs are being kept. Add Phantom.Tools.Dev.LogBuffer to your " <>
-            "application's supervision tree to keep them.",
-          session
-        )
+      {:reply, Phantom.Tool.structured(%{lines: lines}), session}
+    else
+      {:error, message} -> error(message, session)
     end
   end
 
@@ -84,8 +100,11 @@ defmodule Phantom.Tools.Dev do
   def execute_sql(%{"query" => query} = args, session, opts \\ []) do
     max_rows = Keyword.get(opts, :max_rows, 100)
 
-    with {:ok, repo} <- repo(opts[:repo], args["repo"]),
-         {:ok, result} <- query(repo, query, args["arguments"] || []) do
+    endpoint = opts[:endpoint] || session.endpoint
+
+    with {:ok, repo} <- repo(opts[:repo], args["repo"], endpoint),
+         {:ok, result} <-
+           LogBuffer.unbuffered(fn -> query(repo, query, args["arguments"] || []) end) do
       rows = result.rows || []
 
       content = %{
@@ -134,7 +153,8 @@ defmodule Phantom.Tools.Dev do
             The file and line where a module or function is defined, in this \
             application or any of its dependencies. Takes a reference such as \
             MyApp.Accounts or MyApp.Accounts.get_user/1. Use it instead of searching \
-            for a definition.\
+            for a definition. For the folder of a dependency, pass dep: and its \
+            name, such as dep:plug.\
             """,
             read_only: true,
             output_schema: %{
@@ -155,7 +175,10 @@ defmodule Phantom.Tools.Dev do
                 }
               }
             } do
-            unquote(reference)
+            field :reference, :string,
+              required: true,
+              description:
+                "A module, Module.function, Module.function/arity, or dep:name for a dependency."
           end
         end,
       get_logs:
@@ -191,6 +214,9 @@ defmodule Phantom.Tools.Dev do
 
             field :grep, :string, description: "Only lines containing this text, ignoring case."
 
+            field :regex, :string,
+              description: "Only lines matching this regular expression, ignoring case."
+
             field :tail, :integer,
               minimum: 1,
               description: "The newest lines to return at most. Default 50."
@@ -202,7 +228,9 @@ defmodule Phantom.Tools.Dev do
             description: """
             Runs a SQL query through the application's Ecto repo and returns the \
             columns and rows. Pass values as arguments ($1, $2... or ?, depending on \
-            the database) rather than in the query. It can change data.\
+            the database) rather than in the query. It can change data. Values come \
+            back as the database driver returns them: a UUID is 16 raw bytes, so cast \
+            it in the query, such as id::text in PostgreSQL or BIN_TO_UUID(id) in MySQL.\
             """,
             read_only: false,
             destructive: true,
@@ -215,7 +243,7 @@ defmodule Phantom.Tools.Dev do
                 repo: %{
                   type: "string",
                   description:
-                    "The Ecto repo module to use, such as MyApp.Repo, when the app has more than one."
+                    "The Ecto repo module to use, such as MyApp.Repo. Without it, the app's first repo."
                 }
               }
             },
@@ -275,6 +303,24 @@ defmodule Phantom.Tools.Dev do
       {:module, module} -> {:ok, module}
       {:error, _} -> {:error, "No module #{reference} is loaded."}
     end
+  end
+
+  ## Dependencies
+
+  defp dependency_folder(name) do
+    with {:ok, deps} <- mix_deps(),
+         {_app, folder} <- Enum.find(deps, fn {app, _folder} -> Atom.to_string(app) == name end) do
+      {:ok, folder}
+    else
+      nil -> {:error, "No dependency #{name} in this project."}
+      {:error, _message} = error -> error
+    end
+  end
+
+  defp mix_deps do
+    if Code.ensure_loaded?(Mix.Project) and Mix.Project.get(),
+      do: {:ok, Mix.Project.deps_paths()},
+      else: {:error, "Finding a dependency needs Mix, which this node doesn't run."}
   end
 
   ## Docs
@@ -413,6 +459,26 @@ defmodule Phantom.Tools.Dev do
   defp grep?(_message, nil), do: true
   defp grep?(message, text), do: String.contains?(String.downcase(message), String.downcase(text))
 
+  defp regex?(_message, nil), do: true
+  defp regex?(message, regex), do: Regex.match?(regex, message)
+
+  defp compile_regex(nil), do: {:ok, nil}
+
+  defp compile_regex(source) do
+    case Regex.compile(source, "iu") do
+      {:ok, regex} -> {:ok, regex}
+      {:error, {reason, at}} -> {:error, "The regex #{source} is invalid: #{reason} at #{at}."}
+    end
+  end
+
+  defp buffered_lines(buffer) do
+    with :error <- LogBuffer.lines(buffer) do
+      {:error,
+       "No logs are being kept. Add Phantom.Tools.Dev.LogBuffer to your " <>
+         "application's supervision tree to keep them."}
+    end
+  end
+
   defp log_line(line) do
     %{
       time: line.time |> DateTime.from_unix!(:microsecond) |> DateTime.to_iso8601(),
@@ -423,6 +489,20 @@ defmodule Phantom.Tools.Dev do
   end
 
   ## SQL
+
+  defp repo(nil, nil, endpoint) do
+    case phoenix_repos(endpoint) do
+      [repo | _] -> {:ok, repo}
+      [] -> repo(nil, nil)
+    end
+  end
+
+  defp repo(repos, name, _endpoint), do: repo(repos, name)
+
+  defp phoenix_repos(nil), do: []
+
+  defp phoenix_repos(endpoint),
+    do: Application.get_env(endpoint.config(:otp_app), :ecto_repos, [])
 
   defp repo(nil, nil),
     do: {:error, "Name the Ecto repo to use, such as MyApp.Repo, in the repo argument."}

@@ -24,6 +24,20 @@ defmodule Phantom.Tools.DevTest do
     def query(_sql, _params, _opts), do: {:ok, %{columns: ["other"], rows: [], num_rows: 0}}
   end
 
+  defmodule LoggingRepo do
+    require Logger
+
+    def query(sql, _params, _opts) do
+      Logger.error("LoggingRepo ran #{sql}")
+      {:ok, %{columns: [], rows: [], num_rows: 0}}
+    end
+  end
+
+  # Stands in for a Phoenix endpoint whose app configures its Ecto repos.
+  defmodule ReposEndpoint do
+    def config(:otp_app), do: :phantom_dev_test
+  end
+
   defmodule MultiRepoRouter do
     use Phantom.Router, name: "DevRepos", vsn: "1.0"
 
@@ -117,6 +131,22 @@ defmodule Phantom.Tools.DevTest do
       assert file |> File.read!() |> String.split("\n") |> Enum.at(line - 1) =~
                "def register(router)"
     end
+
+    test "finds a dependency's folder", %{session: session} do
+      assert %{locations: [%{file: folder}]} =
+               session
+               |> call_tool(:get_source_location, %{reference: "dep:plug"})
+               |> structured()
+
+      assert Path.basename(folder) == "plug"
+      assert File.exists?(Path.join(folder, "lib/plug/conn.ex"))
+    end
+
+    test "an unknown dependency is a tool error", %{session: session} do
+      session
+      |> call_tool(:get_source_location, %{reference: "dep:no_such_dep_anywhere"})
+      |> assert_tool_error(~r/no_such_dep_anywhere/)
+    end
   end
 
   describe "get_logs" do
@@ -149,6 +179,48 @@ defmodule Phantom.Tools.DevTest do
 
       assert %{lines: [%{level: "error"}]} =
                logs(%{grep: marker, level: "error"}, test)
+    end
+
+    test "filters by regex, ignoring case", %{test: test} do
+      marker = "marker #{inspect(test)}"
+      Logger.error("#{marker} a1")
+      Logger.error("#{marker} b2")
+
+      assert %{lines: [%{message: message}]} = logs(%{grep: marker, regex: "A\\d"}, test)
+      assert message =~ "a1"
+    end
+
+    test "an invalid regex is a tool error", %{test: test} do
+      Dev.get_logs(%{"regex" => "("}, nil, buffer: test)
+      |> elem(1)
+      |> assert_tool_error(~r/regex/i)
+    end
+
+    test "leaves out what Phantom logs", %{test: test} do
+      marker = "marker #{inspect(test)}"
+      Phantom.Deprecation.pubsub(marker, :some_pubsub)
+      Logger.error("#{marker} kept")
+
+      assert %{lines: [%{message: message}]} = logs(%{grep: marker}, test)
+      assert message =~ "kept"
+    end
+
+    test "leaves out what a built-in tool logs while it runs", %{session: session, test: test} do
+      marker = "marker #{inspect(test)}"
+
+      session
+      |> call_tool(:execute_sql, %{query: marker, repo: inspect(LoggingRepo)})
+      |> structured()
+
+      Phantom.Tools.Runtime.runtime_eval(
+        %{"code" => ~s|require Logger; Logger.error("#{marker} eval")|},
+        session
+      )
+
+      Logger.error("#{marker} kept")
+
+      assert %{lines: [%{message: message}]} = logs(%{grep: marker}, test)
+      assert message =~ "kept"
     end
 
     test "keeps no more than its cap", %{test: test} do
@@ -211,6 +283,21 @@ defmodule Phantom.Tools.DevTest do
       |> build_session()
       |> call_tool(:execute_sql, %{query: "SELECT 1", repo: "MyApp.SecretRepo"})
       |> assert_tool_error(~r/MyApp.SecretRepo isn't one of/)
+    end
+
+    test "without a repo it uses the first of the Phoenix app's repos", %{session: session} do
+      Application.put_env(:phantom_dev_test, :ecto_repos, [OtherRepo, FakeRepo])
+      on_exit(fn -> Application.delete_env(:phantom_dev_test, :ecto_repos) end)
+
+      assert %{columns: ["other"]} =
+               %{session | endpoint: ReposEndpoint}
+               |> call_tool(:execute_sql, %{query: "SELECT 1"})
+               |> structured()
+    end
+
+    test "tells how to read UUIDs" do
+      tool = Enum.find(Router.__phantom__(:info).tools, &(&1.name == "execute_sql"))
+      assert tool.description =~ "UUID"
     end
 
     test "without a repo it errors cleanly", %{session: session} do

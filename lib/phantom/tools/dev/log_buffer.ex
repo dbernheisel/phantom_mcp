@@ -11,6 +11,8 @@ defmodule Phantom.Tools.Dev.LogBuffer do
 
   It installs a `:logger` handler that writes each line into a fixed number
   of slots, overwriting the oldest, so it never grows past `:max_lines`.
+  It leaves out what Phantom logs and what a built-in tool logs while it
+  runs, such as the queries of `execute_sql`.
 
   Options:
 
@@ -22,6 +24,7 @@ defmodule Phantom.Tools.Dev.LogBuffer do
   use GenServer
 
   @default_max 1_000
+  @unbuffered :phantom_mcp_unbuffered
 
   def start_link(opts \\ []) do
     name = Keyword.get(opts, :name, __MODULE__)
@@ -56,11 +59,29 @@ defmodule Phantom.Tools.Dev.LogBuffer do
 
     :ok =
       :logger.add_handler(name, __MODULE__, %{
-        config: %{table: table, counter: counter, max: max}
+        config: %{table: table, counter: counter, max: max},
+        filters: [phantom: {&__MODULE__.drop_phantom/2, nil}]
       })
 
     {:ok, name}
   end
+
+  @doc false
+  # Runs `fun` so that what it logs stays out of every buffer.
+  def unbuffered(fun) do
+    Logger.metadata([{@unbuffered, true}])
+
+    try do
+      fun.()
+    after
+      Logger.metadata([{@unbuffered, nil}])
+    end
+  end
+
+  @doc false
+  def drop_phantom(%{meta: %{application: :phantom_mcp}}, _extra), do: :stop
+  def drop_phantom(%{meta: %{@unbuffered => true}}, _extra), do: :stop
+  def drop_phantom(_event, _extra), do: :ignore
 
   @impl GenServer
   def terminate(_reason, name) do

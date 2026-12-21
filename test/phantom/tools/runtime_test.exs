@@ -84,6 +84,30 @@ defmodule Phantom.Tools.RuntimeTest do
     def work(n), do: n + 1
   end
 
+  # Stand in for Phoenix endpoints. The code reloader asks an endpoint which
+  # apps to recompile; none, so reloading compiles nothing.
+  defmodule ReloadingEndpoint do
+    def config(:code_reloader), do: true
+    def config(:reloadable_compilers), do: [:elixir]
+
+    def config(:reloadable_apps) do
+      if pid = Process.whereis(Phantom.Tools.RuntimeTest.ReloadWatcher), do: send(pid, :reloaded)
+      []
+    end
+  end
+
+  defmodule NotReloadingEndpoint do
+    def config(:code_reloader), do: false
+  end
+
+  defmodule ReloadRouter do
+    use Phantom.Router, name: "RuntimeReload", vsn: "1.0"
+
+    mount_runtime_tools only: [:runtime_eval],
+                        endpoint: Phantom.Tools.RuntimeTest.ReloadingEndpoint
+  end
+
+  import ExUnit.CaptureIO
   import Phantom.Test
 
   setup do
@@ -772,6 +796,61 @@ defmodule Phantom.Tools.RuntimeTest do
       |> assert_tool_error(~r/timed out/)
 
       refute Process.whereis(name)
+    end
+
+    @tag :capture_log
+    test "a crash in a linked process is a tool error", %{session: session} do
+      session
+      |> call_tool(:runtime_eval, %{
+        code: ~S{Task.async(fn -> raise "linked" end) |> Task.await()}
+      })
+      |> assert_tool_error(~r/linked/)
+    end
+
+    test "stops the evaluation when its caller exits", %{session: session} do
+      test_pid = :erlang.pid_to_list(self())
+
+      code = """
+      send(:erlang.list_to_pid(#{inspect(test_pid)}), {:evaluating, self()})
+      Process.sleep(:infinity)
+      """
+
+      caller = spawn(fn -> Runtime.runtime_eval(%{"code" => code}, session) end)
+      assert_receive {:evaluating, evaluation}, 1_000
+      ref = Process.monitor(evaluation)
+
+      Process.exit(caller, :kill)
+
+      assert_receive {:DOWN, ^ref, :process, ^evaluation, :killed}, 1_000
+    end
+
+    test "killing its own process is a tool error", %{session: session} do
+      session
+      |> call_tool(:runtime_eval, %{code: "Process.exit(self(), :kill)"})
+      |> assert_tool_error(~r/killed/)
+    end
+
+    test "reloads code through the endpoint's code reloader first" do
+      Phantom.Test.start(router: ReloadRouter)
+      Process.register(self(), Phantom.Tools.RuntimeTest.ReloadWatcher)
+
+      # Phoenix warns that this project has no Phoenix.CodeReloader listener.
+      capture_io(:stderr, fn ->
+        assert %{result: "2"} =
+                 ReloadRouter
+                 |> build_session()
+                 |> call_tool(:runtime_eval, %{code: "1 + 1"})
+                 |> structured()
+      end)
+
+      assert_received :reloaded
+    end
+
+    test "doesn't reload when the endpoint has no code reloader", %{session: session} do
+      assert %{result: "2"} =
+               %{session | endpoint: NotReloadingEndpoint}
+               |> call_tool(:runtime_eval, %{code: "1 + 1"})
+               |> structured()
     end
   end
 

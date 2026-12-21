@@ -221,7 +221,8 @@ defmodule Phantom.Plug do
         tracked: true,
         transport_pid: conn.owner,
         pid: self(),
-        router: router
+        router: router,
+        endpoint: conn.private[:phoenix_endpoint]
       )
 
     try do

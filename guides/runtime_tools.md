@@ -23,10 +23,10 @@ call them.
 | `runtime_supervisors` | the applications' supervision trees |
 | `runtime_trace` | who sends to a process, calls per function, or a process's exits, for a short window |
 | `runtime_call_latency` | one GenServer over a short window: each message's mailbox wait and handling time, its callers, how busy it was |
-| `runtime_eval` | evaluates Elixir code on the node |
+| `runtime_eval` | evaluates Elixir code on the node, after reloading changed code |
 | `get_docs` | docs for a module or function |
-| `get_source_location` | the file and line of a module or function |
-| `get_logs` | recent log lines |
+| `get_source_location` | the file and line of a module or function, or a dependency's folder |
+| `get_logs` | recent log lines, without Phantom's own |
 | `execute_sql` | runs SQL through an Ecto repo |
 
 ## Development
@@ -56,7 +56,21 @@ children =
 Each tool brings its description and schemas. With more than one repo, list
 them: `mount_dev_tools repo: [MyApp.Repo, MyApp.AnalyticsRepo]`. A call then
 picks one by name, such as `MyApp.AnalyticsRepo`, and gets the first if it
-names none. Without the `repo:` option, a call can name any loaded repo.
+names none. Without the `repo:` option, a call can name any loaded repo, or
+name none and get the first of your app's `:ecto_repos`, found through the
+Phoenix endpoint serving the request.
+
+When that endpoint reloads code, `runtime_eval` recompiles what changed
+before it runs the code, so an agent that just edited a file calls the new
+version. If the code doesn't compile, the call returns the compiler's output
+and runs nothing. Over stdio there's no endpoint; name one with
+`mount_runtime_tools endpoint: MyAppWeb.Endpoint`, and likewise
+`mount_dev_tools endpoint: ...` for the repos.
+
+`get_source_location` takes `dep:plug` for the folder of a dependency.
+`get_logs` filters by level, text or `regex`, and leaves out what Phantom
+logs and what the built-in tools log while they run, such as the queries of
+`execute_sql`.
 
 Serve the router only on your machine in development, for example with
 `Phantom.Plug`'s default origin checks and your endpoint bound to localhost.
