@@ -1,5 +1,8 @@
 defmodule Phantom.Tools.DevTest do
-  use ExUnit.Case, async: true
+  # Not async: these tests add and remove :logger handlers, and on OTP 27
+  # :logger.get_handler_config/0 (called by capture_log's Logger.flush in other
+  # async modules) raises when a handler goes away while it lists them.
+  use ExUnit.Case, async: false
 
   require Logger
 
