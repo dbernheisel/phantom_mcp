@@ -34,9 +34,9 @@ defmodule Phantom.Tools.Runtime do
 
   - `:max_rows` - rows returned at most. Default `100`.
   - `:max_bytes` - JSON size of the rows returned at most. Default `50_000`.
-  - `:max_collect` - processes, tables, ports or children looked at per node
-    at most, and for `runtime_oban`, jobs counted per state. Default
-    `100_000`.
+  - `:max_collect` - processes, tables, ports and sockets together, or
+    children looked at per node at most, and for `runtime_oban`, jobs counted
+    per state. Default `100_000`.
   - `:timeout` - how long to wait for each node, in milliseconds, on top of
     any `window_ms`. Default `5_000`. For `runtime_eval`, how long the code
     may run. Default `30_000`.
@@ -164,7 +164,7 @@ defmodule Phantom.Tools.Runtime do
     |> reply(session, opts, notes)
   end
 
-  @doc "Ports and sockets with their owner, addresses and I/O counters."
+  @doc "Ports and sockets with their owner, addresses, state, type and I/O counters."
   def runtime_ports(args, session, opts \\ []) do
     opts = merge(opts, args)
     order_by = field(args["order_by"] || "queue_size")
@@ -508,8 +508,9 @@ defmodule Phantom.Tools.Runtime do
         quote do
           tool :runtime_ports,
             description: """
-            Ports and sockets with their owner process, local and peer address, \
-            queue size and I/O byte counters.\
+            Ports, and sockets of both the inet and socket backends, with their \
+            owner process, local and peer address, state, type, module, queue size \
+            (ports only) and I/O byte counters.\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
@@ -518,7 +519,10 @@ defmodule Phantom.Tools.Runtime do
               description: "What to rank by. Default queue_size."
 
             field :name, :string,
-              description: "Only ports whose driver name contains this, such as tcp."
+              description: """
+              Only ports whose driver name, or sockets whose module name, contains \
+              this, such as tcp.\
+              """
 
             unquote(limit)
             unquote(nodes)
@@ -889,7 +893,7 @@ defmodule Phantom.Tools.Runtime do
   defp sort(result, nil), do: result
 
   defp sort(result, field),
-    do: %{result | rows: Enum.sort_by(result.rows, &Map.get(&1, field, 0), :desc)}
+    do: %{result | rows: Enum.sort_by(result.rows, &(Map.get(&1, field) || 0), :desc)}
 
   # An exhausted pool's holders and waiters, each with its stacktrace, can
   # outgrow the byte cap, which would drop the pool's row just when it

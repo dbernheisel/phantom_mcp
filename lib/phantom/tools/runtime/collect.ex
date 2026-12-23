@@ -12,6 +12,9 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   alias Phantom.Tools.Runtime.ErrorBuffer
 
+  # The drivers of the default backend's sockets.
+  @inet_drivers ~w[tcp_inet udp_inet sctp_inet]
+
   # runtime_errors' temporary buffer, while it listens on a node without one.
   @window_buffer Phantom.Tools.Runtime.ErrorBuffer.Window
 
@@ -119,7 +122,8 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   def ports(opts) do
     low_priority()
-    {ports, notes} = cap(Port.list(), opts.max_collect, "ports")
+    ports = Port.list() ++ :socket.which_sockets()
+    {ports, notes} = cap(ports, opts.max_collect, "ports and sockets")
 
     ports
     |> Enum.flat_map(&port_row/1)
@@ -336,14 +340,16 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   ## Ports
 
-  defp port_row(port) do
+  defp port_row(port) when is_port(port) do
     with [_ | _] = info <- Port.info(port),
          {:queue_size, queue_size} <- Port.info(port, :queue_size) do
-      [
+      name = to_string(info[:name])
+
+      row =
         %{
           node: node(),
           port: port,
-          name: to_string(info[:name]),
+          name: name,
           owner: info[:connected],
           os_pid: if(is_integer(info[:os_pid]), do: info[:os_pid]),
           input: info[:input],
@@ -352,12 +358,76 @@ defmodule Phantom.Tools.Runtime.Collect do
           local_address: address(:inet.sockname(port)),
           peer_address: address(:inet.peername(port))
         }
+
+      [Map.merge(row, inet_socket(port, name))]
+    else
+      _ -> []
+    end
+  end
+
+  # A socket of the `socket` backend isn't a port. Its metadata comes from the
+  # socket itself: :gen_tcp_socket.info/1 would ask the process that wraps it,
+  # and wait forever on a stuck one.
+  defp port_row(socket) do
+    with {:ok, meta} <- :socket.getopt(socket, {:otp, :meta}),
+         %{owner: pid} = info when is_pid(pid) <- :socket.info(socket) do
+      module = socket_module(meta, info.type)
+
+      [
+        %{
+          node: node(),
+          port: nil,
+          name: to_string(module),
+          state: Enum.uniq(info.rstates ++ info.wstates),
+          type: info.type,
+          module: module,
+          owner: socket_owner(module, pid),
+          os_pid: nil,
+          input: info.counters.read_byte,
+          output: info.counters.write_byte,
+          queue_size: nil,
+          local_address: address(:socket.sockname(socket)),
+          peer_address: address(:socket.peername(socket))
+        }
       ]
     else
       _ -> []
     end
   end
 
+  # Only :gen_tcp and :gen_udp set a socket's meta.
+  defp socket_module(%{}, :stream), do: :gen_tcp_socket
+  defp socket_module(%{}, :dgram), do: :gen_udp_socket
+  defp socket_module(_meta, _type), do: :socket
+
+  # :gen_tcp and :gen_udp wrap a socket in a process, which monitors only the
+  # socket's owner.
+  defp socket_owner(:socket, pid), do: pid
+
+  defp socket_owner(_module, wrapper) do
+    case Process.info(wrapper, :monitors) do
+      {:monitors, [process: owner]} -> owner
+      _ -> wrapper
+    end
+  end
+
+  defp inet_socket(port, name) when name in @inet_drivers do
+    type = with {_family, type} <- ok_or_nil(:prim_inet.gettype(port)), do: type
+
+    %{
+      state: ok_or_nil(:prim_inet.getstatus(port)),
+      type: type,
+      module: ok_or_nil(:inet_db.lookup_socket(port))
+    }
+  end
+
+  defp inet_socket(_port, _name), do: %{state: nil, type: nil, module: nil}
+
+  defp ok_or_nil({:ok, value}), do: value
+  defp ok_or_nil(_error), do: nil
+
+  defp address({:ok, %{family: :local, path: path}}), do: to_string(path)
+  defp address({:ok, %{addr: ip, port: port}}), do: address({:ok, {ip, port}})
   defp address({:ok, {:local, path}}), do: to_string(path)
   defp address({:ok, {ip, port}}) when is_tuple(ip), do: "#{:inet.ntoa(ip)}:#{port}"
   defp address(_), do: nil
@@ -786,7 +856,7 @@ defmodule Phantom.Tools.Runtime.Collect do
     sorted =
       case opts.order_by do
         nil -> rows
-        field -> Enum.sort_by(rows, &Map.get(&1, field, 0), :desc)
+        field -> Enum.sort_by(rows, &(Map.get(&1, field) || 0), :desc)
       end
 
     %{rows: Enum.take(sorted, opts.limit), total: length(rows), notes: notes}

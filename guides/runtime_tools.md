@@ -22,7 +22,7 @@ call them.
 | `runtime_processes` | processes ranked by memory, reductions or message queue, filtered or grouped |
 | `runtime_process` | one process: initial call, stacktrace, links, monitors, ancestors |
 | `runtime_ets` | ETS tables with their size and memory |
-| `runtime_ports` | ports and sockets with their addresses and I/O counters |
+| `runtime_ports` | ports and sockets with their addresses, state, type and I/O counters |
 | `runtime_supervisors` | the applications' supervision trees |
 | `runtime_db_pool` | database connection pools: who holds each connection and where, and who waits and how long |
 | `runtime_trace` | who sends to a process, calls per function, or a process's exits, for a short window |
@@ -172,6 +172,19 @@ It keeps the latest 500 errors (`:max_errors`) in a fixed number of slots,
 through a `:logger` handler that runs only for errors, in the process that
 logged them. Without it, `runtime_errors` listens for `window_ms` (one second
 by default), one call at a time per node, and removes its handler afterwards.
+
+`runtime_ports` lists the node's ports and its open sockets: those of the
+default `inet` backend, which are ports, and those of the newer `socket`
+backend, which aren't, whether opened by `:gen_tcp` or `:gen_udp` with
+`inet_backend: :socket` or by `:socket` itself. It can't see a socket opened
+with `:socket`'s `use_registry: false`, which Erlang keeps off its list, and
+doesn't note it. Each socket has a `state`, the flags Erlang reports, such as
+`["listen", "open"]` on one backend and `["bound", "listening"]` on the other;
+a `type`, such as `stream` or `dgram`; and a `module`, such as `inet_tcp`,
+`gen_tcp_socket` or `socket`. These are null for a port that isn't a socket. A
+socket of the `socket` backend has its module as its `name`, and no `port` or
+`queue_size`, so it ranks as an empty queue. `:max_collect` and the row and
+byte caps count ports and sockets together.
 
 `runtime_phoenix` is read-only. It reports an endpoint's settings from an
 allow-list, never its `secret_key_base`, salts or session options, and a

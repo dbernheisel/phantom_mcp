@@ -335,6 +335,147 @@ defmodule Phantom.Tools.RuntimeTest do
 
       assert Enum.any?(rows, &(&1.local_address == "127.0.0.1:#{port}"))
     end
+
+    test "lists TCP listeners on both backends with state, type and module",
+         %{session: session} do
+      {:ok, default} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
+      {:ok, socket} = :gen_tcp.listen(0, inet_backend: :socket, ip: {127, 0, 0, 1})
+      rows = port_rows(session, %{"name" => "tcp"})
+
+      assert %{type: "stream", module: "inet_tcp", name: "tcp_inet"} =
+               default_row = row_at(rows, default)
+
+      assert "listen" in default_row.state
+      assert default_row.port == inspect(default)
+
+      assert %{type: "stream", module: "gen_tcp_socket", port: nil, queue_size: nil, os_pid: nil} =
+               socket_row = row_at(rows, socket)
+
+      assert "listening" in socket_row.state
+      assert socket_row.owner == inspect(self())
+    end
+
+    test "lists UDP sockets on both backends with state, type and module", %{session: session} do
+      {:ok, default} = :gen_udp.open(0, ip: {127, 0, 0, 1})
+      {:ok, socket} = :gen_udp.open(0, inet_backend: :socket, ip: {127, 0, 0, 1})
+      rows = port_rows(session, %{"name" => "udp"})
+
+      assert %{type: "dgram", module: "inet_udp", state: ["open"]} = row_at(rows, default)
+
+      assert %{type: "dgram", module: "gen_udp_socket", port: nil} =
+               socket_row = row_at(rows, socket)
+
+      assert "bound" in socket_row.state
+      assert socket_row.owner == inspect(self())
+    end
+
+    test "reports a socket's peer, bytes and current owner", %{session: session} do
+      {:ok, listener} = :gen_tcp.listen(0, ip: {127, 0, 0, 1}, active: false)
+      {:ok, port} = :inet.port(listener)
+
+      {:ok, client} =
+        :gen_tcp.connect({127, 0, 0, 1}, port, inet_backend: :socket, active: false)
+
+      {:ok, server} = :gen_tcp.accept(listener)
+      :ok = :gen_tcp.send(client, "hello")
+      :ok = :gen_tcp.send(server, "hi")
+      {:ok, ~c"hi"} = :gen_tcp.recv(client, 2)
+
+      owner = start_supervised!({Holder, nil})
+      :ok = :gen_tcp.controlling_process(client, owner)
+
+      row = session |> port_rows(%{"name" => "tcp"}) |> row_at(client)
+      assert %{output: 5, input: 2} = row
+      assert row.peer_address == "127.0.0.1:#{port}"
+      assert "connected" in row.state
+      assert row.owner == inspect(owner)
+    end
+
+    test "lists Unix domain sockets and those opened with :socket", %{session: session} do
+      path = Path.join(System.tmp_dir!(), "phantom-#{System.unique_integer([:positive])}.sock")
+      on_exit(fn -> File.rm(path) end)
+      {:ok, _local} = :gen_tcp.listen(0, inet_backend: :socket, ifaddr: {:local, path})
+
+      {:ok, raw} = :socket.open(:inet, :stream, :tcp)
+      :ok = :socket.bind(raw, %{family: :inet, addr: {127, 0, 0, 1}, port: 0})
+      {:ok, %{port: raw_port}} = :socket.sockname(raw)
+
+      rows = port_rows(session, %{"name" => "socket"})
+
+      assert %{module: "gen_tcp_socket", type: "stream"} =
+               Enum.find(rows, &(&1.local_address == path))
+
+      raw_row = Enum.find(rows, &(&1.local_address == "127.0.0.1:#{raw_port}"))
+      assert %{module: "socket", type: "stream"} = raw_row
+      assert raw_row.owner == inspect(self())
+    end
+
+    test "leaves the state, type and module of other ports empty", %{session: session} do
+      port = Port.open({:spawn_executable, System.find_executable("cat")}, [:binary])
+
+      assert %{state: nil, type: nil, module: nil} =
+               session |> port_rows(%{}) |> Enum.find(&(&1.port == inspect(port)))
+    end
+
+    test "doesn't wait on a socket's process", %{session: session} do
+      {:ok, socket} = :gen_tcp.listen(0, inet_backend: :socket, ip: {127, 0, 0, 1})
+      {:"$inet", :gen_tcp_socket, {server, _socket}} = socket
+      {:ok, port} = :inet.port(socket)
+      :ok = :sys.suspend(server)
+
+      rows = port_rows(session, %{"name" => "gen_tcp_socket"})
+      assert Enum.any?(rows, &(&1.local_address == "127.0.0.1:#{port}"))
+
+      :ok = :sys.resume(server)
+    end
+
+    test "ranks sockets, which have no queue size, below a port with a queue",
+         %{session: session} do
+      {:ok, _socket} = :gen_tcp.listen(0, inet_backend: :socket, ip: {127, 0, 0, 1})
+      {:ok, listener} = :gen_tcp.listen(0, ip: {127, 0, 0, 1}, active: false, recbuf: 1_024)
+      {:ok, port} = :inet.port(listener)
+
+      {:ok, client} =
+        :gen_tcp.connect({127, 0, 0, 1}, port, sndbuf: 1_024, high_watermark: 50_000_000)
+
+      :ok = :gen_tcp.send(client, :binary.copy("x", 20_000_000))
+
+      assert [%{queue_size: queue_size} | _] = port_rows(session, %{})
+      assert is_integer(queue_size) and queue_size > 0
+    end
+
+    test "caps ports and sockets looked at together and says so", %{session: session} do
+      {:ok, _socket} = :gen_tcp.listen(0, inet_backend: :socket, ip: {127, 0, 0, 1})
+
+      assert %{rows: [_], notes: notes} = ports(session, %{}, max_collect: 1)
+      assert "Looked at the first 1 ports and sockets only." in notes
+    end
+
+    test "cuts sockets over the byte cap and says so", %{session: session} do
+      for _ <- 1..5 do
+        {:ok, _} = :gen_tcp.listen(0, inet_backend: :socket, ip: {127, 0, 0, 1})
+      end
+
+      assert %{rows: [_ | _] = rows, truncated: true, notes: notes} =
+               ports(session, %{"name" => "gen_tcp_socket"}, max_bytes: 1_000)
+
+      assert byte_size(JSON.encode!(rows)) <= 1_000
+      assert Enum.any?(notes, &(&1 =~ ~r/^Showing \d+ of \d+ rows\.$/))
+    end
+  end
+
+  # With room for the ports of the tests running at the same time.
+  defp port_rows(session, args),
+    do: ports(session, args, max_rows: 10_000, max_bytes: 10_000_000).rows
+
+  defp ports(session, args, opts) do
+    {:reply, result, _session} = Runtime.runtime_ports(args, session, opts)
+    structured(result)
+  end
+
+  defp row_at(rows, socket) do
+    {:ok, port} = :inet.port(socket)
+    Enum.find(rows, &(&1.local_address == "127.0.0.1:#{port}"))
   end
 
   describe "runtime_supervisors" do
