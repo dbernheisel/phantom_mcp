@@ -6,6 +6,7 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
 
     mount_runtime_tools only: [
                           :runtime_memory,
+                          :runtime_system,
                           :runtime_processes,
                           :runtime_supervisors,
                           :runtime_errors,
@@ -52,6 +53,22 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
 
     nodes = rows |> Enum.map(& &1.node) |> Enum.sort()
     assert nodes == Enum.sort([to_string(node()), @node1, @node2])
+  end
+
+  test "runtime_system reads each node's own applications", %{test: app} do
+    node1 = String.to_atom(@node1)
+    spec = {:application, app, vsn: ~c"1.2.3", applications: [:kernel, :stdlib]}
+    :ok = :erpc.call(node1, :application, :load, [spec])
+    on_exit(fn -> :erpc.call(node1, Application, :unload, [app]) end)
+
+    assert %{structuredContent: %{rows: rows, errors: []}} =
+             Router |> build_session() |> call_tool(:runtime_system, %{nodes: [@node1, @node2]})
+
+    assert [%{node: @node1} = on_node1, %{node: @node2} = on_node2] =
+             Enum.sort_by(rows, & &1.node)
+
+    assert %{version: "1.2.3"} = Enum.find(on_node1.applications, &(&1.name == to_string(app)))
+    refute Enum.any?(on_node2.applications, &(&1.name == to_string(app)))
   end
 
   test "collects from the named nodes only" do

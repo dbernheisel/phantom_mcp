@@ -19,22 +19,55 @@ defmodule Phantom.Tools.Runtime.Collect do
   @window_buffer Phantom.Tools.Runtime.ErrorBuffer.Window
 
   @memory_counts ~w[process_count port_count atom_count ets_count allocated_bytes
-                    allocator_used_bytes run_queue]a
+                    allocator_used_bytes io_input_bytes io_output_bytes run_queue
+                    cpu_run_queue io_run_queue]a
 
-  def memory(window_ms) do
+  def memory(opts) do
     low_priority()
     first = memory_sample()
 
     row =
-      if window_ms > 0 do
-        Process.sleep(window_ms)
+      if opts.window_ms > 0 do
+        Process.sleep(opts.window_ms)
         second = memory_sample()
         Map.put(second, :delta, memory_delta(first, second))
       else
         first
       end
 
+    row = if opts.allocators, do: row, else: Map.delete(row, :allocators)
     %{rows: [row], total: 1, notes: []}
+  end
+
+  def system(opts) do
+    low_priority()
+    loaded = Application.loaded_applications()
+    started = MapSet.new(Application.started_applications(), &elem(&1, 0))
+    {shown, notes} = loaded |> Enum.sort() |> cap(opts.max_collect, "applications")
+
+    row = %{
+      node: node(),
+      otp_release: System.otp_release(),
+      erts_version: to_string(:erlang.system_info(:version)),
+      elixir_version: System.version(),
+      phoenix_version: version(:phoenix),
+      app: opts.app,
+      app_version: version(opts.app),
+      system_architecture: to_string(:erlang.system_info(:system_architecture)),
+      env: Map.new(opts.env_keys, &{&1, System.get_env(&1)}),
+      application_count: length(loaded),
+      applications:
+        for {name, description, vsn} <- shown do
+          %{
+            name: Atom.to_string(name),
+            version: to_string(vsn),
+            description: to_string(description),
+            started: name in started
+          }
+        end
+    }
+
+    %{rows: [row], total: 1, notes: notes}
   end
 
   def processes(opts) do
@@ -214,10 +247,23 @@ defmodule Phantom.Tools.Runtime.Collect do
     }
   end
 
+  ## System
+
+  defp version(app) do
+    case Application.spec(app, :vsn) do
+      nil -> nil
+      vsn -> to_string(vsn)
+    end
+  end
+
   ## Memory
 
   defp memory_sample do
-    {allocated, used} = allocator_totals()
+    allocators = allocators()
+    {{:input, input}, {:output, output}} = :erlang.statistics(:io)
+    # The last run queue is the dirty I/O schedulers'; the others are CPU bound.
+    {cpu_queues, [io_queue]} = Enum.split(:erlang.statistics(:run_queue_lengths_all), -1)
+    cpu_queue = Enum.sum(cpu_queues)
 
     %{
       node: node(),
@@ -230,9 +276,14 @@ defmodule Phantom.Tools.Runtime.Collect do
       atom_limit: :erlang.system_info(:atom_limit),
       ets_count: :erlang.system_info(:ets_count),
       ets_limit: :erlang.system_info(:ets_limit),
-      allocated_bytes: allocated,
-      allocator_used_bytes: used,
-      run_queue: :erlang.statistics(:total_run_queue_lengths_all),
+      allocated_bytes: Enum.sum_by(allocators, & &1.allocated_bytes),
+      allocator_used_bytes: Enum.sum_by(allocators, & &1.used_bytes),
+      allocators: allocators,
+      io_input_bytes: input,
+      io_output_bytes: output,
+      run_queue: cpu_queue + io_queue,
+      cpu_run_queue: cpu_queue,
+      io_run_queue: io_queue,
       uptime_ms: :erlang.statistics(:wall_clock) |> elem(0)
     }
   end
@@ -243,29 +294,46 @@ defmodule Phantom.Tools.Runtime.Collect do
     Map.put(counts, :memory, memory)
   end
 
-  # Memory taken from the OS in carriers, and the part of it in use by blocks.
-  defp allocator_totals do
-    for alloc <- :erlang.system_info(:alloc_util_allocators),
-        {:instance, _, props} <- List.wrap(:erlang.system_info({:allocator, alloc})),
-        {kind, stats} when kind in [:mbcs, :sbcs] <- props,
-        reduce: {0, 0} do
-      {allocated, used} -> {allocated + carriers_size(stats), used + blocks_size(stats)}
-    end
+  # Memory each allocator took from the OS in carriers, the part of it in use
+  # by blocks, and its maximum since the node started. `:mbcs_pool` has the
+  # mostly empty carriers that a scheduler gave up for any to take, which
+  # `:mbcs` no longer counts.
+  defp allocators do
+    rows = Enum.map(:erlang.system_info(:alloc_util_allocators), &allocator/1)
+    Enum.sort_by(rows, & &1.allocated_bytes, :desc)
+  end
+
+  defp allocator(name) do
+    {allocated, used, highest} =
+      for {:instance, _, props} <- List.wrap(:erlang.system_info({:allocator, name})),
+          {kind, stats} when kind in [:mbcs, :sbcs, :mbcs_pool] <- props,
+          reduce: {0, 0, 0} do
+        {allocated, used, highest} ->
+          {current, max} = carriers_size(stats)
+          {allocated + current, used + blocks_size(stats), highest + max}
+      end
+
+    # The pool has no maximum of its own, so the sum can be below the current size.
+    %{
+      name: name,
+      allocated_bytes: allocated,
+      used_bytes: used,
+      max_allocated_bytes: max(highest, allocated)
+    }
   end
 
   defp carriers_size(stats) do
     case List.keyfind(stats, :carriers_size, 0) do
-      {:carriers_size, current, _, _} -> current
-      _ -> 0
+      {:carriers_size, current, _since_last_call, max} -> {current, max}
+      {:carriers_size, current} -> {current, 0}
+      nil -> {0, 0}
     end
   end
 
   defp blocks_size(stats) do
     case List.keyfind(stats, :blocks, 0) do
       {:blocks, types} when is_list(types) ->
-        for {_type, values} <- types, {:size, current, _, _} <- values, reduce: 0 do
-          sum -> sum + current
-        end
+        Enum.sum_by(types, fn {_type, values} -> values |> List.keyfind(:size, 0) |> elem(1) end)
 
       _ ->
         0

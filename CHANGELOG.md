@@ -10,6 +10,17 @@
   `runtime_processes` shows labels. `runtime_supervisors` lists the processes
   linked to a worker that no supervisor started, with the type `linked`. See
   the [Runtime Tools](guides/runtime_tools.md) guide.
+- New: `runtime_system`, a runtime tool that reports the OTP, Elixir, Phoenix
+  and app versions, the system architecture, and every loaded application with
+  its version, description and whether it's started. It returns environment
+  variables only when you name them in the `:env_keys` option. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
+- New: `runtime_memory` reports the total bytes of I/O through ports and the
+  CPU and I/O run queues, and with `allocators: true`, the allocated memory by
+  allocator, with each one's maximum since the node started.
+- Fix: `runtime_memory` left out of `allocated_bytes` and
+  `allocator_used_bytes` the memory carriers that a scheduler gave up when
+  most of their space was free, which hid most fragmentation.
 - Fix: `runtime_errors` showed a process's label as it was, with any ID or
   email address in it. Labels now keep only their atoms and module names:
   `{:import_job, 42}` shows as `{:import_job, *}`.

@@ -5,11 +5,11 @@ You mount them in your own router with `mount_runtime_tools` and
 `mount_dev_tools`, which add them as ordinary tools, and you decide who may
 call them.
 
-- `Phantom.Tools.Runtime` reads the running system: memory, processes, ETS
-  tables, ports, supervision trees, database connection pools, short traces,
-  recent errors, timings from telemetry, a Phoenix application's endpoints,
-  routes, LiveViews, channels and PubSub topics, and Oban's queues and jobs,
-  and evaluates code.
+- `Phantom.Tools.Runtime` reads the running system: versions and loaded
+  applications, memory, processes, ETS tables, ports, supervision trees,
+  database connection pools, short traces, recent errors, timings from
+  telemetry, a Phoenix application's endpoints, routes, LiveViews, channels
+  and PubSub topics, and Oban's queues and jobs, and evaluates code.
   Its read-only tools are safe to mount in production behind your own
   authorization.
 - `Phantom.Tools.Dev` helps while you build: docs and source locations for any
@@ -18,7 +18,8 @@ call them.
 
 | Tool | Reads |
 | --- | --- |
-| `runtime_memory` | memory by category, counts against their limits, allocators, run queue, uptime |
+| `runtime_system` | OTP, Elixir, Phoenix and app versions, architecture, every loaded application, and the environment variables you name |
+| `runtime_memory` | memory by category, counts against their limits, allocators, I/O, CPU and I/O run queues, uptime |
 | `runtime_processes` | processes ranked by memory, reductions or message queue, filtered or grouped |
 | `runtime_process` | one process: label, initial call, stacktrace, links, monitors, ancestors, stack size, garbage collection |
 | `runtime_ets` | ETS tables with their size and memory |
@@ -103,12 +104,14 @@ defmodule MyApp.MCP.Router do
 
   alias Phantom.Session
 
-  @runtime_tools ~w[runtime_memory runtime_processes runtime_process runtime_ets
-                    runtime_ports runtime_supervisors runtime_call_latency
-                    runtime_errors runtime_phoenix runtime_db_pool
-                    runtime_telemetry runtime_oban]
+  @runtime_tools ~w[runtime_system runtime_memory runtime_processes
+                    runtime_process runtime_ets runtime_ports
+                    runtime_supervisors runtime_call_latency runtime_errors
+                    runtime_phoenix runtime_db_pool runtime_telemetry
+                    runtime_oban]
 
   mount_runtime_tools only: [
+                        :runtime_system,
                         :runtime_memory,
                         :runtime_processes,
                         :runtime_process,
@@ -150,6 +153,32 @@ a few keys, both below. `runtime_oban` alone queries your database, for job
 metadata. Their results are cut
 to a size, and say so in `truncated` and `notes`. Collection runs at low
 priority with a deadline.
+
+`runtime_system` returns no environment variables unless you name them in
+`:env_keys`, and a call can't ask for others:
+
+```elixir
+mount_runtime_tools only: [
+                      :runtime_memory,
+                      runtime_system: [env_keys: ["PHX_HOST", "POOL_SIZE"]]
+                    ]
+```
+
+Their values reach the model as they are, so never name a secret, such as
+`SECRET_KEY_BASE` or a `DATABASE_URL` with its password. One that isn't set
+shows as null. `app` is the application your router belongs to, with its
+`app_version`. When the applications don't fit `:max_bytes`, the list is cut,
+`truncated` is true, and `application_count` still counts them all.
+
+`runtime_memory` counts the memory the allocators took from the OS in
+`allocated_bytes`, and the part of it in use in `allocator_used_bytes`. A wide
+gap means fragmentation; call it with `allocators: true` to see which
+allocator holds it. Each has its `max_allocated_bytes` since the node started.
+The VM keeps that maximum per scheduler, and they may peak at different times,
+so take it as an estimate. `io_input_bytes` and `io_output_bytes`
+count what went through ports since the node started, which leaves out sockets
+of the `socket` backend. `run_queue` is the sum of `cpu_run_queue` and
+`io_run_queue`, the work waiting for a dirty I/O scheduler.
 
 A process's label, set with `Process.set_label/1`, can hold an ID or an email
 address. `runtime_processes`, `runtime_process` and `runtime_errors` read that

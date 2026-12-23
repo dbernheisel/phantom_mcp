@@ -1,11 +1,11 @@
 defmodule Phantom.Tools.Runtime do
   @moduledoc """
-  Tools that let an agent look inside your running application: memory,
-  processes, ETS tables, ports, supervision trees, database connection
-  pools, short traces, recent errors, a Phoenix application's endpoints,
-  routes, LiveViews, channels and PubSub topics, timings from telemetry,
-  Oban's queues and jobs, and code evaluation. Mount them in your router with
-  `Phantom.Router.mount_runtime_tools/1`:
+  Tools that let an agent look inside your running application: versions and
+  loaded applications, memory, processes, ETS tables, ports, supervision
+  trees, database connection pools, short traces, recent errors, a Phoenix
+  application's endpoints, routes, LiveViews, channels and PubSub topics,
+  timings from telemetry, Oban's queues and jobs, and code evaluation. Mount
+  them in your router with `Phantom.Router.mount_runtime_tools/1`:
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes]
 
@@ -21,10 +21,11 @@ defmodule Phantom.Tools.Runtime do
   the pool's connection module, never the connections' state.
   `runtime_oban` queries Oban's jobs table, but never returns a job's args,
   meta or error messages. A process's label shows its atoms and module names
-  only, with everything else in it as `*`, such as `{:import_job, *}`. Results are
-  cut to a size and say so in `truncated` and `notes`. Collection runs at
-  low priority, with a deadline, on this node or, when
-  the call names them in `nodes`, on connected nodes over `:erpc`. A node that
+  only, with everything else in it as `*`, such as `{:import_job, *}`.
+  `runtime_system` returns environment variables only when you name them in
+  `:env_keys`. Results are cut to a size and say so in `truncated` and
+  `notes`. Collection runs at low priority, with a deadline, on this node or,
+  when the call names them in `nodes`, on connected nodes over `:erpc`. A node that
   doesn't answer is reported in `errors` instead of failing the call.
 
   ## Options
@@ -36,8 +37,8 @@ defmodule Phantom.Tools.Runtime do
   - `:max_rows` - rows returned at most. Default `100`.
   - `:max_bytes` - JSON size of the rows returned at most. Default `50_000`.
   - `:max_collect` - processes, tables, ports and sockets together, children,
-    or links of workers looked at per node at most, and for `runtime_oban`,
-    jobs counted per state. Default `100_000`.
+    links of workers, or loaded applications looked at per node at most, and
+    for `runtime_oban`, jobs counted per state. Default `100_000`.
   - `:timeout` - how long to wait for each node, in milliseconds, on top of
     any `window_ms`. Default `5_000`. For `runtime_eval`, how long the code
     may run. Default `30_000`.
@@ -64,6 +65,9 @@ defmodule Phantom.Tools.Runtime do
     so it reaches other nodes.
   - `:oban` - for `runtime_oban`, the name of the Oban instance. Default
     `Oban`.
+  - `:env_keys` - for `runtime_system`, the names of the environment
+    variables to return, such as `["PHX_HOST", "POOL_SIZE"]`. Default `[]`,
+    none. Their values reach the model as they are, so never name a secret.
   """
 
   @compile {:no_warn_undefined, Phoenix.CodeReloader}
@@ -84,7 +88,8 @@ defmodule Phantom.Tools.Runtime do
     max_window_ms: 10_000,
     max_events: 10_000,
     max_names: 1_000,
-    max_assigns: 3
+    max_assigns: 3,
+    env_keys: []
   ]
 
   @eval_timeout 30_000
@@ -100,14 +105,35 @@ defmodule Phantom.Tools.Runtime do
 
   ## Tools
 
-  @doc "Memory by category, counts against their limits, allocators, run queue and uptime."
+  @doc "Memory by category, counts against their limits, allocators, I/O, run queues and uptime."
   def runtime_memory(args, session, opts \\ []) do
     opts = Keyword.merge(@defaults, opts)
     {window, notes} = window(args, opts)
+    collect_opts = %{window_ms: window, allocators: args["allocators"] == true}
 
     args
-    |> on_nodes(opts, :memory, [window], window)
+    |> on_nodes(opts, :memory, [collect_opts], window)
     |> reply(session, opts, notes)
+  end
+
+  @doc "OTP, Elixir, Phoenix and app versions, architecture, and every loaded application."
+  def runtime_system(args, session, opts \\ []) do
+    opts = Keyword.merge(@defaults, opts)
+
+    collect_opts = %{
+      app: Application.get_application(session.router),
+      env_keys: opts[:env_keys],
+      max_collect: opts[:max_collect]
+    }
+
+    args
+    |> on_nodes(opts, :system, [collect_opts], 0)
+    |> fit_lists(
+      [:applications],
+      "Cut the applications to fit; application_count counts them all.",
+      opts
+    )
+    |> reply(session, opts, [])
   end
 
   @doc "Processes ranked, filtered or grouped."
@@ -215,7 +241,11 @@ defmodule Phantom.Tools.Runtime do
     args
     |> on_nodes(opts, :db_pools, [collect_opts], window)
     |> sort(:waiting)
-    |> fit_pools(opts)
+    |> fit_lists(
+      [:waiters, :holders],
+      "Cut the holders and waiters of the busiest pools to fit; in_use and waiting count them all.",
+      opts
+    )
     |> reply(session, opts, notes)
   end
 
@@ -425,13 +455,36 @@ defmodule Phantom.Tools.Runtime do
             description: """
             Memory of the running application by category (processes, binary, ETS, \
             code, atoms...), process, port, atom and ETS counts against their limits, \
-            memory taken from the OS by the allocators against what is in use, the \
-            run queue and uptime. With window_ms, also the change over that window.\
+            memory taken from the OS by the allocators against what is in use, \
+            bytes of I/O through ports since the node started, the run queue split \
+            into CPU and I/O, and uptime. With window_ms, also the change over that \
+            window. With allocators, the same memory by allocator, which shows where \
+            it is fragmented.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :allocators, :boolean,
+              description: """
+              Also split the allocated memory by allocator, each with its maximum \
+              since the node started. Default false.\
+              """
+
+            unquote(nodes)
+            unquote(window)
+          end
+        end,
+      runtime_system:
+        quote do
+          tool :runtime_system,
+            description: """
+            What the application runs on: OTP, ERTS, Elixir, Phoenix and app \
+            versions, the system architecture, and every loaded application with its \
+            version, description and whether it's started. In env, only the \
+            environment variables the mounting application named, null when unset.\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
             unquote(nodes)
-            unquote(window)
           end
         end,
       runtime_processes:
@@ -902,42 +955,34 @@ defmodule Phantom.Tools.Runtime do
   defp sort(result, field),
     do: %{result | rows: Enum.sort_by(result.rows, &(Map.get(&1, field) || 0), :desc)}
 
-  # An exhausted pool's holders and waiters, each with its stacktrace, can
-  # outgrow the byte cap, which would drop the pool's row just when it
-  # matters. While the rows together pass the cap, the largest row's longer
-  # list is halved; the rows' counts always stay.
-  defp fit_pools(result, opts) do
+  # A row's lists, such as an exhausted pool's holders and waiters or a node's
+  # applications, can outgrow the byte cap, which would drop the whole row.
+  # While the rows together pass the cap, the longest of the largest row's
+  # `lists` is halved; the rows' counts always stay. On a tie the first of
+  # `lists` goes first, so a pool keeps a holder while it can.
+  defp fit_lists(result, lists, note, opts) do
     sized = result.rows |> Enum.take(opts[:max_rows]) |> Enum.map(&{&1, json_size(&1)})
-    {rows, cut?} = fit_rows(sized, opts[:max_bytes], false)
+    {rows, cut?} = fit_rows(sized, lists, opts[:max_bytes], false)
 
     if cut?,
-      do: %{
-        result
-        | rows: rows,
-          truncated: true,
-          notes:
-            result.notes ++
-              [
-                "Cut the holders and waiters of the busiest pools to fit; in_use and waiting count them all."
-              ]
-      },
+      do: %{result | rows: rows, truncated: true, notes: result.notes ++ [note]},
       else: %{result | rows: rows}
   end
 
   # Sized as take_bytes/2 counts them.
-  defp fit_rows(sized, max_bytes, cut?) do
+  defp fit_rows(sized, lists, max_bytes, cut?) do
     total = Enum.sum_by(sized, fn {_row, size} -> size + 1 end) + 1
 
     cuttable =
       for {{row, size}, index} <- Enum.with_index(sized),
-          row.holders != [] or row.waiters != [],
+          Enum.any?(lists, &(Map.fetch!(row, &1) != [])),
           do: {size, index}
 
     if total > max_bytes and cuttable != [] do
       {_size, index} = Enum.max(cuttable)
       {row, _size} = Enum.at(sized, index)
-      row = halve_longer(row)
-      sized |> List.replace_at(index, {row, json_size(row)}) |> fit_rows(max_bytes, true)
+      row = halve_longest(row, lists)
+      sized |> List.replace_at(index, {row, json_size(row)}) |> fit_rows(lists, max_bytes, true)
     else
       {Enum.map(sized, &elem(&1, 0)), cut?}
     end
@@ -945,13 +990,10 @@ defmodule Phantom.Tools.Runtime do
 
   defp json_size(row), do: byte_size(JSON.encode!(jsonify(row)))
 
-  # Waiters go first on a tie, so a pool keeps a holder while it can.
-  defp halve_longer(%{holders: holders, waiters: waiters} = row)
-       when length(holders) > length(waiters),
-       do: %{row | holders: Enum.take(holders, div(length(holders), 2))}
-
-  defp halve_longer(%{waiters: waiters} = row),
-    do: %{row | waiters: Enum.take(waiters, div(length(waiters), 2))}
+  defp halve_longest(row, lists) do
+    longest = Enum.max_by(lists, &length(Map.fetch!(row, &1)))
+    Map.update!(row, longest, &Enum.take(&1, div(length(&1), 2)))
+  end
 
   # Cuts the rows to the row and byte caps, then replies.
   defp reply(result, session, opts, notes) do
