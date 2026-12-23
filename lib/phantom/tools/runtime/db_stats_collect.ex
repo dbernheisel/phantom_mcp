@@ -206,8 +206,8 @@ defmodule Phantom.Tools.Runtime.DbStatsCollect do
   defp query_error(name, %{postgres: %{code: code}}),
     do: "The #{name} query failed: Postgrex.Error, #{code}."
 
-  defp query_error(name, %{mysql: %{name: error}}) when error != nil,
-    do: "The #{name} query failed: MyXQL.Error, #{error}."
+  defp query_error(name, %{mysql: %{code: code, name: error}}),
+    do: "The #{name} query failed: MyXQL.Error, #{error || code}."
 
   defp query_error(name, %{__struct__: DBConnection.ConnectionError, reason: :queue_timeout}) do
     "The #{name} query got no database connection. runtime_db_pool shows who holds them."

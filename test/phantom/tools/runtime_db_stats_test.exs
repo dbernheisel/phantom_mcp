@@ -461,17 +461,21 @@ defmodule Phantom.Tools.RuntimeDbStatsTest do
     refute_received {:priority, :normal}
   end
 
-  test "a failing MySQL query names the server's error, never its message", %{session: session} do
-    error = %MyXQL.Error{
-      message: @secret,
-      mysql: %{code: 1142, name: :ER_TABLEACCESS_DENIED_ERROR}
-    }
+  # MyXQL has names for a few codes only.
+  for {code, name, shown} <- [
+        {1205, :ER_LOCK_WAIT_TIMEOUT, "ER_LOCK_WAIT_TIMEOUT"},
+        {1142, nil, "1142"}
+      ] do
+    test "a failing MySQL query shows the server's #{shown}, never its message",
+         %{session: session} do
+      error = %MyXQL.Error{message: @secret, mysql: %{code: unquote(code), name: unquote(name)}}
+      start_supervised!({MySQLRepo, fn _sql -> raise error end})
 
-    start_supervised!({MySQLRepo, fn _sql -> raise error end})
+      assert %{rows: [], errors: [%{error: error}]} =
+               direct(session, "index_size", repo: MySQLRepo)
 
-    assert %{rows: [], errors: [%{error: error}]} = direct(session, "index_size", repo: MySQLRepo)
-    assert error =~ "MyXQL.Error, ER_TABLEACCESS_DENIED_ERROR"
-    refute error =~ @secret
+      assert error == "The index_size query failed: MyXQL.Error, #{unquote(shown)}."
+    end
   end
 
   @tag :capture_log
