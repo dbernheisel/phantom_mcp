@@ -515,7 +515,8 @@ defmodule Phantom.Tools.Runtime do
             description: """
             The machine under the application: CPU load averages, count and use in \
             percent of all CPUs, measured over window_ms; memory and swap in bytes; \
-            and mounted disks, fullest first. In a container, CPU, memory and swap \
+            and mounted disks, fullest first, as of os_mon's last check, up to 30 \
+            minutes ago by default. In a container, CPU, memory and swap \
             are usually the host's, not the container's limits. Needs Erlang's os_mon \
             running, and says how to add it when it isn't. Null is what the OS \
             doesn't report. For the memory of the VM itself, use runtime_memory.\

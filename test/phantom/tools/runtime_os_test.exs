@@ -11,7 +11,8 @@ defmodule Phantom.Tools.RuntimeOsTest do
   end
 
   # Answers as one of os_mon's services does, repeating each request's last
-  # answer, and tells the test who asked. A request without one gets no reply.
+  # answer, and tells the test who asked. A request without one gets no reply,
+  # and `{:after, ms, answer}` replies late.
   defmodule Service do
     use GenServer
 
@@ -22,10 +23,14 @@ defmodule Phantom.Tools.RuntimeOsTest do
     def init(state), do: {:ok, state}
 
     @impl true
-    def handle_call(request, {caller, _tag}, {name, test, answers}) do
+    def handle_call(request, {caller, _tag} = from, {name, test, answers}) do
       send(test, {name, request, caller, System.monotonic_time(:millisecond)})
 
       case answers do
+        %{^request => [{:after, ms, answer}]} ->
+          Process.send_after(self(), {:reply, from, answer}, ms)
+          {:noreply, {name, test, answers}}
+
         %{^request => [answer]} ->
           {:reply, answer, {name, test, answers}}
 
@@ -35,6 +40,12 @@ defmodule Phantom.Tools.RuntimeOsTest do
         _ ->
           {:noreply, {name, test, answers}}
       end
+    end
+
+    @impl true
+    def handle_info({:reply, from, answer}, state) do
+      GenServer.reply(from, answer)
+      {:noreply, state}
     end
   end
 
@@ -72,7 +83,7 @@ defmodule Phantom.Tools.RuntimeOsTest do
     ]
   }
 
-  @disks %{get_disk_info: [[{~c"/", 100, 60, 40}, {~c"/data", 200, 20, 90}]]}
+  @disks %{get_disk_data: [[{~c"/", 100, 40}, {~c"/data", 200, 90}]]}
 
   setup_all do
     # Mix leaves os_mon out of the code path, since Phantom doesn't list it.
@@ -132,7 +143,12 @@ defmodule Phantom.Tools.RuntimeOsTest do
       assert note =~ "Add :os_mon to extra_applications"
     end
 
-    test "says how to add it and doesn't start it", %{session: session} do
+    test "says how to add it once it's stopped, and doesn't start it", %{session: session} do
+      start_os_mon()
+      assert Process.whereis(:cpu_sup)
+      capture_log(fn -> :ok = Application.stop(:os_mon) end)
+      for module <- [:cpu_sup, :memsup, :disksup], do: assert(Code.ensure_loaded?(module))
+
       log =
         capture_log(fn ->
           assert %{structuredContent: %{rows: [], errors: [], truncated: false, notes: [note]}} =
@@ -165,6 +181,49 @@ defmodule Phantom.Tools.RuntimeOsTest do
       assert %{total_bytes: disk} = Enum.find(row.disks, &(&1.mounted_on == "/"))
       assert disk > 0
       assert row.disk_count == length(row.disks)
+    end
+
+    @tag :capture_log
+    test "gives no CPU use when cpu_sup restarts between the samples", %{session: session} do
+      start_os_mon()
+
+      assert_no_cpu_reading(session, fn _server ->
+        :ok = Supervisor.terminate_child(:os_mon_sup, :cpu_sup)
+        {:ok, _pid} = Supervisor.restart_child(:os_mon_sup, :cpu_sup)
+      end)
+    end
+
+    # As cpu_sup does by itself after a measurement times out.
+    @tag :capture_log
+    test "gives no CPU use when cpu_sup replaces its measurement server", %{session: session} do
+      start_os_mon()
+      {:ok, other} = :gen_server.start_link(:cpu_sup, [], [])
+
+      assert_no_cpu_reading(session, fn server ->
+        :sys.replace_state(:cpu_sup, &put_elem(&1, 1, measurement_server(other)))
+        Process.exit(server, :kill)
+      end)
+    end
+  end
+
+  # Runs `reset` while runtime_os waits between its two samples.
+  defp assert_no_cpu_reading(session, reset) do
+    server = measurement_server(:cpu_sup)
+    reading = Task.async(fn -> read(session, %{"window_ms" => 500}) end)
+    wait_until(fn -> Process.info(server, :monitors) != {:monitors, []} end)
+    reset.(server)
+
+    assert %{rows: [row], notes: [note]} = Task.await(reading)
+    assert %{cpu_percent: nil, memory: %{}, disks: [_ | _]} = row
+    assert note =~ "cpu_sup on #{node()} gave no reading"
+  end
+
+  defp measurement_server(cpu_sup), do: cpu_sup |> :sys.get_state() |> elem(1)
+
+  defp wait_until(condition) do
+    unless condition.() do
+      Process.sleep(5)
+      wait_until(condition)
     end
   end
 
@@ -214,12 +273,7 @@ defmodule Phantom.Tools.RuntimeOsTest do
       assert %{
                disk_count: 2,
                disks: [
-                 %{
-                   mounted_on: "/data",
-                   total_bytes: 204_800,
-                   available_bytes: 20_480,
-                   used_percent: 90
-                 },
+                 %{mounted_on: "/data", total_bytes: 204_800, used_percent: 90},
                  %{mounted_on: "/", used_percent: 40}
                ]
              } = row
@@ -232,7 +286,7 @@ defmodule Phantom.Tools.RuntimeOsTest do
       start_services(
         cpu_sup: @cpu,
         memsup: %{get_system_memory_data: [memory]},
-        disksup: %{get_disk_info: [[{[], 0, 0, 0}]]}
+        disksup: %{get_disk_data: [[{~c"none", 0, 0}]]}
       )
 
       assert %{rows: [row], notes: []} = read(session, %{"window_ms" => 1})
@@ -241,8 +295,8 @@ defmodule Phantom.Tools.RuntimeOsTest do
 
     test "keeps a mount point's UTF-8 name", %{session: session} do
       mount = "/Volumes/Zoë"
-      info = [[{String.to_charlist("/"), 1, 1, 1}, {:binary.bin_to_list(mount), 1, 1, 2}]]
-      start_services(cpu_sup: @cpu, memsup: @memory, disksup: %{get_disk_info: info})
+      info = [[{~c"/", 1, 1}, {:binary.bin_to_list(mount), 1, 2}]]
+      start_services(cpu_sup: @cpu, memsup: @memory, disksup: %{get_disk_data: info})
 
       assert %{rows: [%{disks: [%{mounted_on: ^mount}, _root]}]} =
                read(session, %{"window_ms" => 1})
@@ -269,8 +323,25 @@ defmodule Phantom.Tools.RuntimeOsTest do
       assert %{cpu_percent: 90.0, memory: %{total_bytes: 8_000}} = row
       assert %{disk_count: nil, disks: []} = row
 
-      assert_received {:disksup, :get_disk_info, caller, _at}
+      assert_received {:disksup, :get_disk_data, caller, _at}
       refute Process.alive?(caller)
+    end
+
+    test "has the window and half the timeout to answer", %{session: session} do
+      late = fn ms -> %{get_disk_data: [{:after, ms, [{~c"/", 100, 40}]}]} end
+
+      start_services(cpu_sup: @cpu, memsup: @memory, disksup: late.(200))
+
+      assert %{rows: [%{disk_count: 1}], notes: []} =
+               read(session, %{"window_ms" => 300}, timeout: 200)
+
+      stop_supervised!(:os_mon_sup)
+      start_services(cpu_sup: @cpu, memsup: @memory, disksup: late.(5_000))
+
+      assert %{rows: [%{disk_count: nil, cpu_percent: 90.0}], errors: [], notes: [note]} =
+               read(session, %{"window_ms" => 300}, timeout: 200)
+
+      assert note =~ "disksup on #{node()} gave no reading"
     end
 
     test "doesn't take a failed first sample's since-boot average for use",
@@ -285,12 +356,12 @@ defmodule Phantom.Tools.RuntimeOsTest do
   end
 
   test "cuts the disks to the byte cap, keeping the fullest", %{session: session} do
-    disks = for n <- 1..100, do: {~c"/mnt/disk#{n}", 1_000, 1_000 - 10 * n, n}
+    disks = for n <- 1..100, do: {~c"/mnt/disk#{n}", 1_000, n}
 
     start_services(
       cpu_sup: @cpu,
       memsup: @memory,
-      disksup: %{get_disk_info: [disks]}
+      disksup: %{get_disk_data: [disks]}
     )
 
     assert %{rows: [row], truncated: true, notes: notes} =

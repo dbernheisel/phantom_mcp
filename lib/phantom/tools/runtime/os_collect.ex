@@ -6,12 +6,13 @@ defmodule Phantom.Tools.Runtime.OsCollect do
   #
   # An application that doesn't list os_mon has none of its modules. When
   # os_mon is stopped, its functions log a warning and return zeros. So each
-  # service is called only while it's registered, which means it's loaded too.
+  # service is called only while its module is loaded and it's registered.
 
   @compile {:no_warn_undefined, [:cpu_sup, :memsup, :disksup]}
 
-  # os_mon's functions wait without limit, and disksup runs `df`. Each service
-  # gets half the node's timeout, so one that hangs doesn't lose the others.
+  # os_mon's functions wait without limit, as when disksup's own `df` hangs.
+  # Each service gets the window and half the node's timeout, so one that hangs
+  # doesn't lose the others.
   def os(opts) do
     Process.flag(:priority, :low)
 
@@ -47,7 +48,9 @@ defmodule Phantom.Tools.Runtime.OsCollect do
   end
 
   defp read(name, read) do
-    if Process.whereis(name), do: read.(), else: :not_running
+    if Code.ensure_loaded?(name) and is_pid(Process.whereis(name)),
+      do: read.(),
+      else: :not_running
   catch
     # The service stopped meanwhile.
     :exit, _reason -> :error
@@ -68,11 +71,16 @@ defmodule Phantom.Tools.Runtime.OsCollect do
 
   # cpu_sup reports the use since the same process last asked, and to a
   # process that never did, the average since boot. So the first answer only
-  # starts the window, and without it the second would be that average.
+  # starts the window. If it failed or was forgotten since, the second is that
+  # average, and is dropped.
   defp cpu(window_ms) do
+    cpu_sup = Process.whereis(:cpu_sup)
+
     with {[_ | _], _busy, _idle, _} <- :cpu_sup.util([:detailed]),
+         monitored_by = monitored_by(),
          :ok <- Process.sleep(window_ms),
          {[_ | _] = cpus, busy, _idle, _} <- :cpu_sup.util([:detailed]),
+         {^cpu_sup, ^monitored_by} <- {Process.whereis(:cpu_sup), monitored_by()},
          [load_1m, load_5m, load_15m] <-
            Enum.filter([:cpu_sup.avg1(), :cpu_sup.avg5(), :cpu_sup.avg15()], &is_integer/1) do
       {:ok,
@@ -86,6 +94,13 @@ defmodule Phantom.Tools.Runtime.OsCollect do
     else
       _ -> :error
     end
+  end
+
+  # cpu_sup keeps the first answer in a server of its own, which monitors this
+  # process and which it replaces after a measurement times out.
+  defp monitored_by do
+    {:monitored_by, pids} = Process.info(self(), :monitored_by)
+    Enum.sort(pids)
   end
 
   # cpu_sup's loads are 256 times what `uptime` shows.
@@ -114,15 +129,16 @@ defmodule Phantom.Tools.Runtime.OsCollect do
   defp swap(%{total_swap: total, free_swap: free}), do: %{total_bytes: total, free_bytes: free}
   defp swap(_not_reported), do: nil
 
-  # disksup reports one disk of size 0 when `df` lists none.
+  # The result of disksup's last periodic check. Its get_disk_info/0 would run
+  # `df` in the one process that every caller shares, and those runs would queue
+  # up there, whatever this node's timeout. It reports a disk of size 0 when it
+  # has none.
   defp disks do
     disks =
-      for {mount, total_kib, available_kib, used_percent} when total_kib > 0 <-
-            :disksup.get_disk_info() do
+      for {mount, total_kib, used_percent} when total_kib > 0 <- :disksup.get_disk_data() do
         %{
           mounted_on: IO.iodata_to_binary(mount),
           total_bytes: total_kib * 1024,
-          available_bytes: available_kib * 1024,
           used_percent: used_percent
         }
       end

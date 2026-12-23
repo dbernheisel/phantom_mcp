@@ -210,12 +210,16 @@ own and logs an alarm when one is almost full.
   `cached_bytes` and `buffered_bytes`, and `swap` the `total_bytes` and
   `free_bytes`. What the OS doesn't report is null: on macOS that's the
   cached and buffered memory and all of `swap`.
-- `disks` are the local mounts that `df` lists, fullest first, read during the
-  call. When they don't fit `:max_bytes`, the list is cut, `truncated` is
-  true, and `disk_count` still counts them all.
+- `disks` are the local mounts with their `total_bytes` and `used_percent`,
+  fullest first, as of `os_mon`'s last check. It checks every 30 minutes by
+  default; its `disk_space_check_interval` setting changes that. When they
+  don't fit `:max_bytes`, the list is cut, `truncated` is true, and
+  `disk_count` still counts them all.
 
-When one of `os_mon`'s services is turned off, or doesn't answer in half of
-`:timeout`, its fields are empty and a note says so.
+When one of `os_mon`'s services is turned off, its fields are empty and a note
+says so. The same goes for one that doesn't answer within `window_ms` plus half
+of `:timeout`, or that restarts while the CPU use is measured, since the
+reading would then be the average since the machine started.
 
 > #### In a container {: .warning}
 >
