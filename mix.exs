@@ -135,6 +135,7 @@ defmodule Phantom.MixProject do
         "guides/testing.md",
         "guides/deployment.md",
         "guides/runtime_tools.md",
+        "guides/runtime_dashboard.md",
         "guides/protocol_support.md",
         "guides/tasks.md",
         "guides/skills.md",
@@ -147,7 +148,7 @@ defmodule Phantom.MixProject do
       groups_for_extras: [
         "Getting Started": ["README.md", "guides/getting_started.md"],
         Guides:
-          ~r"guides/(tools|prompts|resources|authentication|elicitation|testing|deployment|runtime_tools)\.md",
+          ~r"guides/(tools|prompts|resources|authentication|elicitation|testing|deployment|runtime_tools|runtime_dashboard)\.md",
         "MCP Extensions": ~r"guides/(tasks|skills|events|mcp_apps|oauth_client_credentials)\.md",
         A2A: ["guides/a2a.md"],
         Reference: ["guides/protocol_support.md", "CHANGELOG.md"]

@@ -86,6 +86,40 @@ defmodule Phantom.Tools.Runtime do
     none. Default: any running repo.
   - `:sql_text` - whether `runtime_db_stats` returns the SQL of statements,
     with whatever values are in it, and of columns' defaults. Default `false`.
+
+  ## Reading from code
+
+  Each read-only tool has a function without the `runtime_` prefix, such as
+  `memory/2` for `runtime_memory`, that reads the same without an MCP
+  session, for a page of your own or a script. It takes the tool's arguments,
+  with string keys, and the options above, and keeps the same caps and
+  deadlines:
+
+      {:ok, %{rows: rows, errors: errors}} =
+        Phantom.Tools.Runtime.memory(%{"nodes" => ["all"]}, timeout: 2_000)
+
+  It returns `{:error, message}`, such as when a process isn't running, or
+  `{:ok, result}` with:
+
+  - `:rows` - what was read, ready to encode as JSON: a pid or a module is
+    text.
+  - `:total` - how many rows there were before the caps.
+  - `:truncated` - whether anything was left out.
+  - `:notes` - what to know about the rows, such as what a cap left out.
+  - `:errors` - the nodes that didn't answer, each with its `:node` and
+    `:error`.
+
+  > #### They don't authorize {: .warning}
+  >
+  > These functions skip `c:Phantom.Router.connect/2`, the session's allowed
+  > tools, the check of arguments against the tool's schema, and the telemetry
+  > an audit listens to. Check who's asking before you call them, and pass only
+  > arguments of the types and names listed, since others can raise.
+
+  They block until every node answers, for up to `:timeout` and any
+  `window_ms`. Only `process/2` can take longer, since its lookup of a name on
+  another node has no deadline. In a LiveView, call them from
+  `Phoenix.LiveView.start_async/3`.
   """
 
   @compile {:no_warn_undefined, Phoenix.CodeReloader}
@@ -138,22 +172,53 @@ defmodule Phantom.Tools.Runtime do
   ## Tools
 
   @doc "Memory by category, counts against their limits, allocators, I/O, run queues and uptime."
-  def runtime_memory(args, session, opts \\ []) do
+  def runtime_memory(args, session, opts \\ []), do: args |> memory(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_memory` returns: memory, counts against their limits,
+  I/O and run queues, one row for each node.
+
+  Arguments: `"allocators"`, `"window_ms"` and `"nodes"`.
+
+      iex> {:ok, %{rows: [row], errors: []}} = Phantom.Tools.Runtime.memory()
+      iex> row.node == to_string(node()) and row.memory.total > 0
+      true
+  """
+  def memory(args \\ %{}, opts \\ []) do
     opts = Keyword.merge(@defaults, opts)
     {window, notes} = window(args, opts)
     collect_opts = %{window_ms: window, allocators: args["allocators"] == true}
 
     args
     |> on_nodes(opts, :memory, [collect_opts], window)
-    |> reply(session, opts, notes)
+    |> result(opts, notes)
   end
 
   @doc "OTP, Elixir, Phoenix and app versions, architecture, and every loaded application."
   def runtime_system(args, session, opts \\ []) do
+    opts = Keyword.put_new(opts, :app, Application.get_application(session.router))
+    args |> system(opts) |> reply(session)
+  end
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_system` returns: versions, architecture and loaded
+  applications, one row for each node.
+
+  Arguments: `"nodes"`. Besides the module's options, `:app` names the
+  application to show as `app`, with its version. The tool shows the one its
+  router belongs to.
+
+      iex> {:ok, %{rows: [row]}} = Phantom.Tools.Runtime.system(%{}, app: :phantom_mcp)
+      iex> row.app == "phantom_mcp" and row.elixir_version == System.version()
+      true
+  """
+  def system(args \\ %{}, opts \\ []) do
     opts = Keyword.merge(@defaults, opts)
 
     collect_opts = %{
-      app: Application.get_application(session.router),
+      app: opts[:app],
       env_keys: opts[:env_keys],
       max_collect: opts[:max_collect]
     }
@@ -165,11 +230,20 @@ defmodule Phantom.Tools.Runtime do
       "Cut the applications to fit; application_count counts them all.",
       opts
     )
-    |> reply(session, opts, [])
+    |> result(opts, [])
   end
 
   @doc "The machine's CPU load and use, memory, swap and disks, from OTP's `os_mon`."
-  def runtime_os(args, session, opts \\ []) do
+  def runtime_os(args, session, opts \\ []), do: args |> os(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_os` returns: the machine's CPU, memory, swap and disks,
+  one row for each node that runs `os_mon`.
+
+  Arguments: `"window_ms"`, 1,000 by default, and `"nodes"`.
+  """
+  def os(args \\ %{}, opts \\ []) do
     opts = Keyword.merge(@defaults, opts)
     default_window = min(@cpu_ms, opts[:max_window_ms])
     {window, notes} = window(Map.put_new(args, "window_ms", default_window), opts)
@@ -182,11 +256,27 @@ defmodule Phantom.Tools.Runtime do
       "Cut the disks to fit, keeping the fullest; disk_count counts them all.",
       opts
     )
-    |> reply(session, opts, notes)
+    |> result(opts, notes)
   end
 
   @doc "Processes ranked, filtered or grouped."
-  def runtime_processes(args, session, opts \\ []) do
+  def runtime_processes(args, session, opts \\ []), do: args |> processes(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_processes` returns: processes, ranked, filtered or grouped.
+
+  Arguments: `"order_by"` (`"memory"`, `"reductions"` or
+  `"message_queue_len"`), `"group_by"` (`"initial_call"`, `"registered_name"`
+  or `"application"`), `"registered_name"`, `"initial_call"`,
+  `"application"`, `"limit"`, `"window_ms"` and `"nodes"`.
+
+      iex> {:ok, result} = Phantom.Tools.Runtime.processes(%{"limit" => 1})
+      iex> [%{pid: "#PID<" <> _}] = result.rows
+      iex> result.truncated and result.total > 1
+      true
+  """
+  def processes(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
     {window, notes} = window(args, opts)
     order_by = order_by(args["order_by"] || "memory", window)
@@ -205,23 +295,48 @@ defmodule Phantom.Tools.Runtime do
     args
     |> on_nodes(opts, :processes, [collect_opts], window)
     |> sort(order_by)
-    |> reply(session, opts, notes)
+    |> result(opts, notes)
   end
 
   @doc "One process, by pid or registered name."
-  def runtime_process(%{"process" => ref} = args, session, opts \\ []) do
+  def runtime_process(args, session, opts \\ []), do: args |> process(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_process` returns: one process in detail, as the only row.
+
+  Arguments: `"process"`, a pid such as `"<0.123.0>"` or a registered name,
+  and `"node"`, where to look up a name. The `:timeout` option is the
+  deadline for reading the process, and the lookup of a name on another node
+  has none.
+
+      iex> {:ok, %{rows: [row]}} = Phantom.Tools.Runtime.process(%{"process" => inspect(self())})
+      iex> row.pid == inspect(self())
+      true
+
+      iex> Phantom.Tools.Runtime.process(%{"process" => "no_such_process"})
+      {:error, "No process is registered as no_such_process."}
+  """
+  def process(%{"process" => ref} = args, opts \\ []) do
     opts = Keyword.merge(@defaults, opts)
 
     with {:ok, pid} <- resolve_process(ref, args["node"]),
          {:ok, row} <- process_info(pid, opts[:timeout]) do
-      reply(%{rows: [row], total: 1, notes: [], errors: []}, session, opts, [])
-    else
-      {:error, message} -> {:reply, Phantom.Tool.error(message), session}
+      result(%{rows: [row], total: 1, notes: [], errors: []}, opts, [])
     end
   end
 
   @doc "ETS tables with their size and memory, never their contents."
-  def runtime_ets(args, session, opts \\ []) do
+  def runtime_ets(args, session, opts \\ []), do: args |> ets(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_ets` returns: ETS tables with their size and memory.
+
+  Arguments: `"order_by"` (`"memory"` or `"size"`), `"name"`, `"limit"`,
+  `"window_ms"` and `"nodes"`.
+  """
+  def ets(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
     {window, notes} = window(args, opts)
     order_by = order_by(args["order_by"] || "memory", window)
@@ -237,11 +352,20 @@ defmodule Phantom.Tools.Runtime do
     args
     |> on_nodes(opts, :ets, [collect_opts], window)
     |> sort(order_by)
-    |> reply(session, opts, notes)
+    |> result(opts, notes)
   end
 
   @doc "Ports and sockets with their owner, addresses, state, type and I/O counters."
-  def runtime_ports(args, session, opts \\ []) do
+  def runtime_ports(args, session, opts \\ []), do: args |> ports(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_ports` returns: ports and sockets.
+
+  Arguments: `"order_by"` (`"queue_size"`, `"input"` or `"output"`),
+  `"name"`, `"limit"` and `"nodes"`.
+  """
+  def ports(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
     order_by = field(args["order_by"] || "queue_size")
 
@@ -255,11 +379,24 @@ defmodule Phantom.Tools.Runtime do
     args
     |> on_nodes(opts, :ports, [collect_opts], 0)
     |> sort(order_by)
-    |> reply(session, opts, [])
+    |> result(opts, [])
   end
 
   @doc "The applications' supervision trees, with the processes linked to their workers."
-  def runtime_supervisors(args, session, opts \\ []) do
+  def runtime_supervisors(args, session, opts \\ []),
+    do: args |> supervisors(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_supervisors` returns: the supervision trees, a row for each child.
+
+  Arguments: `"application"`, `"max_depth"`, `"limit"` and `"nodes"`.
+
+      iex> {:ok, %{rows: rows}} = Phantom.Tools.Runtime.supervisors(%{"application" => "phantom_mcp"})
+      iex> rows != [] and Enum.all?(rows, &(&1.application == "phantom_mcp"))
+      true
+  """
+  def supervisors(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
 
     collect_opts = %{
@@ -272,11 +409,19 @@ defmodule Phantom.Tools.Runtime do
 
     args
     |> on_nodes(opts, :supervisors, [collect_opts], 0)
-    |> reply(session, opts, [])
+    |> result(opts, [])
   end
 
   @doc "DBConnection pools, such as Postgrex's: who holds each connection and who waits."
-  def runtime_db_pool(args, session, opts \\ []) do
+  def runtime_db_pool(args, session, opts \\ []), do: args |> db_pool(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_db_pool` returns: DBConnection pools, their holders and waiters.
+
+  Arguments: `"limit"`, `"window_ms"` and `"nodes"`.
+  """
+  def db_pool(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
     {window, notes} = window(args, opts)
 
@@ -295,11 +440,20 @@ defmodule Phantom.Tools.Runtime do
       "Cut the holders and waiters of the busiest pools to fit; in_use and waiting count them all.",
       opts
     )
-    |> reply(session, opts, notes)
+    |> result(opts, notes)
   end
 
   @doc "One of the database's statistics, such as index use, table sizes, cache hits or locks."
-  def runtime_db_stats(%{"show" => show} = args, session, opts \\ []) do
+  def runtime_db_stats(args, session, opts \\ []), do: args |> db_stats(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_db_stats` returns: one of the database's own statistics.
+
+  Arguments: `"show"`, the statistic, `"name"`, `"repo"`, `"limit"` and
+  `"nodes"`.
+  """
+  def db_stats(%{"show" => show} = args, opts \\ []) do
     opts = merge(opts, args)
 
     collect_opts = %{
@@ -314,11 +468,22 @@ defmodule Phantom.Tools.Runtime do
 
     args
     |> on_nodes(opts, {DbStatsCollect, :stats}, [collect_opts], 0)
-    |> reply(session, opts, [])
+    |> result(opts, [])
   end
 
   @doc "A short trace on this node: who sends to a process, calls per function, or a process's exits."
-  def runtime_trace(%{"mode" => mode} = args, session, opts \\ []) do
+  def runtime_trace(args, session, opts \\ []), do: args |> trace(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Runs the trace that `runtime_trace` runs, on this node.
+
+  Arguments: `"mode"` (`"messages_to"`, `"calls"` or `"exits"`), `"process"`,
+  `"module"` and `"window_ms"`, 1,000 by default. It returns an error when a
+  trace is already running on the node. Start one only when someone asks for
+  it, never on a refresh.
+  """
+  def trace(%{"mode" => mode} = args, opts \\ []) do
     opts = Keyword.merge(@defaults, opts)
     {window, notes} = window(Map.put_new(args, "window_ms", 1_000), opts)
 
@@ -327,14 +492,22 @@ defmodule Phantom.Tools.Runtime do
            Trace.run(mode, target, window, opts[:max_events]) do
       notes = if capped, do: ["Stopped after #{opts[:max_events]} events." | notes], else: notes
       result = %{rows: rows, total: length(rows), notes: notes, errors: [], truncated: capped}
-      reply(result, session, opts, [])
-    else
-      {:error, message} -> {:reply, Phantom.Tool.error(message), session}
+      result(result, opts, [])
     end
   end
 
   @doc "One GenServer's messages over a short window: mailbox wait and handling time, callers, busy time."
-  def runtime_call_latency(%{"process" => ref} = args, session, opts \\ []) do
+  def runtime_call_latency(args, session, opts \\ []),
+    do: args |> call_latency(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Runs the trace that `runtime_call_latency` runs: one GenServer on this node.
+
+  Arguments: `"process"`, `"window_ms"`, 1,000 by default, and `"limit"`. It
+  shares `trace/2`'s one trace at a time.
+  """
+  def call_latency(%{"process" => ref} = args, opts \\ []) do
     opts = merge(opts, args)
     {window, notes} = window(Map.put_new(args, "window_ms", 1_000), opts)
 
@@ -348,14 +521,22 @@ defmodule Phantom.Tools.Runtime do
       result =
         Map.merge(result, %{errors: [], truncated: result.capped})
 
-      reply(result, session, opts, notes)
-    else
-      {:error, message} -> {:reply, Phantom.Tool.error(message), session}
+      result(result, opts, notes)
     end
   end
 
   @doc "Errors logged, grouped by who failed and why, with the latest crash's stacktrace."
-  def runtime_errors(args, session, opts \\ []) do
+  def runtime_errors(args, session, opts \\ []), do: args |> errors(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_errors` returns: errors logged, grouped by who failed and why.
+
+  Arguments: `"window_ms"`, `"order_by"` (`"last_at"` or `"count"`),
+  `"limit"` and `"nodes"`. Without a `Phantom.Tools.Runtime.ErrorBuffer`, it
+  listens for `"window_ms"`, 1,000 by default.
+  """
+  def errors(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
     {window, notes} = if args["window_ms"], do: window(args, opts), else: {nil, []}
     order_by = field(args["order_by"] || "last_at")
@@ -372,11 +553,21 @@ defmodule Phantom.Tools.Runtime do
     args
     |> on_nodes(opts, :errors, [collect_opts], window || collect_opts.default_window_ms)
     |> sort(order_by)
-    |> reply(session, opts, notes)
+    |> result(opts, notes)
   end
 
   @doc "A Phoenix application's endpoints, unreachable routes, LiveViews, channels or PubSub topics."
-  def runtime_phoenix(%{"show" => show} = args, session, opts \\ []) do
+  def runtime_phoenix(args, session, opts \\ []), do: args |> phoenix(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_phoenix` returns: one view of a Phoenix application.
+
+  Arguments: `"show"` (`"endpoints"`, `"unreachable_routes"`,
+  `"live_views"`, `"channels"` or `"pubsub"`), `"name"`, `"limit"`,
+  `"window_ms"` and `"nodes"`.
+  """
+  def phoenix(%{"show" => show} = args, opts \\ []) do
     opts = merge(opts, args)
     {window, notes} = window(args, opts)
 
@@ -393,11 +584,21 @@ defmodule Phantom.Tools.Runtime do
     args
     |> on_nodes(opts, {PhoenixCollect, phoenix_collector(show)}, [collect_opts], window)
     |> sort(phoenix_order(show, window))
-    |> reply(session, opts, notes)
+    |> result(opts, notes)
   end
 
   @doc "How long requests, LiveView callbacks, channel messages, queries, jobs and HTTP calls took over a window."
-  def runtime_telemetry(args, session, opts \\ []) do
+  def runtime_telemetry(args, session, opts \\ []), do: args |> telemetry(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_telemetry` returns: the timings of what finishes over a window.
+
+  Arguments: `"show"` (`"requests"`, `"live_view"`, `"channels"`, `"ecto"`,
+  `"oban"` or `"http"`), `"window_ms"`, 5,000 by default, `"limit"` and
+  `"nodes"`.
+  """
+  def telemetry(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
     default_window = min(@telemetry_ms, opts[:max_window_ms])
     {window, notes} = window(Map.put_new(args, "window_ms", default_window), opts)
@@ -413,11 +614,20 @@ defmodule Phantom.Tools.Runtime do
     args
     |> on_nodes(opts, {TelemetryCollect, :telemetry}, [collect_opts], window)
     |> sort(:p95_us)
-    |> reply(session, opts, notes)
+    |> result(opts, notes)
   end
 
   @doc "The application's own `Telemetry.Metrics`, summarized over a window, with their history."
-  def runtime_metrics(args, session, opts \\ []) do
+  def runtime_metrics(args, session, opts \\ []), do: args |> metrics(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_metrics` returns: your `Telemetry.Metrics` over a window.
+
+  Arguments: `"name"`, `"window_ms"`, 10,000 by default, `"limit"` and
+  `"nodes"`. Name your metrics in the `:metrics` option.
+  """
+  def metrics(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
     default_window = min(@metrics_ms, opts[:max_window_ms])
     {window, notes} = window(Map.put_new(args, "window_ms", default_window), opts)
@@ -435,11 +645,21 @@ defmodule Phantom.Tools.Runtime do
     args
     |> on_nodes(opts, {MetricsCollect, :metrics}, [collect_opts], window)
     |> by_rank()
-    |> reply(session, opts, notes)
+    |> result(opts, notes)
   end
 
   @doc "Oban's queues with their backlog and producers, or its stuck, retrying, discarded, scheduled or unique jobs."
-  def runtime_oban(%{"show" => show} = args, session, opts \\ []) do
+  def runtime_oban(args, session, opts \\ []), do: args |> oban(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_oban` returns: one view of Oban's queues or jobs.
+
+  Arguments: `"show"` (`"queues"`, `"stuck"`, `"retrying"`, `"discarded"`,
+  `"scheduled"` or `"unique"`), `"queue"`, `"worker"`, `"older_than_s"`,
+  `"limit"` and `"nodes"`.
+  """
+  def oban(%{"show" => show} = args, opts \\ []) do
     opts = merge(opts, args)
 
     collect_opts = %{
@@ -455,7 +675,7 @@ defmodule Phantom.Tools.Runtime do
     args
     |> on_nodes(opts, {ObanCollect, oban_collector(show)}, [collect_opts], 0)
     |> uniq_jobs()
-    |> reply(session, opts, [])
+    |> result(opts, [])
   end
 
   @doc """
@@ -1173,8 +1393,13 @@ defmodule Phantom.Tools.Runtime do
     Map.update!(row, longest, &Enum.take(&1, div(length(&1), 2)))
   end
 
-  # Cuts the rows to the row and byte caps, then replies.
-  defp reply(result, session, opts, notes) do
+  defp reply({:ok, result}, session),
+    do: {:reply, result |> Map.delete(:total) |> Phantom.Tool.structured(), session}
+
+  defp reply({:error, message}, session), do: {:reply, Phantom.Tool.error(message), session}
+
+  # Cuts the rows to the row and byte caps.
+  defp result(result, opts, notes) do
     limit = opts[:max_rows]
     rows = result.rows |> Enum.take(limit) |> Enum.map(&jsonify/1)
     {rows, bytes_cut?} = take_bytes(rows, opts[:max_bytes])
@@ -1186,8 +1411,14 @@ defmodule Phantom.Tools.Runtime do
         do: notes ++ result.notes ++ ["Showing #{shown} of #{result.total} rows."],
         else: notes ++ result.notes
 
-    content = %{rows: rows, truncated: truncated, notes: notes, errors: result.errors}
-    {:reply, Phantom.Tool.structured(content), session}
+    {:ok,
+     %{
+       rows: rows,
+       total: result.total,
+       truncated: truncated,
+       notes: notes,
+       errors: result.errors
+     }}
   end
 
   defp take_bytes(rows, max_bytes) do

@@ -17,6 +17,8 @@ call them.
   loaded module, recent logs, and SQL through your Ecto repo. Mount it in
   development only.
 
+For people rather than agents, see the [Runtime Dashboard](runtime_dashboard.md).
+
 | Tool | Reads |
 | --- | --- |
 | `runtime_system` | OTP, Elixir, Phoenix and app versions, architecture, every loaded application, and the environment variables you name |
