@@ -26,7 +26,7 @@ defmodule Phantom.History.Table do
     counter = :atomics.new(1, signed: false)
     :atomics.put(counter, 1, last_seq(name))
     :ets.insert(name, {:bound, counter, max_entries})
-    :ok
+    trim(name, max_entries)
   end
 
   defp last_seq(name) do
@@ -36,37 +36,37 @@ defmodule Phantom.History.Table do
     end
   end
 
-  def next_row(name, %{at: at, method: method} = entry) when is_integer(at) do
-    [{:bound, counter, _max_entries}] = :ets.lookup(name, :bound)
+  def record(name, %{at: at, method: method} = entry) when is_integer(at) do
+    [{:bound, counter, max_entries}] = :ets.lookup(name, :bound)
     seq = :atomics.add_get(counter, 1, 1)
-    {seq, at, method, Map.get(entry, :name), Map.get(entry, :session_id), entry}
+    row = {seq, at, method, Map.get(entry, :name), Map.get(entry, :session_id), entry}
+    :ets.insert(name, row)
+    trim(name, max_entries)
   end
 
-  def insert(name, row), do: :ets.insert(name, row)
-
-  @doc "Drops the rows past the bound, and returns their numbers."
-  def drop_past_bound(name) do
-    [{:bound, _counter, max_entries}] = :ets.lookup(name, :bound)
-    keep_newest(name, max_entries)
-  end
-
-  @doc "Drops all but the newest `keep` rows, and returns their numbers."
-  def keep_newest(name, keep) when is_integer(keep) and keep >= 0 do
+  def trim(name, keep) when is_integer(keep) and keep >= 0 do
     [{:bound, counter, _max_entries}] = :ets.lookup(name, :bound)
-    drop_through(name, :atomics.get(counter, 1) - keep, [])
+    drop_through(name, :atomics.get(counter, 1) - keep)
   end
 
   # Drops from the oldest row up, not only the row that just passed the bound,
   # so a row that a slow writer inserts late is dropped by the next one.
-  defp drop_through(name, last, dropped) do
+  defp drop_through(name, last) do
     case :ets.first(name) do
       seq when is_integer(seq) and seq <= last ->
         :ets.delete(name, seq)
-        drop_through(name, last, [seq | dropped])
+        drop_through(name, last)
 
       _newer_or_bound ->
-        dropped
+        :ok
     end
+  end
+
+  @doc "The rows' sequence numbers."
+  def seqs(name) do
+    name
+    |> :ets.select([{{:"$1", :_, :_, :_, :_, :_}, [], [:"$1"]}])
+    |> MapSet.new()
   end
 
   def list(name, filters) do

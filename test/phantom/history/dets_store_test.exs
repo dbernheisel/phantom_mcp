@@ -22,6 +22,12 @@ defmodule Phantom.History.DETSStoreTest do
 
   defp recorded_at(name), do: name |> DETSStore.list([]) |> Enum.map(& &1.at)
 
+  # What the store's timer does.
+  defp save(name) do
+    send(name, :save)
+    :sys.get_state(name)
+  end
+
   test "reopens its file after its process restarts", %{name: name} = ctx do
     start_store(ctx)
     record_all(name, 1..3)
@@ -36,9 +42,11 @@ defmodule Phantom.History.DETSStoreTest do
     assert recorded_at(name) == [4, 3, 2, 1]
   end
 
-  test "reopens its file after its process is killed", %{name: name} = ctx do
+  test "reopens what it last saved after its process is killed", %{name: name} = ctx do
     pid = start_store(ctx)
     record_all(name, 1..3)
+    save(name)
+    record_all(name, 4..4)
 
     ref = Process.monitor(pid)
     Process.exit(pid, :kill)
@@ -51,11 +59,78 @@ defmodule Phantom.History.DETSStoreTest do
 
   test "drops the oldest entries from the file too", %{name: name} = ctx do
     start_store(ctx, max_entries: 5)
-    record_all(name, 1..10)
+    record_all(name, 1..5)
+    save(name)
+    record_all(name, 6..10)
+    save(name)
     assert :dets.info(name, :size) == 5
 
     :ok = DETSStore.trim(name, 2)
+    save(name)
     assert :dets.info(name, :size) == 2
+  end
+
+  test "keeps the file bounded when recording processes are killed", %{name: name} = ctx do
+    start_store(ctx, max_entries: 20)
+
+    test = self()
+
+    for _ <- 1..500 do
+      {pid, ref} =
+        spawn_monitor(fn ->
+          send(test, {:recording, self()})
+          record_all(name, 1..1_000)
+        end)
+
+      assert_receive {:recording, ^pid}
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+    end
+
+    record_all(name, 1..20)
+    save(name)
+
+    assert length(DETSStore.list(name, [])) == 20
+    assert :dets.info(name, :size) == 20
+  end
+
+  test "records and reads while the file is stalled, and saves once it recovers",
+       %{name: name} = ctx do
+    store = start_store(ctx, max_entries: 5)
+    record_all(name, 1..1)
+    dets = :dets.info(name, :pid)
+    :erlang.suspend_process(dets)
+    send(name, :save)
+
+    recording = Task.async(fn -> record_all(name, 2..100) end)
+    assert Task.yield(recording, to_timeout(second: 1))
+    assert recorded_at(name) == [100, 99, 98, 97, 96]
+    assert {:message_queue_len, 0} = Process.info(store, :message_queue_len)
+
+    :erlang.resume_process(dets)
+    save(name)
+    assert :dets.info(name, :size) == 5
+
+    :ok = stop_supervised(DETSStore)
+    start_store(ctx)
+    assert recorded_at(name) == [100, 99, 98, 97, 96]
+  end
+
+  @tag :capture_log
+  test "restarts from its file when DETS stops", %{name: name} = ctx do
+    store = start_store(ctx)
+    record_all(name, 1..3)
+    save(name)
+
+    ref = Process.monitor(store)
+    Process.exit(:dets.info(name, :pid), :kill)
+    record_all(name, 4..4)
+    send(store, :save)
+    assert_receive {:DOWN, ^ref, :process, ^store, _reason}
+
+    :ok = stop_supervised(DETSStore)
+    start_store(ctx)
+    assert recorded_at(name) == [3, 2, 1]
   end
 
   test "applies a lower bound to the entries it reopens", %{name: name} = ctx do
@@ -65,6 +140,7 @@ defmodule Phantom.History.DETSStoreTest do
 
     start_store(ctx, max_entries: 2)
     assert recorded_at(name) == [5, 4]
+    save(name)
     assert :dets.info(name, :size) == 2
   end
 

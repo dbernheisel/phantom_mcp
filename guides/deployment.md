@@ -190,7 +190,9 @@ config :phantom_mcp, :history,
 
 Phantom reads this when its application starts, and doesn't start when it can't
 open the file. Put the file on a disk that outlives a deploy, such as a mounted
-volume.
+volume. Calls never wait for the file: the store saves to it every few seconds
+and when it stops, so a node that is killed loses its last few seconds of
+history.
 
 Past `:max_entries`, 1,000 by default, each new entry drops the oldest one, in
 memory and in the file. The bound counts entries, not bytes.

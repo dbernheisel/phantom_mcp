@@ -15,7 +15,7 @@ defmodule Phantom.History.ETSStore do
 
   ```mermaid
   flowchart LR
-    call[Process handling a call] -- record --> ets[(ETS)]
+    caller[Process handling a call] -- record --> ets[(ETS)]
     reader[Reader] -- list, counts --> ets
     store[ETSStore process] -. owns .-> ets
   ```
@@ -34,11 +34,7 @@ defmodule Phantom.History.ETSStore do
   end
 
   @impl Phantom.History.Store
-  def record(name, entry) do
-    Table.insert(name, Table.next_row(name, entry))
-    Table.drop_past_bound(name)
-    :ok
-  end
+  defdelegate record(name, entry), to: Table
 
   @impl Phantom.History.Store
   defdelegate list(name, filters), to: Table
@@ -47,10 +43,7 @@ defmodule Phantom.History.ETSStore do
   defdelegate counts(name, filters), to: Table
 
   @impl Phantom.History.Store
-  def trim(name, keep) do
-    Table.keep_newest(name, keep)
-    :ok
-  end
+  defdelegate trim(name, keep), to: Table
 
   @impl GenServer
   def init(opts) do
