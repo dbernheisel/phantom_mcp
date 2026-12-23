@@ -82,12 +82,13 @@ defmodule Phantom.Dashboard.Router do
   @doc false
   # The paths of the dashboard and of its socket, as the browser sees them: with
   # the endpoint's own path, and for the dashboard, its scope's params filled in.
+  # The dashboard's is empty at the root, since a link to `//page` is another host.
   def __session__(conn, live_socket_path) do
     mounted_at =
       if conn.path_params["page"], do: Enum.drop(conn.path_info, -1), else: conn.path_info
 
     %{
-      "base_path" => "/" <> Enum.join(conn.script_name ++ mounted_at, "/"),
+      "base_path" => Enum.map_join(conn.script_name ++ mounted_at, &"/#{&1}"),
       "live_socket_path" => conn.private.phoenix_endpoint.path(live_socket_path)
     }
   end

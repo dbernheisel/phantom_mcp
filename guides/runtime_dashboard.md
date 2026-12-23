@@ -60,7 +60,7 @@ defmodule MyAppWeb.UserAuth do
 
   def on_mount(:require_staff, _params, session, socket) do
     case MyApp.Accounts.get_user_by_session_token(session["user_token"]) do
-      %{staff?: true} -> {:cont, socket}
+      {%{staff?: true}, _inserted_at} -> {:cont, socket}
       _ -> {:halt, redirect(socket, to: "/")}
     end
   end

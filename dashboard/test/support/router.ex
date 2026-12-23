@@ -16,6 +16,12 @@ defmodule Phantom.DashboardTest.Router do
     plug :require_staff
   end
 
+  scope "/", host: "runtime." do
+    pipe_through :browser
+
+    runtime_dashboard "/", live_session_name: :root_runtime_dashboard
+  end
+
   scope "/" do
     pipe_through :browser
 

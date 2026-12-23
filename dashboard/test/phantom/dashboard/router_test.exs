@@ -39,6 +39,15 @@ defmodule Phantom.Dashboard.RouterTest do
     assert %{css: ["/runtime/css-" <> _], links: ["/runtime/overview" | _]} = paths(html)
   end
 
+  test "mounts at the root of a host" do
+    for path <- ["/", "/overview"] do
+      conn = get(%{build_conn() | host: "runtime.example.com"}, path)
+
+      assert %{css: ["/css-" <> _], js: ["/js-" <> _], links: ["/overview" | _]} =
+               conn |> html_response(200) |> paths()
+    end
+  end
+
   test "fills in the params of the scope it's in" do
     assert {:ok, _view, html} = live(build_conn(), "/orgs/acme/runtime")
     assert %{css: ["/orgs/acme/runtime/css-" <> _], links: links} = paths(html)
