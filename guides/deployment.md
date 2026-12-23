@@ -168,6 +168,40 @@ values into headers.
 > served to another from a shared cache. Omit the hints unless you're sure
 > the result is the same for every user who may request it.
 
+## Call history
+
+Phantom keeps a bounded history of MCP calls on each node, in the store you
+configure:
+
+| Store | Keeps entries | After a restart |
+|---|---|---|
+| `Phantom.History.ETSStore` (default) | In memory | Lost |
+| `Phantom.History.DETSStore` | In memory and in a file | Loaded from the file |
+
+Phantom doesn't record calls itself yet. Until it does, the history holds what
+your application gives `Phantom.History.record/1`.
+
+```elixir
+config :phantom_mcp, :history,
+  store: Phantom.History.DETSStore,
+  path: "/var/lib/my_app/history.dets",
+  max_entries: 5_000
+```
+
+Phantom reads this when its application starts, and doesn't start when it can't
+open the file. Put the file on a disk that outlives a deploy, such as a mounted
+volume.
+
+Past `:max_entries`, 1,000 by default, each new entry drops the oldest one, in
+memory and in the file. The bound counts entries, not bytes.
+
+The history is per node: each node keeps the calls it handled, nothing is shared
+between nodes, and each node needs its own file. Read another node's history
+with `:erpc.call(node, Phantom.History, :list, [])`.
+
+`Phantom.History.list/1` and `Phantom.History.counts/1` filter by method, name,
+session and time. For another store, implement `Phantom.History.Store`.
+
 ## Distributed tracing
 
 Under MCP `2026-07-28`, clients carry W3C Trace Context (`traceparent`,
