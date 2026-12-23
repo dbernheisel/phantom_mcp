@@ -634,7 +634,9 @@ defmodule MyApp.MCP.Audit do
 end
 ```
 
-Call `MyApp.MCP.Audit.attach()` when your application starts.
+Call `MyApp.MCP.Audit.attach()` when your application starts. In `params`, the
+values of your own tools' fields with
+[`redact: true`](tools.md#redacting-sensitive-arguments) are masked.
 
 ## Several nodes
 

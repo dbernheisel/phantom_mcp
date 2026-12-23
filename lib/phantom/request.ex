@@ -1,6 +1,6 @@
 defmodule Phantom.Request do
   @moduledoc "Standard requests and responses for the MCP protocol"
-  defstruct [:id, :type, :method, :params, :response, :error, :spec, meta: %{}]
+  defstruct [:id, :type, :method, :params, :response, :error, :spec, :router, meta: %{}]
 
   @opaque t :: %__MODULE__{
             id: String.t(),
@@ -10,6 +10,7 @@ defmodule Phantom.Request do
             response: map(),
             error: map() | nil,
             spec: Phantom.ResourceTemplate.t() | Phantom.Tool.t() | Phantom.Prompt.t(),
+            router: module() | nil,
             meta: map()
           }
 
@@ -75,7 +76,9 @@ defmodule Phantom.Request do
   ]
 
   import Phantom.Utils
+  alias Phantom.Cache
   alias Phantom.Session
+  alias Phantom.Tool.JSONSchema
 
   @doc "Invalid request"
   def invalid(message \\ nil) do
@@ -238,6 +241,12 @@ defmodule Phantom.Request do
   end
 
   @doc false
+  # The router says which arguments to redact when the request is inspected.
+  def build(raw_request, router) do
+    with {:ok, request} <- build(raw_request), do: {:ok, %{request | router: router}}
+  end
+
+  @doc false
   def build(nil), do: nil
 
   def build(%{"jsonrpc" => "2.0", "method" => method} = request) when is_binary(method) do
@@ -285,6 +294,66 @@ defmodule Phantom.Request do
 
   def build(_request),
     do: {:error, struct!(__MODULE__, id: nil, response: error(nil, invalid()))}
+
+  @doc false
+  # Mask the redacted arguments in a request's params. The arguments of a tool
+  # or event type the router doesn't have are masked whole, since nothing says
+  # which of them are sensitive.
+  def redact_params("tools/call", params, router), do: redact_arguments(params, router, :tools)
+  def redact_params("events/" <> _, params, router), do: redact_arguments(params, router, :events)
+  # A task's params don't name its tool, so its answers are masked whole too.
+  def redact_params("tasks/" <> _, params, router), do: redact_arguments(params, router, :tasks)
+  def redact_params(_method, params, _router), do: params
+
+  defp redact_arguments(%{} = params, router, type) do
+    redact =
+      case Cache.fetch_redacted(router, type, params["name"]) do
+        {:ok, redacted} -> &JSONSchema.redact(redacted, &1)
+        :error -> fn _args -> JSONSchema.mask() end
+      end
+
+    Map.new(params, fn
+      {"arguments", args} -> {"arguments", redact.(args)}
+      {"inputResponses", responses} -> {"inputResponses", redact_responses(responses, redact)}
+      param -> param
+    end)
+  end
+
+  defp redact_arguments(nil, _router, _type), do: nil
+  defp redact_arguments(_params, _router, _type), do: JSONSchema.mask()
+
+  # The handler gets an elicitation's answer merged into its arguments.
+  defp redact_responses(%{} = responses, redact) do
+    Map.new(responses, fn
+      {key, %{"content" => content} = response} ->
+        {key, %{response | "content" => redact.(content)}}
+
+      {key, response} ->
+        {key, redact.(response)}
+    end)
+  end
+
+  defp redact_responses(responses, redact), do: redact.(responses)
+
+  @doc false
+  # Mask the redacted arguments in a decoded JSON-RPC message or batch.
+  def redact_body(%{"_json" => batch} = body, router) when is_list(batch),
+    do: %{body | "_json" => Enum.map(batch, &redact_body(&1, router))}
+
+  def redact_body(%{"method" => method, "params" => params} = body, router),
+    do: %{body | "params" => redact_params(method, params, router)}
+
+  def redact_body(%{"result" => result} = body, _router),
+    do: %{body | "result" => redact_answer(result)}
+
+  def redact_body(body, _router), do: body
+
+  @doc false
+  # Mask a client's answer to an elicitation, which doesn't name its tool.
+  def redact_answer(%{"action" => _, "content" => _} = answer),
+    do: %{answer | "content" => JSONSchema.mask()}
+
+  def redact_answer(response), do: response
 
   defp valid_id?(request) do
     not Map.has_key?(request, "id") or is_binary(request["id"]) or is_integer(request["id"])
@@ -726,5 +795,13 @@ defmodule Phantom.Request do
           message: message
         })
     }
+  end
+end
+
+defimpl Inspect, for: Phantom.Request do
+  def inspect(request, opts) do
+    params = Phantom.Request.redact_params(request.method, request.params, request.router)
+    response = Phantom.Request.redact_answer(request.response)
+    Inspect.Any.inspect(%{request | params: params, response: response}, opts)
   end
 end

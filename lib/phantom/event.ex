@@ -243,7 +243,13 @@ defmodule Phantom.Event do
   @doc false
   # Read the events after `cursor` from the type's handler or buffer, applying
   # `maxEvents` and `maxAgeMs`. Returns `{:ok, batch}` or `{:error, error}`.
-  def fetch(%__MODULE__{emit_only: true} = event, args, cursor, session, opts) do
+  def fetch(%__MODULE__{} = event, args, cursor, session, opts) do
+    do_fetch(event, args, cursor, session, opts)
+  catch
+    kind, reason -> JSONSchema.reraise(kind, reason, __STACKTRACE__, event.input_schema)
+  end
+
+  defp do_fetch(%__MODULE__{emit_only: true} = event, args, cursor, session, opts) do
     match = fn occurrence -> matches?(event, args, occurrence, session) end
 
     {:ok,
@@ -254,7 +260,7 @@ defmodule Phantom.Event do
      )}
   end
 
-  def fetch(%__MODULE__{} = event, args, cursor, session, opts) do
+  defp do_fetch(%__MODULE__{} = event, args, cursor, session, opts) do
     case apply(event.handler, event.function, [args, cursor, session]) do
       {:ok, %{events: events} = batch} when is_list(events) ->
         {:ok,

@@ -33,7 +33,8 @@ defmodule Phantom.Router.CallTool do
       method: "tools/call",
       params: params,
       meta: meta,
-      type: "message"
+      type: "message",
+      router: router
     }
 
     session = %{session | pid: self(), request: request}

@@ -69,6 +69,7 @@ defmodule Phantom.Tool.JSONSchema do
   | `:pattern` or `:format` | `string` or `Regex` | Regex pattern the string must match |
   | `:message` | `string` | Custom error message on validation failure |
   | `:validate` | `function` | Custom validator (see below) |
+  | `:redact` | `boolean` | Show `**redacted**` instead of the value in logs and errors (default: `false`, see below) |
 
   Options like `:in`, `:greater_than_or_equal_to`, `:less_than_or_equal_to`,
   and `:format` are Ecto-style aliases for their JSON Schema equivalents.
@@ -109,6 +110,20 @@ defmodule Phantom.Tool.JSONSchema do
       def validate_username(value) do
         if String.length(value) >= 3, do: :ok, else: {:error, "too short"}
       end
+
+  ## Redacted fields
+
+  Mark a field that holds a secret with `redact: true`. Its handler receives
+  the real value, but `inspect/1`, telemetry, validation errors and crash
+  reports show `**redacted**`. See the
+  [Tools](tools.md#redacting-sensitive-arguments) guide.
+
+      tool :connect_account, description: "Connect an account" do
+        field :token, :string, required: true, redact: true
+      end
+
+  On a field with nested fields, it redacts all of them. Clients don't see the
+  option.
 
   ## Reusable schemas
 
@@ -152,6 +167,7 @@ defmodule Phantom.Tool.JSONSchema do
           length: non_neg_integer() | nil,
           pattern: String.t() | nil,
           exclusion: list() | nil,
+          redact: boolean(),
           children: [field()] | nil
         }
 
@@ -160,7 +176,8 @@ defmodule Phantom.Tool.JSONSchema do
           type: String.t(),
           properties: map(),
           fields: [field()] | nil,
-          schema: map() | nil
+          schema: map() | nil,
+          redacted: map()
         }
 
   @type json :: %{
@@ -169,8 +186,17 @@ defmodule Phantom.Tool.JSONSchema do
           optional(:properties) => map()
         }
 
+  @mask "**redacted**"
+  @exception_fields [:__exception__, :module, :function, :arity, :protocol, :plug_status]
+
   # `schema` holds a map-based schema as given, so every keyword reaches clients.
-  defstruct required: [], type: "object", properties: %{}, fields: nil, schema: nil
+  # `redacted` says where the redacted fields are, as `redact/2` reads it.
+  defstruct required: [],
+            type: "object",
+            properties: %{},
+            fields: nil,
+            schema: nil,
+            redacted: %{}
 
   @callback __input_schema__() :: t()
 
@@ -357,7 +383,8 @@ defmodule Phantom.Tool.JSONSchema do
       type: "object",
       required: required,
       properties: properties,
-      fields: fields
+      fields: fields,
+      redacted: redacted_fields(fields)
     }
   end
 
@@ -413,8 +440,16 @@ defmodule Phantom.Tool.JSONSchema do
       length: Keyword.get(opts, :length),
       pattern: pattern,
       exclusion: Keyword.get(opts, :exclusion),
+      redact: redact_option!(name, Keyword.get(opts, :redact, false)),
       children: children
     }
+  end
+
+  defp redact_option!(_name, redact) when is_boolean(redact), do: redact
+
+  defp redact_option!(name, redact) do
+    raise ArgumentError,
+          ":redact on field #{inspect(name)} must be a boolean, got: #{inspect(redact)}"
   end
 
   def to_json(nil), do: %{required: [], type: "object", properties: %{}}
@@ -431,6 +466,97 @@ defmodule Phantom.Tool.JSONSchema do
       type: schema.type,
       properties: schema.properties
     })
+  end
+
+  @doc false
+  # What a redacted value is shown as.
+  def mask, do: @mask
+
+  @doc false
+  # Mask the values of redacted fields, given a schema or its `redacted` map. A
+  # value of the wrong shape for a field that holds redacted ones is masked
+  # whole, since it may be the secret itself.
+  def redact(nil, value), do: value
+  def redact(%__MODULE__{redacted: redacted}, value), do: redact(redacted, value)
+  def redact(redacted, value) when redacted == %{}, do: value
+  def redact(:mask, _value), do: @mask
+
+  def redact({:each, redacted}, values) when is_list(values),
+    do: Enum.map(values, &redact(redacted, &1))
+
+  def redact({:each, redacted}, value), do: redact(redacted, value)
+
+  def redact(redacted, %{} = params) do
+    Enum.reduce(redacted, params, fn {key, redacted}, params ->
+      case params do
+        %{^key => value} -> %{params | key => redact(redacted, value)}
+        _ -> params
+      end
+    end)
+  end
+
+  def redact(_redacted, _value), do: @mask
+
+  # Only the fields that hold redacted values, so masking skips the rest.
+  # Clients send string keys; `Phantom.Router.call_tool/4` may nest atom keys.
+  defp redacted_fields(fields) do
+    for field <- fields,
+        redacted = redacted_field(field),
+        key <- [field.name, to_string(field.name)],
+        into: %{},
+        do: {key, redacted}
+  end
+
+  defp redacted_field(%{redact: true}), do: :mask
+
+  defp redacted_field(%{children: children}) when is_list(children),
+    do: children |> redacted_fields() |> presence()
+
+  defp redacted_field(%{type: type}), do: redacted_type(type)
+
+  defp redacted_type({:array, subtype}) do
+    if redacted = redacted_type(subtype), do: {:each, redacted}
+  end
+
+  defp redacted_type(type) when type in [:string, :integer, :number, :boolean, :map, nil], do: nil
+
+  defp redacted_type(module),
+    do: if(input_schema_module?(module), do: presence(module.__input_schema__().redacted))
+
+  defp presence(redacted) when redacted == %{}, do: nil
+  defp presence(redacted), do: redacted
+
+  @doc false
+  # Raise again what failed while handling a schema's or a field's values. When
+  # some are redacted, the failure can hold them in a message, a thrown value,
+  # an exit reason or the arguments in the stacktrace, so only what says how and
+  # where it failed is kept.
+  def reraise(kind, reason, stacktrace, schema_or_field) do
+    if redacts?(schema_or_field) do
+      reason = redact_reason(kind, reason, stacktrace)
+      :erlang.raise(kind, reason, Plug.Crypto.prune_args_from_stacktrace(stacktrace))
+    else
+      :erlang.raise(kind, reason, stacktrace)
+    end
+  end
+
+  defp redacts?(nil), do: false
+  defp redacts?(%__MODULE__{redacted: redacted}), do: redacted != %{}
+  defp redacts?(field), do: redacted_field(field) != nil
+
+  defp redact_reason(:throw, _value, _stacktrace), do: @mask
+  defp redact_reason(:exit, reason, _stacktrace) when is_atom(reason), do: reason
+  defp redact_reason(:exit, {tag, _}, _stacktrace) when is_atom(tag), do: {tag, @mask}
+  defp redact_reason(:exit, _reason, _stacktrace), do: @mask
+
+  defp redact_reason(:error, reason, stacktrace) do
+    exception = Exception.normalize(:error, reason, stacktrace)
+
+    for {key, value} <- Map.from_struct(exception),
+        key not in @exception_fields and not is_nil(value),
+        reduce: exception do
+      exception -> %{exception | key => @mask}
+    end
   end
 
   @doc "Validate both DSL schemas and map-based JSON Schemas."
@@ -539,6 +665,9 @@ defmodule Phantom.Tool.JSONSchema do
   def validate(%__MODULE__{fields: fields}, params, handler) when is_list(fields),
     do: validate(fields, params, handler)
 
+  def validate(fields, params, _handler) when is_list(fields) and not is_map(params),
+    do: {:error, ["$: expected object"]}
+
   def validate(fields, params, handler) when is_list(fields) do
     {params, errors} = validate_fields(fields, params, "", handler)
 
@@ -589,12 +718,12 @@ defmodule Phantom.Tool.JSONSchema do
   end
 
   defp do_validate_field(field, value, path, handler) do
-    with :ok <- check_type(field.type, value, path, handler) do
+    with :ok <- check_type(field.type, field, value, path, handler) do
       []
-      |> check_enum(field.enum, value, path)
+      |> check_enum(field, value, path)
       |> check_exclusion(field.exclusion, value, path)
-      |> check_minimum(field.minimum, value, path)
-      |> check_maximum(field.maximum, value, path)
+      |> check_minimum(field, value, path)
+      |> check_maximum(field, value, path)
       |> check_greater_than(field.greater_than, value, path)
       |> check_less_than(field.less_than, value, path)
       |> check_length(field.length, value, path)
@@ -602,7 +731,7 @@ defmodule Phantom.Tool.JSONSchema do
       |> check_max_length(field.max_length, value, path)
       |> check_pattern(field.pattern, value, path)
       |> check_nested(field, value, path)
-      |> check_validate(field.validate, value, path, handler)
+      |> run_validator(field, value, path, handler)
       |> case do
         [] -> :ok
         errors -> {:error, Enum.reverse(errors)}
@@ -610,34 +739,41 @@ defmodule Phantom.Tool.JSONSchema do
     end
   end
 
-  defp check_type(:string, value, _path, _handler) when is_binary(value), do: :ok
+  defp show(field, value) do
+    case redacted_field(field) do
+      :mask -> @mask
+      redacted -> inspect(redact(redacted, value))
+    end
+  end
 
-  defp check_type(:string, value, path, _handler),
-    do: {:error, ["Field #{path}: expected string, got #{inspect(value)}"]}
+  defp check_type(:string, _field, value, _path, _handler) when is_binary(value), do: :ok
 
-  defp check_type(:integer, value, _path, _handler) when is_integer(value), do: :ok
+  defp check_type(:string, field, value, path, _handler),
+    do: {:error, ["Field #{path}: expected string, got #{show(field, value)}"]}
 
-  defp check_type(:integer, value, path, _handler),
-    do: {:error, ["Field #{path}: expected integer, got #{inspect(value)}"]}
+  defp check_type(:integer, _field, value, _path, _handler) when is_integer(value), do: :ok
 
-  defp check_type(:number, value, _path, _handler) when is_number(value), do: :ok
+  defp check_type(:integer, field, value, path, _handler),
+    do: {:error, ["Field #{path}: expected integer, got #{show(field, value)}"]}
 
-  defp check_type(:number, value, path, _handler),
-    do: {:error, ["Field #{path}: expected number, got #{inspect(value)}"]}
+  defp check_type(:number, _field, value, _path, _handler) when is_number(value), do: :ok
 
-  defp check_type(:boolean, value, _path, _handler) when is_boolean(value), do: :ok
+  defp check_type(:number, field, value, path, _handler),
+    do: {:error, ["Field #{path}: expected number, got #{show(field, value)}"]}
 
-  defp check_type(:boolean, value, path, _handler),
-    do: {:error, ["Field #{path}: expected boolean, got #{inspect(value)}"]}
+  defp check_type(:boolean, _field, value, _path, _handler) when is_boolean(value), do: :ok
 
-  defp check_type({:array, subtype}, value, path, handler) when is_list(value) do
+  defp check_type(:boolean, field, value, path, _handler),
+    do: {:error, ["Field #{path}: expected boolean, got #{show(field, value)}"]}
+
+  defp check_type({:array, subtype}, field, value, path, handler) when is_list(value) do
     errors =
       value
       |> Enum.with_index()
       |> Enum.reduce([], fn {elem, idx}, errors ->
         elem_path = "#{path}[#{idx}]"
 
-        case check_type(subtype, elem, elem_path, handler) do
+        case check_type(subtype, field, elem, elem_path, handler) do
           :ok -> errors
           {:error, new_errors} -> new_errors ++ errors
         end
@@ -649,22 +785,22 @@ defmodule Phantom.Tool.JSONSchema do
     end
   end
 
-  defp check_type({:array, _subtype}, value, path, _handler),
-    do: {:error, ["Field #{path}: expected array, got #{inspect(value)}"]}
+  defp check_type({:array, _subtype}, field, value, path, _handler),
+    do: {:error, ["Field #{path}: expected array, got #{show(field, value)}"]}
 
-  defp check_type(:map, value, _path, _handler) when is_map(value), do: :ok
+  defp check_type(:map, _field, value, _path, _handler) when is_map(value), do: :ok
 
-  defp check_type(:map, value, path, _handler),
-    do: {:error, ["Field #{path}: expected map, got #{inspect(value)}"]}
+  defp check_type(:map, field, value, path, _handler),
+    do: {:error, ["Field #{path}: expected map, got #{show(field, value)}"]}
 
-  defp check_type(nil, _value, _path, _handler), do: :ok
+  defp check_type(nil, _field, _value, _path, _handler), do: :ok
 
-  defp check_type(module, value, path, handler) when is_atom(module) do
+  defp check_type(module, field, value, path, handler) when is_atom(module) do
     if input_schema_module?(module) do
       schema = module.__input_schema__()
 
       do_validate_field(
-        build_field(:_, nil, children: schema.fields),
+        build_field(:_, nil, children: schema.fields, redact: field.redact),
         value,
         path,
         handler
@@ -674,14 +810,14 @@ defmodule Phantom.Tool.JSONSchema do
     end
   end
 
-  defp check_enum(errors, nil, _value, _path), do: errors
+  defp check_enum(errors, %{enum: nil}, _value, _path), do: errors
 
-  defp check_enum(errors, allowed, value, path) do
+  defp check_enum(errors, %{enum: allowed} = field, value, path) do
     if value in allowed do
       errors
     else
       [
-        "Field #{path}: value #{inspect(value)} not in allowed values: #{inspect(allowed)}"
+        "Field #{path}: value #{show(field, value)} not in allowed values: #{inspect(allowed)}"
         | errors
       ]
     end
@@ -697,29 +833,29 @@ defmodule Phantom.Tool.JSONSchema do
     end
   end
 
-  defp check_minimum(errors, nil, _value, _path), do: errors
+  defp check_minimum(errors, %{minimum: nil}, _value, _path), do: errors
 
-  defp check_minimum(errors, min, value, path) when is_number(value) do
+  defp check_minimum(errors, %{minimum: min} = field, value, path) when is_number(value) do
     if value >= min do
       errors
     else
-      ["Field #{path}: value #{inspect(value)} is less than minimum #{min}" | errors]
+      ["Field #{path}: value #{show(field, value)} is less than minimum #{min}" | errors]
     end
   end
 
-  defp check_minimum(errors, _min, _value, _path), do: errors
+  defp check_minimum(errors, _field, _value, _path), do: errors
 
-  defp check_maximum(errors, nil, _value, _path), do: errors
+  defp check_maximum(errors, %{maximum: nil}, _value, _path), do: errors
 
-  defp check_maximum(errors, max, value, path) when is_number(value) do
+  defp check_maximum(errors, %{maximum: max} = field, value, path) when is_number(value) do
     if value <= max do
       errors
     else
-      ["Field #{path}: value #{inspect(value)} is greater than maximum #{max}" | errors]
+      ["Field #{path}: value #{show(field, value)} is greater than maximum #{max}" | errors]
     end
   end
 
-  defp check_maximum(errors, _max, _value, _path), do: errors
+  defp check_maximum(errors, _field, _value, _path), do: errors
 
   defp check_greater_than(errors, nil, _, _), do: errors
 
@@ -835,39 +971,40 @@ defmodule Phantom.Tool.JSONSchema do
 
   defp check_pattern(errors, _pattern, _value, _path), do: errors
 
-  defp check_nested(errors, %{children: children}, value, path)
+  defp check_nested(errors, %{children: children} = field, value, path)
        when is_list(children) and is_map(value) do
-    {_params, nested_errors} = validate_fields(children, value, path, nil)
+    {_params, nested_errors} =
+      children |> inherit_redact(field) |> validate_fields(value, path, nil)
+
     nested_errors ++ errors
   end
 
   defp check_nested(errors, _field, _value, _path), do: errors
 
-  defp check_validate(errors, nil, _value, _path, _handler), do: errors
+  defp inherit_redact(children, %{redact: true}), do: Enum.map(children, &%{&1 | redact: true})
+  defp inherit_redact(children, _field), do: children
 
-  defp check_validate(errors, fun, value, path, _handler) when is_function(fun, 1) do
-    case fun.(value) do
+  defp run_validator(errors, field, value, path, handler) do
+    case check_validate(field.validate, value, handler) do
       :ok -> errors
-      {:error, reason} -> ["Field #{path}: #{reason}" | errors]
+      {:error, reason} -> ["Field #{path}: #{show_reason(field, reason)}" | errors]
     end
+  catch
+    kind, reason -> reraise(kind, reason, __STACKTRACE__, field)
   end
 
-  defp check_validate(errors, {m, f, a}, value, path, _handler) do
-    case apply(m, f, [value | a]) do
-      :ok -> errors
-      {:error, reason} -> ["Field #{path}: #{reason}" | errors]
-    end
-  end
+  # A validator's reason may quote the value. The `:message` option shows a
+  # fixed one instead.
+  defp show_reason(field, reason), do: if(redacts?(field), do: "is invalid", else: reason)
 
-  defp check_validate(errors, atom, value, path, handler)
-       when is_atom(atom) and not is_nil(handler) do
-    case apply(handler, atom, [value]) do
-      :ok -> errors
-      {:error, reason} -> ["Field #{path}: #{reason}" | errors]
-    end
-  end
+  defp check_validate(fun, value, _handler) when is_function(fun, 1), do: fun.(value)
+  defp check_validate({m, f, a}, value, _handler), do: apply(m, f, [value | a])
 
-  defp check_validate(errors, _atom, _value, _path, _handler), do: errors
+  defp check_validate(name, value, handler)
+       when is_atom(name) and not is_nil(name) and not is_nil(handler),
+       do: apply(handler, name, [value])
+
+  defp check_validate(_validate, _value, _handler), do: :ok
 
   defp fields_to_json_schema(fields) do
     Enum.reduce(fields, {%{}, []}, fn field, {props, required} ->

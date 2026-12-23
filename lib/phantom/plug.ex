@@ -522,7 +522,7 @@ defmodule Phantom.Plug do
               not is_map_key(params, "method") do
     session = conn.private.phantom.session
 
-    case Request.build(params) do
+    case Request.build(params, session.router) do
       {:ok, request} ->
         session.router.dispatch_method([request.method, request.params, request, session])
 
@@ -542,7 +542,7 @@ defmodule Phantom.Plug do
     session = conn.private.phantom.session
 
     with :ok <- validate_routing_headers(conn, params),
-         {:ok, request} <- Request.build(params) do
+         {:ok, request} <- Request.build(params, session.router) do
       session = hydrate_from_meta(session, request)
       session.router.dispatch_method([request.method, request.params, request, session])
 
@@ -632,7 +632,7 @@ defmodule Phantom.Plug do
 
     batch
     |> Enum.reduce_while({:ok, []}, fn params, {:ok, requests} ->
-      case Request.build(params) do
+      case Request.build(params, session.router) do
         {:ok, request} -> {:cont, {:ok, [request | requests]}}
         {:error, _request} -> {:halt, :error}
       end
@@ -889,27 +889,24 @@ defmodule Phantom.Plug do
       else: put_resp_header(conn, "mcp-session-id", session_id)
   end
 
-  defp continue(state) do
-    {state, exceptions} =
-      state
-      |> incoming_requests()
-      |> Enum.reduce({state, []}, &process_request/2)
+  defp continue(state, requests) do
+    {state, exceptions} = Enum.reduce(requests, {state, []}, &process_request/2)
 
     maybe_reraise(state, exceptions)
   end
 
-  defp incoming_requests(%{conn: %{method: "GET"}}), do: []
+  defp incoming_requests(%{method: "GET"}), do: []
 
-  defp incoming_requests(%{conn: %{body_params: %{"_json" => batch}}}), do: batch
+  defp incoming_requests(%{body_params: %{"_json" => batch}}), do: batch
 
-  defp incoming_requests(%{conn: %{body_params: body}}), do: List.wrap(body)
+  defp incoming_requests(%{body_params: body}), do: List.wrap(body)
 
   # Skip subsequent requests in a batch after the conn is halted.
   defp process_request(_request, {%{conn: %{halted: true}} = state, exceptions}),
     do: {state, exceptions}
 
   defp process_request(raw_request, {state, exceptions}) do
-    case Request.build(raw_request) do
+    case Request.build(raw_request, state.session.router) do
       {:ok, request} ->
         state
         |> prepare_for_dispatch(request)
@@ -1163,11 +1160,13 @@ defmodule Phantom.Plug do
   end
 
   defp stream_loop(conn, opts) do
+    requests = incoming_requests(conn)
+
     try do
       Session.start_loop(
-        conn: conn,
+        conn: redact_body(conn),
         pubsub: opts[:pubsub],
-        continue_fun: &continue/1,
+        continue_fun: &continue(&1, requests),
         session: conn.private.phantom.session,
         timeout: opts.session_timeout,
         stream_fun: do_stream_fun(&stream_fun/4, opts[:listener])
@@ -1188,9 +1187,21 @@ defmodule Phantom.Plug do
     end
   end
 
+  # The loop's state holds the conn, and whatever crashes there can log it.
+  defp redact_body(conn) do
+    router = conn.private.phantom.router
+
+    %{
+      conn
+      | body_params: Request.redact_body(conn.body_params, router),
+        params: Request.redact_body(conn.params, router)
+    }
+  end
+
   defp final_conn(conn) do
     receive do
-      {:phantom_final_conn, final} -> final
+      {:phantom_final_conn, final} ->
+        %{final | body_params: conn.body_params, params: conn.params}
     after
       0 -> conn
     end

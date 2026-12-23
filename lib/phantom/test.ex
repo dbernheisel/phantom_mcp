@@ -462,7 +462,11 @@ defmodule Phantom.Test do
       |> Map.merge(progress_meta(opts))
       |> put_tasks_capability(opts[:tasks])
 
-    request = %{build_request(method, params: Map.put(params, "_meta", meta)) | meta: meta}
+    request = %{
+      build_request(method, params: Map.put(params, "_meta", meta))
+      | meta: meta,
+        router: session.router
+    }
 
     session = %{
       session

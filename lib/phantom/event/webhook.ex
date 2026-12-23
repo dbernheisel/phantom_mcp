@@ -421,3 +421,14 @@ defmodule Phantom.Event.Webhook do
 
   defp allow_private?(router), do: option(router, :allow_private_webhook_urls, false)
 end
+
+defimpl Inspect, for: Phantom.Event.Webhook do
+  def inspect(webhook, opts) do
+    params = %{"name" => webhook.name, "arguments" => webhook.arguments}
+
+    %{"arguments" => args} =
+      Phantom.Request.redact_params("events/subscribe", params, webhook.router)
+
+    Inspect.Any.inspect(%{webhook | arguments: args}, opts)
+  end
+end

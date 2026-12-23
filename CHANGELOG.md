@@ -1,5 +1,14 @@
 ## Unreleased
 
+- New: `redact: true` on a tool or event `field` shows `**redacted**` instead of
+  its value in `inspect/1`, logs, `[:phantom, :dispatch]` telemetry `params`,
+  validation errors and crash reports. Handlers receive the real value, and
+  the schema clients see doesn't change. See the
+  [Tools](guides/tools.md#redacting-sensitive-arguments) guide.
+- Change: when a client calls a tool or an event type the router doesn't have,
+  `[:phantom, :dispatch]` telemetry `params` and an inspected `Phantom.Request`
+  show its arguments as `**redacted**`. So does the content of an elicitation's
+  answer in a `tasks/update` request or a client's response.
 - New: `runtime_ports` lists sockets opened with Erlang's `socket` backend
   (`inet_backend: :socket`) or with `:socket`, which it left out without
   saying so. Every socket has its `state`, `type` and `module`, and
