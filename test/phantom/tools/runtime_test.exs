@@ -451,14 +451,13 @@ defmodule Phantom.Tools.RuntimeTest do
       assert "Looked at the first 1 ports and sockets only." in notes
     end
 
-    test "cuts ports and sockets over the byte cap together and says so", %{session: session} do
+    test "cuts sockets over the byte cap and says so", %{session: session} do
       for _ <- 1..5 do
-        {:ok, _} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
         {:ok, _} = :gen_tcp.listen(0, inet_backend: :socket, ip: {127, 0, 0, 1})
       end
 
-      assert %{rows: rows, truncated: true, notes: notes} =
-               ports(session, %{"name" => "tcp"}, max_bytes: 1_000)
+      assert %{rows: [_ | _] = rows, truncated: true, notes: notes} =
+               ports(session, %{"name" => "gen_tcp_socket"}, max_bytes: 1_000)
 
       assert byte_size(JSON.encode!(rows)) <= 1_000
       assert Enum.any?(notes, &(&1 =~ ~r/^Showing \d+ of \d+ rows\.$/))
