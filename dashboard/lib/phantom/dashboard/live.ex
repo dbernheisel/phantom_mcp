@@ -2,11 +2,14 @@ defmodule Phantom.Dashboard.Live do
   @moduledoc false
   use Phoenix.LiveView
 
+  import Phantom.Dashboard.Components
+
   alias Phantom.Dashboard.Overview
   alias Phantom.Dashboard.PageNotFound
 
-  # The sidebar's pages, in order: path, title and LiveComponent.
-  @pages [{"overview", "Overview", Overview}]
+  # In the sidebar's order, a group's pages together. `component` is the
+  # LiveComponent that shows the page.
+  @pages [%{path: "overview", title: "Overview", group: "Node", component: Overview}]
 
   @impl true
   def mount(_params, session, socket) do
@@ -21,31 +24,26 @@ defmodule Phantom.Dashboard.Live do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    {page, title, component} = page(params["page"])
-    {:noreply, assign(socket, page: page, page_title: title, component: component)}
+    page = page(params["page"])
+    {:noreply, assign(socket, page: page, page_title: page.title)}
   end
+
+  @impl true
+  def handle_event("open_page", %{"page" => path}, socket),
+    do: {:noreply, push_patch(socket, to: "#{socket.assigns.base_path}/#{path}")}
 
   @impl true
   def render(assigns) do
     ~H"""
     <div class="dashboard">
-      <nav aria-label="Runtime pages">
-        <b>Runtime Dashboard</b>
-        <.link
-          :for={{page, title, _component} <- @pages}
-          patch={"#{@base_path}/#{page}"}
-          aria-current={page == @page && "page"}
-        >
-          {title}
-        </.link>
-      </nav>
+      <.sidebar pages={@pages} current={@page.path} base_path={@base_path} />
       <main>
-        <.live_component module={@component} id={@page} />
+        <.live_component module={@page.component} id={@page.path} />
       </main>
     </div>
     """
   end
 
   defp page(nil), do: hd(@pages)
-  defp page(page), do: List.keyfind(@pages, page, 0) || raise(PageNotFound, page: page)
+  defp page(path), do: Enum.find(@pages, &(&1.path == path)) || raise(PageNotFound, page: path)
 end

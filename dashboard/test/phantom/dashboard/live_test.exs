@@ -34,6 +34,12 @@ defmodule Phantom.Dashboard.LiveTest do
     assert has_element?(view, "h1", "Overview")
   end
 
+  test "opens the page picked on a narrow screen" do
+    {:ok, view, _html} = live(build_conn(), "/runtime")
+    view |> element("#page-picker") |> render_change(%{"page" => "overview"})
+    assert_patch(view, "/runtime/overview")
+  end
+
   test "an unknown page is a 404" do
     assert_error_sent 404, fn -> get(build_conn(), "/runtime/nope") end
   end

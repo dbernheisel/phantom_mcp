@@ -1,26 +1,31 @@
 :root {
   color-scheme: light dark;
   --panel: #fff;
-  --side: #eef0f2;
-  --line: #d9dde1;
-  --ink: #1c2227;
-  --mute: #58636d;
-  --accent: #2f5fd0;
+  --side: #f5f4fa;
+  --line: #dedce8;
+  --ink: #1e1b2e;
+  --mute: #625f76;
+  --accent: #5a4bc4;
   --bad: #b3261e;
-  --sel: #dfe8fb;
+  --sel: #e8e5fb;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --panel: #1b2025;
-    --side: #171b1f;
-    --line: #2e353c;
-    --ink: #e6e9ec;
-    --mute: #9aa5ae;
-    --accent: #7ea2f4;
-    --bad: #f0877f;
-    --sel: #25324d;
+    --panel: #191823;
+    --side: #201f2c;
+    --line: #363447;
+    --ink: #eceaf6;
+    --mute: #a5a2ba;
+    --accent: #a59bf5;
+    --bad: #f4938a;
+    --sel: #322d58;
   }
+}
+
+::selection {
+  background: var(--sel);
+  color: var(--ink);
 }
 
 * {
@@ -39,35 +44,107 @@ body {
   outline-offset: 2px;
 }
 
+select {
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+
+label {
+  color: var(--mute);
+  font-size: 0.8125rem;
+}
+
 .dashboard {
   display: grid;
-  grid-template-columns: 190px 1fr;
+  grid-template-columns: 212px 1fr;
   min-height: 100vh;
 }
 
-.dashboard > nav {
+.sidebar {
   background: var(--side);
   border-right: 1px solid var(--line);
-  padding: 12px 8px;
+  padding: 14px 10px;
 }
 
-.dashboard > nav b {
+.sidebar > b {
   display: block;
-  padding: 4px 10px 10px;
+  padding: 0 8px;
 }
 
-.dashboard > nav a {
-  display: block;
-  padding: 6px 10px;
-  border-radius: 6px;
+.sidebar > form {
+  display: none;
+}
+
+.sidebar h2 {
+  margin: 14px 0 2px;
+  padding: 0 8px;
   color: var(--mute);
-  text-decoration: none;
+  font-size: 0.75rem;
+  font-weight: 500;
 }
 
-.dashboard > nav a[aria-current] {
-  background: var(--sel);
+.sidebar ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sidebar a,
+.sidebar button {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
   color: var(--ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.sidebar button {
+  color: var(--mute);
+}
+
+.sidebar :is(a, button):hover,
+.sidebar a[aria-current] {
+  background: var(--sel);
+}
+
+.sidebar a[aria-current] {
+  color: var(--accent);
   font-weight: 600;
+}
+
+.sidebar [popover] {
+  width: 280px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 6px 20px rgb(20 16 50 / 0.18);
+}
+
+/* Beside its button, or in the middle where a browser can't place it there. */
+@supports (position-area: right) {
+  .sidebar [popover] {
+    inset: auto;
+    margin: 0 8px;
+    position-area: right span-bottom;
+    position-try-fallbacks: flip-block;
+  }
+}
+
+.sidebar [popover] p {
+  margin: 4px 0 0;
 }
 
 .dashboard > main {
@@ -87,28 +164,13 @@ body {
 .page h1 {
   flex: 1;
   margin: 0;
-  font-size: 1.0625rem;
+  font-size: 1.125rem;
 }
 
 .page h2 {
   margin: 16px 0 4px;
   font-size: 0.8125rem;
   color: var(--mute);
-}
-
-.page header label {
-  color: var(--mute);
-  font-size: 0.8125rem;
-}
-
-.page select {
-  max-width: 100%;
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--panel);
-  color: var(--ink);
-  font: inherit;
 }
 
 .page dl {
@@ -138,10 +200,17 @@ body {
     grid-template-rows: auto 1fr;
   }
 
-  .dashboard > nav {
-    display: flex;
-    flex-wrap: wrap;
+  .sidebar {
     border-right: 0;
     border-bottom: 1px solid var(--line);
+  }
+
+  .sidebar > form {
+    display: block;
+    padding: 8px 8px 0;
+  }
+
+  .sidebar > section {
+    display: none;
   }
 }
