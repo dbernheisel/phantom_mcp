@@ -1,5 +1,9 @@
 ## Unreleased
 
+- New: `config :phantom_mcp, :group` sets the options of the Group that Phantom
+  starts, such as a longer `:replicated_anti_entropy_interval` so an idle
+  application wakes less often. See the
+  [Deployment](guides/deployment.md#persistent-streams) guide.
 - New: `runtime_call_latency`, a runtime tool that traces one GenServer for a
   short window and reports each message's time waiting in the mailbox and
   handling it (p50, p95, max) by request, its callers, and how busy it was.
