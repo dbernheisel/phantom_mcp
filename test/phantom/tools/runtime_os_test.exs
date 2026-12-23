@@ -25,6 +25,7 @@ defmodule Phantom.Tools.RuntimeOsTest do
     @impl true
     def handle_call(request, {caller, _tag} = from, {name, test, answers}) do
       send(test, {name, request, caller, System.monotonic_time(:millisecond)})
+      send(test, {:priority, name, Process.info(caller, :priority)})
 
       case answers do
         %{^request => [{:after, ms, answer}]} ->
@@ -193,6 +194,26 @@ defmodule Phantom.Tools.RuntimeOsTest do
       end)
     end
 
+    test "doesn't call an os_mon that stopped between the samples", %{session: session} do
+      # Alone, so nothing else is being read when it stops.
+      only_cpu_sup = [start_memsup: false, start_disksup: false]
+      Application.load(:os_mon)
+      for {key, value} <- only_cpu_sup, do: Application.put_env(:os_mon, key, value)
+
+      on_exit(fn ->
+        for {key, _} <- only_cpu_sup, do: Application.put_env(:os_mon, key, true)
+      end)
+
+      start_os_mon()
+
+      log =
+        capture_log(fn ->
+          assert_no_cpu_reading(session, fn _server -> :ok = Application.stop(:os_mon) end)
+        end)
+
+      refute log =~ "OS_MON"
+    end
+
     # As cpu_sup does by itself after a measurement times out.
     @tag :capture_log
     test "gives no CPU use when cpu_sup replaces its measurement server", %{session: session} do
@@ -213,9 +234,10 @@ defmodule Phantom.Tools.RuntimeOsTest do
     wait_until(fn -> Process.info(server, :monitors) != {:monitors, []} end)
     reset.(server)
 
-    assert %{rows: [row], notes: [note]} = Task.await(reading)
-    assert %{cpu_percent: nil, memory: %{}, disks: [_ | _]} = row
-    assert note =~ "cpu_sup on #{node()} gave no reading"
+    assert %{rows: [row], notes: notes} = Task.await(reading)
+    assert %{cpu_percent: nil, cpu_count: count, load_1m: load} = row
+    assert count > 0 and is_float(load)
+    assert "os_mon's cpu_sup on #{node()} gave no reading for cpu_percent." in notes
   end
 
   defp measurement_server(cpu_sup), do: cpu_sup |> :sys.get_state() |> elem(1)
@@ -253,6 +275,24 @@ defmodule Phantom.Tools.RuntimeOsTest do
       assert second_at - first_at < 1_000
 
       refute "window_ms was cut to 1." in read(session, %{}, max_window_ms: 1).notes
+    end
+
+    test "gives no CPU use when the CPUs change between the samples", %{session: session} do
+      [first, {_cpus, busy, idle, misc}] = @cpu[@util]
+      cpu = %{@cpu | @util => [first, {[2, 1, 0], busy, idle, misc}]}
+      start_services(cpu_sup: cpu, memsup: @memory, disksup: @disks)
+
+      assert %{rows: [row], notes: [note]} = read(session, %{"window_ms" => 1})
+      assert %{cpu_percent: nil, cpu_count: 2, load_1m: 2.0} = row
+      assert note =~ "gave no reading for cpu_percent"
+    end
+
+    test "asks at low priority", %{session: session} do
+      start_services(cpu_sup: @cpu, memsup: @memory, disksup: @disks)
+      read(session, %{"window_ms" => 1})
+
+      for name <- [:cpu_sup, :memsup, :disksup],
+          do: assert_received({:priority, ^name, {:priority, :low}})
     end
 
     test "reports memory, swap, and the fullest disk first", %{session: session} do
@@ -350,7 +390,9 @@ defmodule Phantom.Tools.RuntimeOsTest do
       cpu = %{@cpu | @util => [{:error, :timeout}, since_boot]}
       start_services(cpu_sup: cpu, memsup: @memory, disksup: @disks)
 
-      assert %{rows: [%{cpu_percent: nil}], notes: [note]} = read(session, %{"window_ms" => 1})
+      assert %{rows: [%{cpu_percent: nil, load_1m: 2.0}], notes: [note]} =
+               read(session, %{"window_ms" => 1})
+
       assert note =~ "cpu_sup on #{node()} gave no reading"
     end
   end

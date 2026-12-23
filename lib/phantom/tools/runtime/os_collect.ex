@@ -5,10 +5,8 @@ defmodule Phantom.Tools.Runtime.OsCollect do
   # reads OTP's os_mon there. It never starts os_mon.
   #
   # An application that doesn't list os_mon has none of its modules. When
-  # os_mon is stopped, its functions log a warning and return zeros. So each
-  # service is called only while its module is loaded and it's registered.
-
-  @compile {:no_warn_undefined, [:cpu_sup, :memsup, :disksup]}
+  # os_mon is stopped, its functions log a warning and return zeros. So
+  # `call/3` makes every call, only while the service is loaded and running.
 
   # os_mon's functions wait without limit, as when disksup's own `df` hangs.
   # Each service gets the window and half the node's timeout, so one that hangs
@@ -29,7 +27,7 @@ defmodule Phantom.Tools.Runtime.OsCollect do
       {:disksup, &disks/0, %{disk_count: nil, disks: []}}
     ]
 
-    tasks = for {name, read, _empty} <- services, do: Task.async(fn -> read(name, read) end)
+    tasks = for {_name, read, _empty} <- services, do: Task.async(fn -> read(read) end)
     timeout = opts.window_ms + div(opts.timeout, 2)
     results = Task.yield_many(tasks, timeout: timeout, on_timeout: :kill_task)
 
@@ -37,8 +35,8 @@ defmodule Phantom.Tools.Runtime.OsCollect do
       services
       |> Enum.zip(results)
       |> Enum.reduce({%{node: node()}, []}, fn
-        {_service, {_task, {:ok, {:ok, fields}}}}, {row, notes} ->
-          {Map.merge(row, fields), notes}
+        {{name, _read, _empty}, {_task, {:ok, {:ok, fields, missing}}}}, {row, notes} ->
+          {Map.merge(row, fields), notes ++ missing_note(name, missing)}
 
         {{name, _read, empty}, {_task, failed}}, {row, notes} ->
           {Map.merge(row, empty), notes ++ [failure(name, failed)]}
@@ -47,13 +45,18 @@ defmodule Phantom.Tools.Runtime.OsCollect do
     %{rows: [row], total: 1, notes: notes}
   end
 
-  defp read(name, read) do
-    if Code.ensure_loaded?(name) and is_pid(Process.whereis(name)),
-      do: read.(),
-      else: :not_running
+  defp read(read) do
+    Process.flag(:priority, :low)
+    read.()
   catch
-    # The service stopped meanwhile.
+    # The service stopped during a call.
     :exit, _reason -> :error
+  end
+
+  defp call(service, function, args \\ []) do
+    if Code.ensure_loaded?(service) and is_pid(Process.whereis(service)),
+      do: apply(service, function, args),
+      else: :not_running
   end
 
   defp not_running do
@@ -69,30 +72,48 @@ defmodule Phantom.Tools.Runtime.OsCollect do
   defp failure(name, _error_or_timeout),
     do: "os_mon's #{name} on #{node()} gave no reading, so its fields are empty."
 
+  defp missing_note(_name, []), do: []
+
+  defp missing_note(name, missing),
+    do: ["os_mon's #{name} on #{node()} gave no reading for #{Enum.join(missing, ", ")}."]
+
   # cpu_sup reports the use since the same process last asked, and to a
   # process that never did, the average since boot. So the first answer only
-  # starts the window. If it failed or was forgotten since, the second is that
-  # average, and is dropped.
+  # starts the window.
   defp cpu(window_ms) do
-    cpu_sup = Process.whereis(:cpu_sup)
+    loads = %{
+      load_1m: load(call(:cpu_sup, :avg1)),
+      load_5m: load(call(:cpu_sup, :avg5)),
+      load_15m: load(call(:cpu_sup, :avg15))
+    }
 
-    with {[_ | _], _busy, _idle, _} <- :cpu_sup.util([:detailed]),
-         monitored_by = monitored_by(),
-         :ok <- Process.sleep(window_ms),
-         {[_ | _] = cpus, busy, _idle, _} <- :cpu_sup.util([:detailed]),
-         {^cpu_sup, ^monitored_by} <- {Process.whereis(:cpu_sup), monitored_by()},
-         [load_1m, load_5m, load_15m] <-
-           Enum.filter([:cpu_sup.avg1(), :cpu_sup.avg5(), :cpu_sup.avg15()], &is_integer/1) do
-      {:ok,
-       %{
-         cpu_count: length(cpus),
-         cpu_percent: busy |> Enum.sum_by(&elem(&1, 1)) |> Float.round(1),
-         load_1m: load(load_1m),
-         load_5m: load(load_5m),
-         load_15m: load(load_15m)
-       }}
+    case call(:cpu_sup, :util, [[:detailed]]) do
+      :not_running ->
+        :not_running
+
+      {[_ | _] = cpus, _busy, _idle, _} ->
+        cpu_fields(loads, length(cpus), cpu_percent(cpus, monitored_by(), window_ms))
+
+      _error ->
+        cpu_fields(loads, nil, nil)
+    end
+  end
+
+  defp cpu_fields(loads, count, percent) do
+    fields = Map.merge(loads, %{cpu_count: count, cpu_percent: percent})
+    {:ok, fields, for({field, nil} <- Enum.sort(fields), do: field)}
+  end
+
+  # The second answer covers the window only when cpu_sup still had the first
+  # and it was for the same CPUs. Otherwise it counts some or all from boot.
+  defp cpu_percent(cpus, monitored_by, window_ms) do
+    Process.sleep(window_ms)
+
+    with {^cpus, busy, _idle, _} <- call(:cpu_sup, :util, [[:detailed]]),
+         ^monitored_by <- monitored_by() do
+      busy |> Enum.sum_by(&elem(&1, 1)) |> Float.round(1)
     else
-      _ -> :error
+      _ -> nil
     end
   end
 
@@ -104,26 +125,27 @@ defmodule Phantom.Tools.Runtime.OsCollect do
   end
 
   # cpu_sup's loads are 256 times what `uptime` shows.
-  defp load(value), do: Float.round(value / 256, 2)
+  defp load(value) when is_integer(value), do: Float.round(value / 256, 2)
+  defp load(_error), do: nil
 
   defp memory do
-    case Map.new(:memsup.get_system_memory_data()) do
-      data when data == %{} ->
-        :error
-
-      data ->
-        {:ok,
-         %{
-           memory: %{
-             total_bytes: data[:system_total_memory] || data[:total_memory],
-             available_bytes: data[:available_memory],
-             free_bytes: data[:free_memory],
-             cached_bytes: data[:cached_memory],
-             buffered_bytes: data[:buffered_memory]
-           },
-           swap: swap(data)
-         }}
+    case call(:memsup, :get_system_memory_data) do
+      [_ | _] = data -> memory_fields(Map.new(data))
+      [] -> :error
+      :not_running -> :not_running
     end
+  end
+
+  defp memory_fields(data) do
+    memory = %{
+      total_bytes: data[:system_total_memory] || data[:total_memory],
+      available_bytes: data[:available_memory],
+      free_bytes: data[:free_memory],
+      cached_bytes: data[:cached_memory],
+      buffered_bytes: data[:buffered_memory]
+    }
+
+    {:ok, %{memory: memory, swap: swap(data)}, []}
   end
 
   defp swap(%{total_swap: total, free_swap: free}), do: %{total_bytes: total, free_bytes: free}
@@ -134,8 +156,15 @@ defmodule Phantom.Tools.Runtime.OsCollect do
   # up there, whatever this node's timeout. It reports a disk of size 0 when it
   # has none.
   defp disks do
+    case call(:disksup, :get_disk_data) do
+      :not_running -> :not_running
+      data -> disk_fields(data)
+    end
+  end
+
+  defp disk_fields(data) do
     disks =
-      for {mount, total_kib, used_percent} when total_kib > 0 <- :disksup.get_disk_data() do
+      for {mount, total_kib, used_percent} when total_kib > 0 <- data do
         %{
           mounted_on: IO.iodata_to_binary(mount),
           total_bytes: total_kib * 1024,
@@ -143,6 +172,7 @@ defmodule Phantom.Tools.Runtime.OsCollect do
         }
       end
 
-    {:ok, %{disk_count: length(disks), disks: Enum.sort_by(disks, & &1.used_percent, :desc)}}
+    disks = Enum.sort_by(disks, & &1.used_percent, :desc)
+    {:ok, %{disk_count: length(disks), disks: disks}, []}
   end
 end

@@ -216,10 +216,11 @@ own and logs an alarm when one is almost full.
   don't fit `:max_bytes`, the list is cut, `truncated` is true, and
   `disk_count` still counts them all.
 
-When one of `os_mon`'s services is turned off, its fields are empty and a note
-says so. The same goes for one that doesn't answer within `window_ms` plus half
-of `:timeout`, or that restarts while the CPU use is measured, since the
-reading would then be the average since the machine started.
+When one of `os_mon`'s services is turned off, or doesn't answer within
+`window_ms` plus half of `:timeout`, its fields are empty and a note says so.
+`cpu_percent` alone is empty, with a note, when `os_mon` restarts or a CPU
+comes or goes during the window, since the reading would then count from when
+the machine started.
 
 > #### In a container {: .warning}
 >
