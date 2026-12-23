@@ -18,7 +18,7 @@ defmodule Phantom.Dashboard.ComponentsTest do
       html =
         render_component(&Components.sidebar/1, pages: pages, current: "ets", base_path: "/rt")
 
-      %{sidebar: LazyHTML.from_fragment(html)}
+      %{pages: pages, sidebar: LazyHTML.from_fragment(html)}
     end
 
     test "links each group's pages and marks the current one", %{sidebar: sidebar} do
@@ -28,6 +28,19 @@ defmodule Phantom.Dashboard.ComponentsTest do
                ~w[/rt/memory /rt/ets]
 
       assert sidebar |> LazyHTML.query("a[aria-current=page]") |> LazyHTML.text() =~ "ETS"
+    end
+
+    test "keeps the node picked in its links", %{pages: pages} do
+      html =
+        render_component(&Components.sidebar/1,
+          pages: pages,
+          current: "ets",
+          base_path: "/rt",
+          node: "a@host"
+        )
+
+      assert html |> LazyHTML.from_fragment() |> LazyHTML.query("a") |> LazyHTML.attribute("href") ==
+               ["/rt/memory?node=a%40host", "/rt/ets?node=a%40host"]
     end
 
     test "says in a popover why a page is unavailable", %{sidebar: sidebar} do

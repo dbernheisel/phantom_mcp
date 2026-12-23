@@ -1,31 +1,68 @@
 defmodule Phantom.Dashboard.OverviewTest do
   use ExUnit.Case, async: true
 
+  import Phoenix.ConnTest
   import Phoenix.LiveViewTest
 
   alias Phantom.Dashboard.Overview
-  alias Phoenix.LiveView.AsyncResult
+  alias Phantom.DashboardTest.PageLive
 
-  # Rendered from a result, since reaching the caps would take 100 nodes.
-  defp render_overview(result) do
-    memory = Map.merge(%{rows: [], total: 0, truncated: false, notes: [], errors: []}, result)
+  @endpoint Phantom.DashboardTest.Endpoint
+  @timeout to_timeout(second: 5)
 
-    rendered_to_string(
-      Overview.render(%{
-        __changed__: nil,
-        id: "overview",
-        myself: %Phoenix.LiveComponent.CID{cid: 1},
-        nodes: ["a@host"],
-        selected: "all",
-        memory: AsyncResult.ok(memory)
-      })
-    )
+  defp terms(view) do
+    view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("dt") |> texts()
   end
 
-  test "says when some nodes were left out" do
-    assert render_overview(%{total: 120, truncated: true, notes: ["Showing 0 of 120 rows."]}) =~
-             "Showing 0 of 120 nodes."
+  defp texts(elements), do: Enum.map(elements, &(&1 |> LazyHTML.text() |> String.trim()))
 
-    refute render_overview(%{}) =~ "Showing"
+  setup do
+    {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: %{"page" => Overview})
+    render_async(view, @timeout)
+    %{view: view}
+  end
+
+  test "shows a node's memory, I/O, run queues and memory change", %{view: view} do
+    assert terms(view) == [
+             "Total memory",
+             "Processes",
+             "ETS",
+             "Binary",
+             "Atoms",
+             "Total I/O in / out",
+             "Run queue, CPU",
+             "Run queue, I/O",
+             "Memory change over 20 ms"
+           ]
+
+    [change] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("dd:last-of-type")
+      |> texts()
+
+    assert change =~ ~r/^([+-][\d.]+ [KM]?B|0 B)$/
+  end
+
+  test "names the versions the node runs", %{view: view} do
+    assert has_element?(
+             view,
+             "header",
+             "OTP #{System.otp_release()}, Elixir #{System.version()}"
+           )
+  end
+
+  test "shows the allocators on request", %{view: view} do
+    refute has_element?(view, "table")
+
+    view |> element("#page-allocators") |> render_change(%{"allocators" => "true"})
+    render_async(view, @timeout)
+    assert has_element?(view, "#page-allocators input[type=checkbox][checked]")
+    assert has_element?(view, "td", "eheap_alloc")
+
+    view |> element("#page-allocators") |> render_change(%{"allocators" => "false"})
+    render_async(view, @timeout)
+    refute has_element?(view, "table")
   end
 end

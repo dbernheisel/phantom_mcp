@@ -26,7 +26,8 @@ defmodule Phantom.Dashboard.Router do
     :on_mount,
     :csp_nonce_assign_key,
     live_session_name: :runtime_dashboard,
-    live_socket_path: "/live"
+    live_socket_path: "/live",
+    runtime_opts: []
   ]
 
   @doc """
@@ -49,6 +50,10 @@ defmodule Phantom.Dashboard.Router do
     `runtime_dashboard_path`.
   - `:live_socket_path` - where your endpoint mounts `Phoenix.LiveView.Socket`.
     Default `"/live"`. Leave out the endpoint's own path, from its `:url`.
+  - `:runtime_opts` - the options of `Phantom.Tools.Runtime` that the pages read
+    with, such as `[timeout: 2_000, env_keys: ["RELEASE_NAME"]]`. They're kept
+    in the page's signed session, which its viewer can decode, so never put a
+    secret or a function in them. Default: none.
   """
   defmacro runtime_dashboard(path, opts \\ []) do
     # Naming a hook here doesn't need it compiled before the router.
@@ -85,7 +90,11 @@ defmodule Phantom.Dashboard.Router do
      [
        session:
          {__MODULE__, :__session__,
-          [opts[:live_socket_path], nonce_keys(opts[:csp_nonce_assign_key])]},
+          [
+            opts[:live_socket_path],
+            nonce_keys(opts[:csp_nonce_assign_key]),
+            opts[:runtime_opts]
+          ]},
        root_layout: {Phantom.Dashboard.Layouts, :root},
        on_mount: List.wrap(opts[:on_mount])
      ]}
@@ -98,7 +107,7 @@ defmodule Phantom.Dashboard.Router do
   # The paths of the dashboard and of its socket, as the browser sees them: with
   # the endpoint's own path, and for the dashboard, its scope's params filled in.
   # The dashboard's is empty at the root, since a link to `//page` is another host.
-  def __session__(conn, live_socket_path, nonce_keys) do
+  def __session__(conn, live_socket_path, nonce_keys, runtime_opts) do
     mounted_at =
       if conn.path_params["runtime_dashboard_page"],
         do: Enum.drop(conn.path_info, -1),
@@ -107,7 +116,8 @@ defmodule Phantom.Dashboard.Router do
     %{
       "base_path" => Enum.map_join(conn.script_name ++ mounted_at, &"/#{&1}"),
       "live_socket_path" => conn.private.phoenix_endpoint.path(live_socket_path),
-      "csp_nonces" => Map.new(nonce_keys, fn {tag, key} -> {tag, conn.assigns[key]} end)
+      "csp_nonces" => Map.new(nonce_keys, fn {tag, key} -> {tag, conn.assigns[key]} end),
+      "runtime_opts" => runtime_opts
     }
   end
 end

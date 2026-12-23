@@ -79,12 +79,53 @@ pages when someone signs out, disconnect their sockets, as
 [LiveView's security guide](https://hexdocs.pm/phoenix_live_view/security-model.html#disconnecting-all-instances-of-a-live-user)
 shows.
 
+## Pages
+
+| Page | Shows |
+| --- | --- |
+| Overview | Memory by kind and its change over 5 seconds, I/O, run queues, and on request the allocators |
+| System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
+| OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
+| Errors | The errors logged, grouped by who failed, where and why |
+
+A page reads when it opens, when you pick a node and when you pick **Refresh**.
+It never refreshes on its own, and its header says when it was read.
+
+Two pages need something in your application:
+
+- **OS** needs `os_mon`. While the node that serves the dashboard doesn't run
+  it, the page is dimmed in the sidebar and says why when picked. Add it in
+  `mix.exs`:
+
+  ```elixir
+  def application do
+    [extra_applications: [:logger, :os_mon]]
+  end
+  ```
+
+- **Errors** needs a `Phantom.Tools.Runtime.ErrorBuffer` in your supervision
+  tree, which keeps the latest 500 errors. Without one, the page has only the
+  errors logged in the second it listens for.
+
 ## Nodes
 
 Each page opens on the node that serves it. Pick another connected node, or
-all of them, in its header. A node that doesn't answer in time is named on the
-page, beside what the others returned. A node must run `phantom_mcp` to be
-read.
+all of them, in its header. The dashboard keeps the node picked from page to
+page, in the address. A node that doesn't answer in time is named on the page,
+beside what the others returned. A node must run `phantom_mcp` to be read.
+
+## Options for reading
+
+The pages read with the defaults of `Phantom.Tools.Runtime`. Change them with
+`:runtime_opts`, such as to wait less for each node, or to name the environment
+variables that System shows:
+
+```elixir
+runtime_dashboard "/runtime",
+  runtime_opts: [timeout: 2_000, env_keys: ["RELEASE_NAME", "PHX_HOST"]]
+```
+
+System shows the variables' values as they are, so never name a secret.
 
 ## Call history
 
@@ -131,8 +172,12 @@ Each page is a LiveComponent that works without the rest of the dashboard:
 <.live_component module={Phantom.Dashboard.Overview} id="overview" />
 ```
 
-It keeps its node picker, and takes your application's styles. The LiveView it's
-in decides who may see it.
+The pages are `Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`,
+`Phantom.Dashboard.OS` and `Phantom.Dashboard.Errors`. Each takes
+`runtime_opts` too.
+
+It keeps its node picker and Refresh, and takes your application's styles. The
+LiveView it's in decides who may see it.
 
 ## Reading from code
 

@@ -7,3 +7,12 @@
   `Phantom.Dashboard.History.ETSStore`, the default, keeps the latest 1,000
   entries in memory, and `Phantom.Dashboard.History.DETSStore` also keeps them
   in a file across restarts. Nothing records calls to it yet.
+- New: the System, OS and Errors pages. OS says how to add `os_mon` when it
+  isn't running, and is dimmed in the sidebar.
+- New: every page has Refresh, says when it was read, and names the nodes that
+  didn't answer. The dashboard keeps the node picked from page to page.
+- New: Overview shows the versions, how memory changes over 5 seconds, and on
+  request the allocators.
+- New: the `:runtime_opts` option of `runtime_dashboard`, and `runtime_opts` on
+  each page, read with options of `Phantom.Tools.Runtime`, such as `:timeout`
+  or `:env_keys`.

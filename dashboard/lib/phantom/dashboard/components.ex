@@ -14,6 +14,7 @@ defmodule Phantom.Dashboard.Components do
 
   attr :current, :string, required: true, doc: "the path of the page shown"
   attr :base_path, :string, required: true
+  attr :node, :string, default: nil, doc: "the node picked, for the pages' links to keep"
 
   def sidebar(assigns) do
     ~H"""
@@ -38,7 +39,7 @@ defmodule Phantom.Dashboard.Components do
         <h2>{group}</h2>
         <ul>
           <li :for={page <- pages}>
-            <.sidebar_page page={page} current={@current} base_path={@base_path} />
+            <.sidebar_page page={page} current={@current} base_path={@base_path} node={@node} />
           </li>
         </ul>
       </section>
@@ -58,46 +59,100 @@ defmodule Phantom.Dashboard.Components do
 
   defp sidebar_page(assigns) do
     ~H"""
-    <.link patch={"#{@base_path}/#{@page.path}"} aria-current={@page.path == @current && "page"}>
+    <.link patch={page_path(@base_path, @page, @node)} aria-current={@page.path == @current && "page"}>
       {@page.title}
     </.link>
     """
   end
 
+  @doc "Where a page is, for the node picked. Without one, for the node that serves it."
+  def page_path(base_path, page, nil), do: "#{base_path}/#{page.path}"
+
+  def page_path(base_path, page, node),
+    do: "#{base_path}/#{page.path}?#{URI.encode_query(node: node)}"
+
   @doc """
-  A page's title and its node picker, which sends the page `select_node` with
-  the `node` picked: a node's name, or `all`.
+  A page: its header and, once read, what's in it, which gets the result.
+
+  The header has the title, what was read and when, the page's own controls, a
+  node picker, which sends `select_node` with the `node` picked (a node's name,
+  or `all`), and Refresh, which sends `refresh`.
   """
   attr :id, :string, required: true, doc: "the page's own id"
   attr :title, :string, required: true
   attr :nodes, :list, required: true, doc: "the names of the nodes connected, this one first"
   attr :selected, :string, required: true
-  attr :target, :any, required: true, doc: "the page's @myself"
+  attr :picker_target, :any, required: true, doc: "who gets `select_node`; nil is the LiveView"
+  attr :myself, :any, required: true
+  attr :result, Phoenix.LiveView.AsyncResult, required: true, doc: "as `Page.read/4` assigns it"
 
-  def page_header(assigns) do
+  slot :meta, doc: "what was read, in a few words"
+  slot :controls
+  slot :inner_block, required: true
+
+  def page(assigns) do
     ~H"""
-    <header>
-      <h1>{@title}</h1>
-      <form id={"#{@id}-nodes"} phx-change="select_node" phx-target={@target}>
-        <label>
-          Node
-          <select name="node">
-            <option
-              :for={name <- node_names(@nodes, @selected)}
-              value={name}
-              selected={name == @selected}
-            >
-              {node_label(name)}
-            </option>
-          </select>
-        </label>
-      </form>
-    </header>
+    <div id={@id} class="page">
+      <header>
+        <h1>{@title}</h1>
+        <p class="meta">
+          <%= if @result.ok? do %>
+            {render_slot(@meta, @result.result)}
+            <span>read at {Calendar.strftime(@result.result.read_at, "%H:%M:%S")} UTC</span>
+          <% end %>
+        </p>
+        {render_slot(@controls)}
+        <form id={"#{@id}-nodes"} phx-change="select_node" phx-target={@picker_target}>
+          <label>
+            Node
+            <select name="node">
+              <option
+                :for={name <- node_names(@nodes, @selected)}
+                value={name}
+                selected={name == @selected}
+              >
+                {node_label(name)}
+              </option>
+            </select>
+          </label>
+        </form>
+        <button type="button" phx-click={!@result.loading && "refresh"} phx-target={@myself}>
+          {if @result.ok? && @result.loading, do: "Refreshing…", else: "Refresh"}
+        </button>
+      </header>
+      <p :if={@result.failed} role="alert">
+        Couldn't read the runtime. {if @result.ok?, do: "This is what was read before."}
+      </p>
+      <div :if={!@result.ok? && @result.loading} role="status" class="loading">
+        <span>Loading…</span>
+      </div>
+      <%= if @result.ok? do %>
+        <.missing_nodes result={@result.result} asked={asked(@nodes, @selected)} />
+        <ul :if={@result.result.notes != []} class="notes">
+          <li :for={note <- @result.result.notes}>{note}</li>
+        </ul>
+        {render_slot(@inner_block, @result.result)}
+      <% end %>
+    </div>
     """
   end
 
-  @doc "The names of the nodes a page can read, this one first."
-  def connected_nodes, do: Enum.map([node() | Node.list()], &to_string/1)
+  defp missing_nodes(assigns) do
+    ~H"""
+    <p :for={error <- @result.errors} role="alert">
+      {if length(@result.errors) < @asked, do: "Partial: "}{missing_node(error, @result.took_ms)}
+    </p>
+    """
+  end
+
+  defp missing_node(%{node: node, error: "timeout"}, took_ms),
+    do: "#{node} timed out after #{format_duration(took_ms)}."
+
+  defp missing_node(%{node: node, error: error}, _took_ms), do: "#{node}: #{error}"
+
+  # How many nodes the page asked.
+  defp asked(nodes, "all"), do: length(nodes)
+  defp asked(_nodes, _name), do: 1
 
   # The node picked stays in the list after it disconnects.
   defp node_names(nodes, selected), do: Enum.uniq((nodes ++ [selected]) -- ["all"]) ++ ["all"]
@@ -121,4 +176,41 @@ defmodule Phantom.Dashboard.Components do
     do: "#{:erlang.float_to_binary(size, decimals: 1)} #{unit}"
 
   defp format_bytes(size, [_unit | larger]), do: format_bytes(size / 1024, larger)
+
+  @doc """
+  A change in bytes, with its sign.
+
+      iex> Phantom.Dashboard.Components.format_bytes_change(-2048)
+      "-2.0 KB"
+
+      iex> Phantom.Dashboard.Components.format_bytes_change(0)
+      "0 B"
+  """
+  def format_bytes_change(bytes) when bytes > 0, do: "+#{format_bytes(bytes)}"
+  def format_bytes_change(bytes) when bytes < 0, do: "-#{format_bytes(-bytes)}"
+  def format_bytes_change(0), do: format_bytes(0)
+
+  @doc """
+  Milliseconds as people read them.
+
+      iex> Phantom.Dashboard.Components.format_duration(200)
+      "200 ms"
+
+      iex> Phantom.Dashboard.Components.format_duration(5_003)
+      "5 s"
+  """
+  def format_duration(ms) when ms < 1_000, do: "#{ms} ms"
+  def format_duration(ms), do: "#{round(ms / 1_000)} s"
+
+  @doc """
+  A number with its noun.
+
+      iex> Phantom.Dashboard.Components.count(1, "node", "nodes")
+      "1 node"
+
+      iex> Phantom.Dashboard.Components.count(3, "node", "nodes")
+      "3 nodes"
+  """
+  def count(1, one, _many), do: "1 #{one}"
+  def count(number, _one, many), do: "#{number} #{many}"
 end
