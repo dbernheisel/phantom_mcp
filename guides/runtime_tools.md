@@ -392,8 +392,9 @@ later isn't offered until Phantom lists it.
 > them to the model, cut to 1,000 characters each, mount it with
 > `runtime_db_stats: [sql_text: true]`.
 
-What's left still names your schemas, tables, columns and indexes, and in
-`connections`, the database's users and the addresses they connect from.
+What's left still names your schemas, tables, columns and indexes. In
+`connections`, and on MySQL in `long_running_queries` too, it also names the
+database's users and the addresses they connect from.
 
 With one repo running, it asks that one. With several, a call names one in
 `repo`. The `:repo` option limits the tool to one or a list, and a call that
@@ -410,10 +411,10 @@ take longer the larger the database is, and `diagnose`, `missing_fk_indexes` and
 three didn't finish in 2.5 seconds. Raise `:timeout` for such a schema. Nodes
 that share a database return the same rows, so ask one.
 
-That was tested with SQLite, and with PostgreSQL 18, `calls` and `outliers`
-included, on databases with little data. It wasn't tested on a large database,
-or on MySQL or MariaDB, where a server may also go on with a query that was
-cut off.
+That was tested with SQLite, PostgreSQL 18, `calls` and `outliers` included,
+and MySQL 8.4, on databases with little data. It wasn't tested on a large
+database or on MariaDB. A MySQL or MariaDB server may go on with a query that
+was cut off.
 
 `runtime_telemetry` is read-only. It attaches `:telemetry` handlers for
 `window_ms` (five seconds by default) and always detaches them, at the latest

@@ -445,6 +445,35 @@ defmodule Phantom.Tools.RuntimeDbStatsTest do
     assert row["ratio"] == "0.99"
   end
 
+  test "the process that runs the queries has low priority", %{session: session} do
+    test = self()
+
+    start_supervised!(
+      {PostgresRepo,
+       fn sql ->
+         send(test, Process.info(self(), :priority))
+         postgres([], %{columns: ["name"], rows: []}).(sql)
+       end}
+    )
+
+    assert %{errors: []} = direct(session, "table_size", repo: PostgresRepo)
+    assert_received {:priority, :low}
+    refute_received {:priority, :normal}
+  end
+
+  test "a failing MySQL query names the server's error, never its message", %{session: session} do
+    error = %MyXQL.Error{
+      message: @secret,
+      mysql: %{code: 1142, name: :ER_TABLEACCESS_DENIED_ERROR}
+    }
+
+    start_supervised!({MySQLRepo, fn _sql -> raise error end})
+
+    assert %{rows: [], errors: [%{error: error}]} = direct(session, "index_size", repo: MySQLRepo)
+    assert error =~ "MyXQL.Error, ER_TABLEACCESS_DENIED_ERROR"
+    refute error =~ @secret
+  end
+
   @tag :capture_log
   test "a report the library couldn't make is an error", %{session: session} do
     start_supervised!({PostgresRepo, fn _sql -> raise @secret end})

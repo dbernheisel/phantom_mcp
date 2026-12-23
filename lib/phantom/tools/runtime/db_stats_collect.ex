@@ -178,6 +178,9 @@ defmodule Phantom.Tools.Runtime.DbStatsCollect do
   # The checkout's timeout closes the connection, which the pool replaces, and
   # Postgrex has the server cancel the query.
   defp run(library, name, repo, timeout) do
+    # A task doesn't inherit its caller's.
+    Process.flag(:priority, :low)
+
     repo.checkout(
       fn ->
         if Map.has_key?(library.queries(repo), name),
@@ -202,6 +205,9 @@ defmodule Phantom.Tools.Runtime.DbStatsCollect do
   # Never the error's message, which can quote the query or a value.
   defp query_error(name, %{postgres: %{code: code}}),
     do: "The #{name} query failed: Postgrex.Error, #{code}."
+
+  defp query_error(name, %{mysql: %{name: error}}) when error != nil,
+    do: "The #{name} query failed: MyXQL.Error, #{error}."
 
   defp query_error(name, %{__struct__: DBConnection.ConnectionError, reason: :queue_timeout}) do
     "The #{name} query got no database connection. runtime_db_pool shows who holds them."

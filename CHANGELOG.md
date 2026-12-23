@@ -31,7 +31,7 @@
   through `ecto_psql_extras`, `ecto_mysql_extras` or `ecto_sqlite3_extras`.
   When your application has none, a note says which to add. The SQL of
   statements is left out unless you set `sql_text: true`. It's mounted only
-  when your application depends on Ecto SQL. MySQL is untested. See the
+  when your application depends on Ecto SQL. MariaDB is untested. See the
   [Runtime Tools](guides/runtime_tools.md) guide.
 - New: `runtime_memory` reports the total bytes of I/O through ports and the
   CPU and I/O run queues, and with `allocators: true`, the allocated memory by
