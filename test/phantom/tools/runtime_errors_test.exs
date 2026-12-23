@@ -110,6 +110,25 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
       assert row.count == 1
     end
 
+    test "names a labeled process by its label, with the IDs masked",
+         %{session: session, test: test} do
+      start_supervised!({ErrorBuffer, name: test})
+
+      for id <- [987_654_321, "SECRET"] do
+        Task.await(
+          Task.async(fn ->
+            Process.set_label({test, id})
+            Logger.error("failed")
+          end)
+        )
+      end
+
+      result = errors(%{}, session, buffer: test)
+      who = "{#{inspect(test)}, *}"
+      assert [%{count: 2}] = Enum.filter(result.rows, &(&1.who == who))
+      refute JSON.encode!(result) =~ ~r/987654321|SECRET/
+    end
+
     test "groups a logged error by where it was logged, without its message",
          %{session: session, test: test} do
       start_supervised!({ErrorBuffer, name: test})

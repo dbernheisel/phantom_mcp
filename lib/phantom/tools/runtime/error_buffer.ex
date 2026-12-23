@@ -148,7 +148,7 @@ defmodule Phantom.Tools.Runtime.ErrorBuffer do
   defp label_or_initial_call do
     case Process.get(:"$process_label") do
       nil -> initial_call()
-      label -> inspect(label)
+      label -> Collect.mask_label(label)
     end
   end
 

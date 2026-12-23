@@ -5,6 +5,14 @@
   saying so. Every socket has its `state`, `type` and `module`, and
   `:max_collect` counts ports and sockets together. See the
   [Runtime Tools](guides/runtime_tools.md) guide.
+- New: `runtime_process` shows a process's label, group leader, stack size,
+  garbage collection, error handler and the processes it suspends, and
+  `runtime_processes` shows labels. `runtime_supervisors` lists the processes
+  linked to a worker that no supervisor started, with the type `linked`. See
+  the [Runtime Tools](guides/runtime_tools.md) guide.
+- Fix: `runtime_errors` showed a process's label as it was, with any ID or
+  email address in it. Labels now keep only their atoms and module names:
+  `{:import_job, 42}` shows as `{:import_job, *}`.
 
 ## 0.10.0-rc.1 (2026-12-22)
 
