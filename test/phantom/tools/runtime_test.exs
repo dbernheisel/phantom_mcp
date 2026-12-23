@@ -6,7 +6,7 @@ defmodule Phantom.Tools.RuntimeTest do
   @runtime_tools ~w[runtime_memory runtime_processes runtime_process runtime_ets
                     runtime_ports runtime_supervisors runtime_trace runtime_call_latency
                     runtime_errors runtime_eval runtime_phoenix runtime_db_pool
-                    runtime_telemetry runtime_oban]a
+                    runtime_telemetry runtime_oban runtime_system]a
 
   defmodule Router do
     use Phantom.Router, name: "Runtime", vsn: "1.0"
@@ -25,6 +25,23 @@ defmodule Phantom.Tools.RuntimeTest do
                           runtime_eval: [timeout: 100]
                         ],
                         max_rows: 2
+  end
+
+  defmodule EnvRouter do
+    use Phantom.Router, name: "RuntimeEnv", vsn: "1.0"
+
+    mount_runtime_tools only: [
+                          runtime_system: [
+                            env_keys: ["PHANTOM_RUNTIME_NAMED", "PHANTOM_RUNTIME_UNSET"]
+                          ]
+                        ]
+  end
+
+  # The test application of "shows the version of the router's application".
+  defmodule AppRouter do
+    use Phantom.Router, name: "RuntimeApp", vsn: "1.0"
+
+    mount_runtime_tools only: [:runtime_system]
   end
 
   defmodule Holder do
@@ -233,7 +250,224 @@ defmodule Phantom.Tools.RuntimeTest do
 
       assert is_integer(delta.memory.total)
       assert is_integer(delta.process_count)
+      assert delta.io_input_bytes >= 0 and delta.io_output_bytes >= 0
+      assert is_integer(delta.cpu_run_queue) and is_integer(delta.io_run_queue)
     end
+
+    test "reports the total I/O of ports", %{session: session} do
+      bytes = 100_000
+      %{rows: [before]} = session |> call_tool(:runtime_memory) |> structured()
+
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+      {:ok, port} = :inet.port(listener)
+      {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+      {:ok, server} = :gen_tcp.accept(listener)
+      :ok = :gen_tcp.send(client, :binary.copy("x", bytes))
+      {:ok, _data} = :gen_tcp.recv(server, bytes)
+
+      %{rows: [later]} = session |> call_tool(:runtime_memory) |> structured()
+
+      assert later.io_output_bytes - before.io_output_bytes >= bytes
+      assert later.io_input_bytes - before.io_input_bytes >= bytes
+    end
+
+    test "splits the run queue into CPU and I/O", %{session: session} do
+      assert %{rows: [row]} = session |> call_tool(:runtime_memory) |> structured()
+
+      assert row.cpu_run_queue >= 0 and row.io_run_queue >= 0
+      assert row.run_queue == row.cpu_run_queue + row.io_run_queue
+    end
+
+    test "leaves the split by allocator out unless asked", %{session: session} do
+      assert %{rows: [row]} = session |> call_tool(:runtime_memory) |> structured()
+      refute Map.has_key?(row, :allocators)
+
+      assert %{rows: [row]} =
+               session |> call_tool(:runtime_memory, %{allocators: false}) |> structured()
+
+      refute Map.has_key?(row, :allocators)
+    end
+
+    test "with allocators, splits the allocated memory by allocator", %{session: session} do
+      assert %{rows: [%{allocators: allocators} = row]} =
+               session |> call_tool(:runtime_memory, %{allocators: true}) |> structured()
+
+      names = Enum.map(allocators, & &1.name)
+      assert "binary_alloc" in names and "eheap_alloc" in names
+
+      assert Enum.sum_by(allocators, & &1.allocated_bytes) == row.allocated_bytes
+      assert Enum.sum_by(allocators, & &1.used_bytes) == row.allocator_used_bytes
+
+      for allocator <- allocators do
+        assert allocator.max_allocated_bytes >= allocator.allocated_bytes
+        assert allocator.allocated_bytes >= allocator.used_bytes
+      end
+
+      assert allocators == Enum.sort_by(allocators, & &1.allocated_bytes, :desc)
+    end
+
+    test "takes the allocator's maximum since the node started", %{session: session} do
+      peak = 64 * 1024 * 1024
+      Task.await(Task.async(fn -> byte_size(:binary.copy("x", peak)) end))
+
+      # Reading twice resets the maximum "since the last call".
+      for _ <- 1..2 do
+        assert %{rows: [%{allocators: allocators}]} =
+                 session |> call_tool(:runtime_memory, %{allocators: true}) |> structured()
+
+        assert %{max_allocated_bytes: max} = Enum.find(allocators, &(&1.name == "binary_alloc"))
+        assert max >= peak
+      end
+    end
+
+    test "counts the carriers that fragmentation leaves in the shared pool", %{session: session} do
+      fragment_binaries()
+
+      assert %{rows: [%{allocators: allocators}]} =
+               session |> call_tool(:runtime_memory, %{allocators: true}) |> structured()
+
+      pooled = pooled_bytes(:binary_alloc)
+      assert pooled > 5_000_000
+
+      # Other tests move carriers in and out of the pool meanwhile.
+      assert %{allocated_bytes: allocated} = Enum.find(allocators, &(&1.name == "binary_alloc"))
+      assert allocated >= pooled * 0.9
+    end
+  end
+
+  # Processes that each keep a few of the many binaries they made, so most of
+  # the memory in their carriers is free.
+  defp fragment_binaries do
+    parent = self()
+
+    pids =
+      for _ <- 1..100 do
+        spawn_link(fn ->
+          binaries = for n <- 1..1_000, do: {n, :binary.copy("x", 1_000)}
+          kept = for {n, binary} <- binaries, rem(n, 100) == 0, do: binary
+          :erlang.garbage_collect()
+          send(parent, {:fragmented, self()})
+          receive do: (:never -> kept)
+        end)
+      end
+
+    for pid <- pids, do: assert_receive({:fragmented, ^pid}, 5_000)
+  end
+
+  defp pooled_bytes(allocator) do
+    for {:instance, _, props} <- :erlang.system_info({:allocator, allocator}),
+        {:mbcs_pool, stats} <- props,
+        reduce: 0 do
+      sum -> sum + stats[:carriers_size]
+    end
+  end
+
+  describe "runtime_system" do
+    test "reports the versions and architecture", %{session: session} do
+      assert %{rows: [row], truncated: false, errors: []} =
+               session |> call_tool(:runtime_system) |> structured()
+
+      assert row.node == local()
+      assert row.otp_release == System.otp_release()
+      assert row.erts_version == to_string(:erlang.system_info(:version))
+      assert row.elixir_version == System.version()
+      assert row.phoenix_version == to_string(Application.spec(:phoenix, :vsn))
+      assert row.system_architecture == to_string(:erlang.system_info(:system_architecture))
+    end
+
+    test "lists every loaded application and whether it's started",
+         %{session: session, test: test} do
+      load_app(test, description: ~c"Loaded – not started", vsn: ~c"1.2.3")
+
+      assert %{rows: [%{applications: applications, application_count: count}]} =
+               session |> call_tool(:runtime_system) |> structured()
+
+      # Tests running at the same time load and unload their own.
+      assert count == length(applications)
+
+      assert %{version: "1.2.3", description: "Loaded – not started", started: false} =
+               Enum.find(applications, &(&1.name == to_string(test)))
+
+      vsn = to_string(Application.spec(:stdlib, :vsn))
+
+      assert %{version: ^vsn, description: "ERTS" <> _, started: true} =
+               Enum.find(applications, &(&1.name == "stdlib"))
+
+      names = Enum.map(applications, & &1.name)
+      assert names == Enum.sort(names)
+    end
+
+    test "shows the version of the router's application", %{session: session, test: test} do
+      assert %{rows: [%{app: nil, app_version: nil}]} =
+               session |> call_tool(:runtime_system) |> structured()
+
+      load_app(test, vsn: ~c"4.5.6", modules: [AppRouter])
+      Phantom.Test.start(router: AppRouter)
+      app = to_string(test)
+
+      assert %{rows: [%{app: ^app, app_version: "4.5.6"}]} =
+               AppRouter |> build_session() |> call_tool(:runtime_system) |> structured()
+    end
+
+    test "shows no environment variable by default", %{session: session} do
+      System.put_env("PHANTOM_RUNTIME_SECRET", "s3cr3t-env")
+      on_exit(fn -> System.delete_env("PHANTOM_RUNTIME_SECRET") end)
+
+      result = call_tool(session, :runtime_system)
+      assert %{rows: [%{env: env}]} = structured(result)
+      assert env == %{}
+      refute JSON.encode!(result) =~ "s3cr3t-env"
+    end
+
+    test "shows only the environment variables named in env_keys" do
+      System.put_env(%{"PHANTOM_RUNTIME_NAMED" => "shown", "PHANTOM_RUNTIME_OTHER" => "s3cr3t"})
+
+      on_exit(fn ->
+        System.delete_env("PHANTOM_RUNTIME_NAMED")
+        System.delete_env("PHANTOM_RUNTIME_OTHER")
+      end)
+
+      Phantom.Test.start(router: EnvRouter)
+      result = EnvRouter |> build_session() |> call_tool(:runtime_system)
+
+      assert %{rows: [%{env: env}]} = structured(result)
+      assert env == %{"PHANTOM_RUNTIME_NAMED" => "shown", "PHANTOM_RUNTIME_UNSET" => nil}
+      refute JSON.encode!(result) =~ "s3cr3t"
+    end
+
+    test "a call can't name environment variables", %{session: session} do
+      {:reply, result, _session} = Runtime.runtime_system(%{"env_keys" => ["PATH"]}, session)
+      assert %{rows: [%{env: env}]} = structured(result)
+      assert env == %{}
+    end
+
+    test "cuts the applications to the byte cap and keeps the versions", %{session: session} do
+      {:reply, result, _session} = Runtime.runtime_system(%{}, session, max_bytes: 2_000)
+
+      assert %{rows: [row] = rows, truncated: true, notes: notes} = structured(result)
+      assert byte_size(JSON.encode!(rows)) <= 2_000
+      assert row.elixir_version == System.version()
+      assert [_ | _] = row.applications
+      assert row.application_count > length(row.applications)
+      assert Enum.any?(notes, &(&1 =~ "to fit"))
+    end
+
+    test "looks at max_collect applications at most", %{session: session} do
+      {:reply, result, _session} = Runtime.runtime_system(%{}, session, max_collect: 2)
+
+      assert %{rows: [%{applications: [_, _], application_count: count}], notes: notes} =
+               structured(result)
+
+      assert count > 2
+      assert Enum.any?(notes, &(&1 =~ "first 2 applications"))
+    end
+  end
+
+  # Loads an application without starting it.
+  defp load_app(name, keys) do
+    keys = Keyword.merge([applications: [:kernel, :stdlib]], keys)
+    :ok = :application.load({:application, name, keys})
+    on_exit(fn -> Application.unload(name) end)
   end
 
   describe "runtime_processes" do
@@ -852,7 +1086,8 @@ defmodule Phantom.Tools.RuntimeTest do
       :ets.insert(table, {secret, secret})
 
       calls = [
-        {:runtime_memory, %{}},
+        {:runtime_memory, %{allocators: true}},
+        {:runtime_system, %{}},
         {:runtime_processes, %{registered_name: inspect(name)}},
         {:runtime_processes, %{group_by: "registered_name", registered_name: inspect(name)}},
         {:runtime_process, %{process: inspect(pid)}},
