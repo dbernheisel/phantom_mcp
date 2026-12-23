@@ -152,9 +152,10 @@ to a size, and say so in `truncated` and `notes`. Collection runs at low
 priority with a deadline.
 
 A process's label, set with `Process.set_label/1`, can hold an ID or an email
-address. `runtime_processes`, `runtime_process` and `runtime_errors` keep only
-its atoms, module names among them, and the tuples around them. Everything
-else shows as `*`, strings, numbers, lists and maps included:
+address. `runtime_processes`, `runtime_process` and `runtime_errors` read that
+one key of the process dictionary and keep only the label's atoms, module
+names among them, and the tuples around them. Everything else shows as `*`,
+strings, numbers, lists and maps included:
 
 | Label | Shown as |
 | --- | --- |
