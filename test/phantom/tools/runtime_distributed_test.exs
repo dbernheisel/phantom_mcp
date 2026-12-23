@@ -10,7 +10,11 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
                           :runtime_processes,
                           :runtime_supervisors,
                           :runtime_errors,
-                          :runtime_telemetry
+                          :runtime_telemetry,
+                          runtime_metrics: [
+                            metrics: Test.Metrics,
+                            metrics_history: {Test.Metrics, :history, []}
+                          ]
                         ]
   end
 
@@ -152,6 +156,33 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
              )
 
     assert [%{node: @node1, name: "OnNode1 (default)", count: 1}] = rows
+  end
+
+  test "runtime_metrics asks each named node for its metrics and history" do
+    event = [:runtime_metrics_test, :node]
+
+    Task.start_link(fn ->
+      await_handler(String.to_atom(@node1), event)
+
+      :erpc.call(String.to_atom(@node1), :telemetry, :execute, [
+        event,
+        %{count: 1},
+        %{from: "node1"}
+      ])
+    end)
+
+    assert %{structuredContent: %{rows: rows, errors: []}} =
+             Router
+             |> build_session()
+             |> call_tool(:runtime_metrics, %{nodes: [@node1, @node2], window_ms: 1_000},
+               timeout: 10_000
+             )
+
+    assert [%{node: @node1, tags: %{"from" => "node1"}, count: 1}] =
+             Enum.filter(rows, &(&1.source == "window"))
+
+    assert [%{node: @node1, label: @node1}, %{node: @node2, label: @node2}] =
+             rows |> Enum.filter(&(&1.source == "history")) |> Enum.sort_by(& &1.node)
   end
 
   defp await_handler(node, event) do

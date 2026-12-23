@@ -4,8 +4,9 @@ defmodule Phantom.Tools.Runtime do
   loaded applications, memory, the machine's CPU, memory, swap and disks,
   processes, ETS tables, ports, supervision trees, database connection pools,
   short traces, recent errors, a Phoenix application's endpoints, routes,
-  LiveViews, channels and PubSub topics, timings from telemetry, Oban's queues
-  and jobs, and code evaluation. Mount them in your router with
+  LiveViews, channels and PubSub topics, timings from telemetry, your own
+  `Telemetry.Metrics`, Oban's queues and jobs, and code evaluation. Mount them
+  in your router with
   `Phantom.Router.mount_runtime_tools/1`:
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes]
@@ -25,6 +26,7 @@ defmodule Phantom.Tools.Runtime do
   only, with everything else in it as `*`, such as `{:import_job, *}`.
   `runtime_system` returns environment variables only when you name them in
   `:env_keys`. `runtime_os` reads OTP's `os_mon`, and never starts it.
+  `runtime_metrics` returns the tags of your metrics as they are.
   Results are cut to a size and say so in `truncated` and `notes`. Collection runs at low priority, with a deadline, on this node or,
   when the call names them in `nodes`, on connected nodes over `:erpc`. A node that
   doesn't answer is reported in `errors` instead of failing the call.
@@ -47,8 +49,9 @@ defmodule Phantom.Tools.Runtime do
     `10_000`.
   - `:max_events` - trace events collected at most by `runtime_trace` and
     `runtime_call_latency`, errors kept at most by `runtime_errors` while it
-    listens, and telemetry events timed at most by `runtime_telemetry`.
-    Default `10_000`.
+    listens, telemetry events timed at most by `runtime_telemetry`, and
+    measurements taken at most by `runtime_metrics`, and read from
+    `:metrics_history` for each metric. Default `10_000`.
   - `:max_names` - routes, callbacks, tables, workers and hosts that
     `runtime_telemetry` tells apart at most per node. Default `1_000`.
   - `:endpoint` - for `runtime_eval`, the Phoenix endpoint whose code
@@ -69,6 +72,13 @@ defmodule Phantom.Tools.Runtime do
   - `:env_keys` - for `runtime_system`, the names of the environment
     variables to return, such as `["PHX_HOST", "POOL_SIZE"]`. Default `[]`,
     none. Their values reach the model as they are, so never name a secret.
+  - `:metrics` - for `runtime_metrics`, the module or `{module, function}`
+    that returns your `Telemetry.Metrics` list, such as `MyAppWeb.Telemetry`,
+    whose `metrics/0` is called. The same as LiveDashboard's `:metrics`.
+    Default: none.
+  - `:metrics_history` - for `runtime_metrics`, the
+    `{module, function, args}` that returns a metric's past measurements, the
+    same as LiveDashboard's `:metrics_history`. Default: none.
   """
 
   @compile {:no_warn_undefined, Phoenix.CodeReloader}
@@ -76,6 +86,7 @@ defmodule Phantom.Tools.Runtime do
   alias Phantom.Tools.Dev.LogBuffer
   alias Phantom.Tools.Runtime.Collect
   alias Phantom.Tools.Runtime.ErrorBuffer
+  alias Phantom.Tools.Runtime.MetricsCollect
   alias Phantom.Tools.Runtime.ObanCollect
   alias Phantom.Tools.Runtime.OsCollect
   alias Phantom.Tools.Runtime.PhoenixCollect
@@ -91,7 +102,9 @@ defmodule Phantom.Tools.Runtime do
     max_events: 10_000,
     max_names: 1_000,
     max_assigns: 3,
-    env_keys: []
+    env_keys: [],
+    metrics: nil,
+    metrics_history: nil
   ]
 
   @eval_timeout 30_000
@@ -101,6 +114,10 @@ defmodule Phantom.Tools.Runtime do
 
   # How long runtime_telemetry listens when the call doesn't say.
   @telemetry_ms 5_000
+
+  # How long runtime_metrics listens when the call doesn't say. A new Phoenix
+  # application measures its VM every 10 seconds.
+  @metrics_ms 10_000
 
   # How long runtime_os measures CPU use when the call doesn't say.
   @cpu_ms 1_000
@@ -367,6 +384,28 @@ defmodule Phantom.Tools.Runtime do
     args
     |> on_nodes(opts, {TelemetryCollect, :telemetry}, [collect_opts], window)
     |> sort(:p95_us)
+    |> reply(session, opts, notes)
+  end
+
+  @doc "The application's own `Telemetry.Metrics`, summarized over a window, with their history."
+  def runtime_metrics(args, session, opts \\ []) do
+    opts = merge(opts, args)
+    default_window = min(@metrics_ms, opts[:max_window_ms])
+    {window, notes} = window(Map.put_new(args, "window_ms", default_window), opts)
+
+    collect_opts = %{
+      metrics: metrics_function(opts[:metrics]),
+      metrics_history: opts[:metrics_history],
+      name: args["name"],
+      window_ms: window,
+      max_events: opts[:max_events],
+      limit: limit(args, opts),
+      timeout: opts[:timeout]
+    }
+
+    args
+    |> on_nodes(opts, {MetricsCollect, :metrics}, [collect_opts], window)
+    |> by_rank()
     |> reply(session, opts, notes)
   end
 
@@ -812,6 +851,32 @@ defmodule Phantom.Tools.Runtime do
             unquote(nodes)
           end
         end,
+      runtime_metrics:
+        quote do
+          tool :runtime_metrics,
+            description: """
+            The metrics the application defines for itself with Telemetry.Metrics, \
+            the ones LiveDashboard charts, summarized by their tags over a short \
+            window: a counter's count, a sum, a last value, or a summary's or \
+            distribution's min, avg, p50, p95 and max, in the metric's unit. When \
+            the application keeps a history, also rows with source history, by \
+            label, with first_at and last_at. A note names the metrics without \
+            events in the window: those measured periodically, such as the VM's \
+            memory, need one as long as their period. One at a time per node.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :name, :string,
+              description: "Only metrics whose name contains this, such as repo.query."
+
+            field :window_ms, :integer,
+              minimum: 1,
+              description: "How long to listen, in milliseconds. Default 10000."
+
+            unquote(limit)
+            unquote(nodes)
+          end
+        end,
       runtime_oban:
         quote do
           tool :runtime_oban,
@@ -930,6 +995,15 @@ defmodule Phantom.Tools.Runtime do
   defp holder_rank(%{holder: "orphaned"}), do: 2
   defp holder_rank(%{holder: "node_not_seen"}), do: 3
   defp holder_rank(_row), do: 4
+
+  defp metrics_function(module) when is_atom(module) and module != nil, do: {module, :metrics}
+  defp metrics_function(function_or_nil), do: function_or_nil
+
+  # Every node's rows of the same rank together, each node's in its own order.
+  defp by_rank(result) do
+    rows = result.rows |> Enum.sort_by(& &1.rank) |> Enum.map(&Map.delete(&1, :rank))
+    %{result | rows: rows}
+  end
 
   defp phoenix_order("live_views", 0), do: :memory
   defp phoenix_order("live_views", _window), do: :memory_delta

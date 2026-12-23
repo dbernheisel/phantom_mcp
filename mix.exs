@@ -76,7 +76,9 @@ defmodule Phantom.MixProject do
       # runtime_oban's tests run Oban over SQLite, with and without Met
       {:oban, "~> 2.20", only: :test},
       {:oban_met, "~> 1.0", only: :test},
-      {:ecto_sqlite3, "~> 0.22", only: :test}
+      {:ecto_sqlite3, "~> 0.22", only: :test},
+      # runtime_metrics' tests read real metric definitions
+      {:telemetry_metrics, "~> 1.0", only: :test}
     ]
   end
 

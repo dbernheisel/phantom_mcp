@@ -8,6 +8,24 @@ Mix.install([{:phantom_mcp, path: Path.expand("../..", __DIR__)}], force: true)
 
 ExUnit.start()
 
+defmodule Smoke.Telemetry do
+  # What Telemetry.Metrics.counter/2 returns, since it isn't a dependency here.
+  def metrics do
+    [
+      %{
+        __struct__: Telemetry.Metrics.Counter,
+        name: [:smoke, :stop, :count],
+        event_name: [:smoke, :stop],
+        measurement: :count,
+        tags: [:route],
+        tag_values: &Function.identity/1,
+        keep: nil,
+        unit: :unit
+      }
+    ]
+  end
+end
+
 defmodule Smoke.Router do
   use Phantom.Router,
     name: "Smoke",
@@ -25,7 +43,12 @@ defmodule Smoke.Router do
 
   def note(%{"id" => id}, session), do: {:reply, Phantom.Resource.text("note #{id}"), session}
 
-  mount_runtime_tools only: [:runtime_phoenix, :runtime_telemetry, :runtime_oban]
+  mount_runtime_tools only: [
+                        :runtime_phoenix,
+                        :runtime_telemetry,
+                        :runtime_oban,
+                        runtime_metrics: [metrics: Smoke.Telemetry]
+                      ]
 end
 
 defmodule Smoke.Endpoint do
@@ -44,7 +67,7 @@ defmodule Smoke.AsDependencyTest do
   import Plug.Test
   import Plug.Conn
 
-  @optional [Phoenix.PubSub, Mint.HTTP, Req, :yamerl, Oban, Ecto]
+  @optional [Phoenix.PubSub, Mint.HTTP, Req, :yamerl, Oban, Ecto, Telemetry.Metrics]
 
   test "no optional dependency is loaded" do
     assert Enum.reject(@optional, &Code.ensure_loaded?/1) == @optional
@@ -146,9 +169,28 @@ defmodule Smoke.AsDependencyTest do
     assert note =~ "No Ecto SQL repo is running"
   end
 
+  test "runtime_metrics reads metrics without Phoenix or LiveDashboard" do
+    Phantom.Test.start(router: Smoke.Router)
+    session = Phantom.Test.build_session(Smoke.Router)
+    emitter = spawn_link(&emit/0)
+
+    assert %{structuredContent: %{rows: [row], errors: [], notes: []}} =
+             Phantom.Test.call_tool(session, :runtime_metrics, %{window_ms: 200})
+
+    Process.unlink(emitter)
+    Process.exit(emitter, :kill)
+    assert %{name: "smoke.stop.count", type: "counter", tags: %{"route" => "/a"}} = row
+  end
+
+  defp emit do
+    :telemetry.execute([:smoke, :stop], %{}, %{route: "/a"})
+    Process.sleep(10)
+    emit()
+  end
+
   test "tools whose dependencies are missing aren't mounted, even when named" do
     assert Smoke.Router.__phantom__(:info).tools |> Enum.map(& &1.name) |> Enum.sort() ==
-             ~w[echo runtime_telemetry]
+             ~w[echo runtime_metrics runtime_telemetry]
 
     refute function_exported?(Smoke.Router, :runtime_oban, 2)
     refute function_exported?(Smoke.Router, :runtime_phoenix, 2)

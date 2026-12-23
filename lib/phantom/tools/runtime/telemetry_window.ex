@@ -1,21 +1,26 @@
 defmodule Phantom.Tools.Runtime.TelemetryWindow do
   @moduledoc false
 
-  # Holds one `:telemetry` handler for as long as `runtime_telemetry` listens.
-  # Its registered name makes it one at a time per node. It's linked to the
-  # collector and traps exits, so it detaches the handler however the collector
-  # ends. If it's killed itself, its table goes with it, and the handler
-  # detaches itself on the next event.
+  # Holds the `:telemetry` handlers for as long as `runtime_telemetry` or
+  # `runtime_metrics` listens. Its registered name, one for each of them, makes
+  # that one at a time per node. It's linked to the collector and traps exits,
+  # so it detaches the handlers however the collector ends. If it's killed
+  # itself, its table goes with it, and each handler detaches itself on its next
+  # event.
   #
   # stateDiagram-v2
-  #   [*] --> Listening: init attaches the handler
+  #   [*] --> Listening: init attaches the handlers
   #   Listening --> Finished: finish, or the collector exits
   #   Finished --> [*]: detached, then the table is deleted
   #
-  # The handler runs in the process that emitted the event. It does the same
-  # small work for each: takes a number, picks a few names out of the metadata
-  # and writes one row, up to `max_events` rows. It never keeps params, SQL,
-  # job arguments, a request's path, or any other metadata.
+  # A handler runs in the process that emitted the event. It does the same
+  # small work for each: its sampler, called with the event, its measurements
+  # and its metadata, returns a list of samples, and each takes a number and
+  # is written as one row, up to `max_events` rows.
+  #
+  # `sample/3` is the sampler of `runtime_telemetry`. It picks a few names out
+  # of the metadata, and never keeps params, SQL, job arguments, a request's
+  # path, or any other metadata.
 
   use GenServer
 
@@ -24,28 +29,51 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
 
   @verbs ~w[GET HEAD POST PUT PATCH DELETE OPTIONS CONNECT TRACE]
 
-  @doc "Starts listening, linked to the caller, which gets `{pid, :full}` at `max_events`."
-  def start_link(events, max_events),
-    do: GenServer.start_link(__MODULE__, {events, max_events, self()}, name: __MODULE__)
-
   @doc """
-  Detaches the handler and returns the samples, in the order they came:
-  `{number, section, name, duration, queue_time, failed?}`, with native times.
+  Listens for `window_ms`, or until there are `max_events` samples.
+
+  Takes `{event, sampler}` pairs. Returns the samples in the order they came,
+  and after how many milliseconds it was full, or nil. Returns `:busy` when a
+  window named `name` is already listening on this node.
   """
-  def finish(window) do
+  def listen(samplers, window_ms, max_events, name \\ __MODULE__) do
+    case start_link(samplers, max_events, name) do
+      {:ok, window} ->
+        started = System.monotonic_time(:millisecond)
+        full? = wait(window, window_ms)
+        elapsed = System.monotonic_time(:millisecond) - started
+        {:ok, finish(window), if(full?, do: elapsed)}
+
+      {:error, {:already_started, _pid}} ->
+        :busy
+    end
+  end
+
+  @doc "Starts listening, linked to the caller, which gets `{pid, :full}` at `max_events`."
+  def start_link(samplers, max_events, name \\ __MODULE__),
+    do: GenServer.start_link(__MODULE__, {samplers, max_events, name, self()}, name: name)
+
+  defp wait(window, window_ms) do
+    receive do
+      {^window, :full} -> true
+    after
+      window_ms -> false
+    end
+  end
+
+  defp finish(window) do
     table = GenServer.call(window, :detach)
     samples = :ets.tab2list(table)
     GenServer.stop(window)
-    Enum.sort(samples)
+    for {_number, sample} <- List.keysort(samples, 0), do: sample
   end
 
   @impl GenServer
-  def init({events, max_events, collector}) do
+  def init({samplers, max_events, name, collector}) do
     Process.flag(:trap_exit, true)
-    id = {__MODULE__, make_ref()}
+    ref = make_ref()
 
     config = %{
-      id: id,
       window: self(),
       collector: collector,
       table: :ets.new(__MODULE__, [:public, :set, write_concurrency: true]),
@@ -53,33 +81,42 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
       max: max_events
     }
 
-    :ok = :telemetry.attach_many(id, events, &__MODULE__.handle_event/4, config)
-    {:ok, config}
+    # A handler for each event, so that an event copies only its own sampler.
+    ids =
+      for {event, sampler} <- samplers do
+        id = {name, {ref, event}}
+        config = Map.merge(config, %{id: id, sampler: sampler})
+        :ok = :telemetry.attach(id, event, &__MODULE__.handle_event/4, config)
+        id
+      end
+
+    {:ok, %{ids: ids, table: config.table}}
   end
 
   @impl GenServer
-  def handle_call(:detach, _from, config) do
-    :telemetry.detach(config.id)
-    {:reply, config.table, config}
+  def handle_call(:detach, _from, state) do
+    detach(state)
+    {:reply, state.table, state}
   end
 
   @impl GenServer
-  def terminate(_reason, config), do: :telemetry.detach(config.id)
+  def terminate(_reason, state), do: detach(state)
+
+  defp detach(state), do: Enum.each(state.ids, &:telemetry.detach/1)
 
   @doc false
   # The `:telemetry` handler callback.
   def handle_event(event, measurements, metadata, config) do
-    with {section, name, duration, queue_time, failed?} when is_integer(duration) <-
-           sample(event, measurements, metadata) do
+    for sample <- config.sampler.(event, measurements, metadata) do
       number = :atomics.add_get(config.counter, 1, 1)
-      record(number, {number, section, name, duration, queue_time, failed?}, config)
+      record(number, sample, config)
     end
 
     :ok
   end
 
   defp record(number, sample, %{max: max} = config) when number <= max do
-    :ets.insert(config.table, sample)
+    :ets.insert(config.table, {number, sample})
   catch
     # The table is gone, so the window is over. Raising would do the same, but
     # log an error for an event that happened to come late.
@@ -93,7 +130,21 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
 
   ## Samples
 
-  defp sample(
+  @doc """
+  What `runtime_telemetry` keeps of an event, with native times:
+  `{section, name, duration, queue_time, failed?}`.
+  """
+  def sample(event, measurements, metadata) do
+    case timing(event, measurements, metadata) do
+      {_section, _name, duration, _queue_time, _failed?} = sample when is_integer(duration) ->
+        [sample]
+
+      _nothing_timed ->
+        []
+    end
+  end
+
+  defp timing(
          [:phoenix, :router_dispatch, outcome],
          times,
          %{conn: %{method: method}} = metadata
@@ -102,7 +153,7 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
          {"requests", {verb(method), name(metadata[:route])}, times[:duration], nil,
           raised?(outcome)}
 
-  defp sample(
+  defp timing(
          [:phoenix, :live_view, callback, outcome],
          times,
          %{socket: %{view: view}} = metadata
@@ -111,7 +162,7 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
          {"live_view", {view, callback, client_event(metadata)}, times[:duration], nil,
           raised?(outcome)}
 
-  defp sample(
+  defp timing(
          [:phoenix, :live_component, callback, outcome],
          times,
          %{component: module} = metadata
@@ -120,18 +171,18 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
          {"live_view", {module, callback, client_event(metadata)}, times[:duration], nil,
           raised?(outcome)}
 
-  defp sample([:phoenix, :channel_joined], times, %{socket: %{channel: channel}} = metadata),
+  defp timing([:phoenix, :channel_joined], times, %{socket: %{channel: channel}} = metadata),
     do: {"channels", {channel, :join}, times[:duration], nil, metadata[:result] == :error}
 
-  defp sample([:phoenix, :channel_handled_in], times, %{socket: %{channel: channel}} = metadata),
+  defp timing([:phoenix, :channel_handled_in], times, %{socket: %{channel: channel}} = metadata),
     do: {"channels", {channel, client_event(metadata)}, times[:duration], nil, false}
 
-  defp sample([:oban, :job, outcome], times, %{job: %{worker: worker, queue: queue}}),
+  defp timing([:oban, :job, outcome], times, %{job: %{worker: worker, queue: queue}}),
     do:
       {"oban", {name(worker), name(queue)}, times[:duration], times[:queue_time],
        raised?(outcome)}
 
-  defp sample(
+  defp timing(
          [:finch, :request, outcome],
          times,
          %{request: %{method: method, host: host}} = metadata
@@ -141,12 +192,12 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
           raised?(outcome) or failed?(metadata[:result])}
 
   # An Ecto repo's query event, whose name starts with the repo's own prefix.
-  defp sample(_event, %{total_time: total} = times, %{repo: repo, source: source} = metadata),
+  defp timing(_event, %{total_time: total} = times, %{repo: repo, source: source} = metadata),
     do:
       {"ecto", {repo, source && name(source)}, total, times[:queue_time],
        failed?(metadata[:result])}
 
-  defp sample(_event, _measurements, _metadata), do: nil
+  defp timing(_event, _measurements, _metadata), do: nil
 
   defp raised?(outcome), do: outcome == :exception
 
