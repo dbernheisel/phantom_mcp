@@ -20,10 +20,10 @@ call them.
 | --- | --- |
 | `runtime_memory` | memory by category, counts against their limits, allocators, run queue, uptime |
 | `runtime_processes` | processes ranked by memory, reductions or message queue, filtered or grouped |
-| `runtime_process` | one process: initial call, stacktrace, links, monitors, ancestors |
+| `runtime_process` | one process: label, initial call, stacktrace, links, monitors, ancestors, stack size, garbage collection |
 | `runtime_ets` | ETS tables with their size and memory |
 | `runtime_ports` | ports and sockets with their addresses, state, type and I/O counters |
-| `runtime_supervisors` | the applications' supervision trees |
+| `runtime_supervisors` | the applications' supervision trees, with the processes linked to their workers |
 | `runtime_db_pool` | database connection pools: who holds each connection and where, and who waits and how long |
 | `runtime_trace` | who sends to a process, calls per function, or a process's exits, for a short window |
 | `runtime_call_latency` | one GenServer over a short window: each message's mailbox wait and handling time, its callers, how busy it was |
@@ -150,6 +150,35 @@ a few keys, both below. `runtime_oban` alone queries your database, for job
 metadata. Their results are cut
 to a size, and say so in `truncated` and `notes`. Collection runs at low
 priority with a deadline.
+
+A process's label, set with `Process.set_label/1`, can hold an ID or an email
+address. `runtime_processes`, `runtime_process` and `runtime_errors` keep only
+its atoms, module names among them, and the tuples around them. Everything
+else shows as `*`, strings, numbers, lists and maps included:
+
+| Label | Shown as |
+| --- | --- |
+| `MyApp.Importer` | `MyApp.Importer` |
+| `{:import_job, 42}` | `{:import_job, *}` |
+| `{MyApp.Importer, {:page, 7}}` | `{MyApp.Importer, {:page, *}}` |
+| `"user@example.com"` | `*` |
+
+Tuples nested more than three deep show as `*`, and elements past the eighth
+as `...`. Don't make atoms from IDs or addresses: atoms always show.
+
+`runtime_process` also reports a process's `group_leader`, `stack_size` in
+words, `garbage_collection` settings with the minor collections since the last
+full one, `error_handler`, and in `suspending` the processes it has suspended,
+each with its count of `active` and `outstanding` suspends.
+
+`runtime_supervisors` lists under each worker the processes linked to it that
+no supervisor started, such as a helper it started with `start_link`, and
+under those their own. Such a row has the type `linked`, the pid it's linked
+to in `linked_to`, and no `id` or `supervisor`. When it's a supervisor itself,
+its children follow as usual. Only processes of the same application on the
+same node count, each once, so one linked to two workers shows under the
+first. These rows count toward `max_depth` and the row and byte caps, and
+`:max_collect` caps how many links are looked at.
 
 `runtime_errors` returns what your application logged at `:error` and above:
 a crash's exception module or exit class, such as `KeyError` or

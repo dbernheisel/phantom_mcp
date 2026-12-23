@@ -20,7 +20,8 @@ defmodule Phantom.Tools.Runtime do
   who waits for a DBConnection pool's connections, how many it has, and
   the pool's connection module, never the connections' state.
   `runtime_oban` queries Oban's jobs table, but never returns a job's args,
-  meta or error messages. Results are
+  meta or error messages. A process's label shows its atoms and module names
+  only, with everything else in it as `*`, such as `{:import_job, *}`. Results are
   cut to a size and say so in `truncated` and `notes`. Collection runs at
   low priority, with a deadline, on this node or, when
   the call names them in `nodes`, on connected nodes over `:erpc`. A node that
@@ -34,9 +35,9 @@ defmodule Phantom.Tools.Runtime do
 
   - `:max_rows` - rows returned at most. Default `100`.
   - `:max_bytes` - JSON size of the rows returned at most. Default `50_000`.
-  - `:max_collect` - processes, tables, ports and sockets together, or
-    children looked at per node at most, and for `runtime_oban`, jobs counted
-    per state. Default `100_000`.
+  - `:max_collect` - processes, tables, ports and sockets together, children,
+    or links of workers looked at per node at most, and for `runtime_oban`,
+    jobs counted per state. Default `100_000`.
   - `:timeout` - how long to wait for each node, in milliseconds, on top of
     any `window_ms`. Default `5_000`. For `runtime_eval`, how long the code
     may run. Default `30_000`.
@@ -182,7 +183,7 @@ defmodule Phantom.Tools.Runtime do
     |> reply(session, opts, [])
   end
 
-  @doc "The applications' supervision trees."
+  @doc "The applications' supervision trees, with the processes linked to their workers."
   def runtime_supervisors(args, session, opts \\ []) do
     opts = merge(opts, args)
 
@@ -441,7 +442,8 @@ defmodule Phantom.Tools.Runtime do
             optionally filtered by registered name, initial call or application, or \
             grouped by one of those with counts and sums. With window_ms, ranks by \
             the change over that window (*_delta fields), which finds what is busy \
-            or growing now.\
+            or growing now. Each has its process label, with all but atoms and \
+            module names masked as *, such as {:import_job, *}.\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
@@ -470,9 +472,12 @@ defmodule Phantom.Tools.Runtime do
         quote do
           tool :runtime_process,
             description: """
-            One process in detail: registered name, initial call, current function \
+            One process in detail: registered name, label (all but atoms and module \
+            names masked as *), initial call, current function \
             and stacktrace (without arguments), status, links, monitors, ancestors, \
-            supervisor, memory and message queue length. Never its state.\
+            supervisor, group leader, memory, stack size, garbage collection, \
+            message queue length, error handler and the processes it suspends. \
+            Never its state.\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
@@ -533,7 +538,9 @@ defmodule Phantom.Tools.Runtime do
           tool :runtime_supervisors,
             description: """
             The running applications' supervision trees: each supervisor's children \
-            with their id, pid, type, status and depth.\
+            with their id, pid, type, status and depth. Under a worker, the processes \
+            linked to it that no supervisor started, with type linked and the \
+            worker's pid in linked_to.\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
@@ -629,7 +636,7 @@ defmodule Phantom.Tools.Runtime do
           tool :runtime_errors,
             description: """
             Errors the application logged, grouped by who failed (registered name, \
-            process label or initial call) and why (the exception module or exit \
+            masked process label or initial call) and why (the exception module or exit \
             class), each with its count, first and last time, where it failed or was \
             logged and the latest crash's stacktrace. Never an exception's message, a \
             logged message, or a crash report's state or last message. Reads the \

@@ -36,6 +36,27 @@ defmodule Phantom.Tools.RuntimeTest do
     def init(state), do: {:ok, state}
   end
 
+  # Starts its children from the application's `mod` argument.
+  defmodule LinkedApp do
+    use Application
+
+    @impl true
+    def start(_type, children), do: Supervisor.start_link(children, strategy: :one_for_one)
+  end
+
+  # A worker that runs a function, such as one that starts helpers, in init/1.
+  defmodule Linker do
+    use GenServer
+
+    def child_spec({id, fun}), do: %{id: id, start: {GenServer, :start_link, [__MODULE__, fun]}}
+
+    @impl true
+    def init(fun) do
+      fun.()
+      {:ok, nil}
+    end
+  end
+
   # Each request names its kind first and how long handling it takes.
   defmodule Latency do
     use GenServer
@@ -109,6 +130,7 @@ defmodule Phantom.Tools.RuntimeTest do
   end
 
   import ExUnit.CaptureIO
+  import ExUnit.CaptureLog
   import Phantom.Test
 
   setup do
@@ -132,6 +154,23 @@ defmodule Phantom.Tools.RuntimeTest do
       end)
 
     on_exit(fn -> Process.exit(pid, :kill) end)
+    pid
+  end
+
+  # A registered process with a label, after running `setup`.
+  defp labeled(label, name, setup \\ fn -> :ok end) do
+    parent = self()
+
+    pid =
+      spawn_link(fn ->
+        Process.register(self(), name)
+        Process.set_label(label)
+        setup.()
+        send(parent, {:labeled, self()})
+        receive do: (:never -> :ok)
+      end)
+
+    assert_receive {:labeled, ^pid}
     pid
   end
 
@@ -223,6 +262,16 @@ defmodule Phantom.Tools.RuntimeTest do
       assert row.node == local()
     end
 
+    test "shows each process's label with its IDs masked", %{session: session, test: test} do
+      name = :"#{test}"
+      labeled({:import_job, 42}, name)
+
+      assert %{rows: [%{label: "{:import_job, *}"}]} =
+               session
+               |> call_tool(:runtime_processes, %{registered_name: inspect(name)})
+               |> structured()
+    end
+
     test "groups by initial call with counts and sums", %{session: session} do
       assert %{rows: [%{key: key, count: count, memory: memory} | _]} =
                session
@@ -270,6 +319,60 @@ defmodule Phantom.Tools.RuntimeTest do
       assert row.initial_call == "Phantom.Tools.RuntimeTest.Holder.init/1"
       assert [_ | _] = row.ancestors
       assert Enum.all?(row.current_stacktrace, &is_binary/1)
+    end
+
+    test "shows its label, group leader, stack, GC settings, error handler and who it suspends",
+         %{session: session, test: test} do
+      suspended = start_supervised!({Holder, nil})
+
+      pid =
+        labeled({:import_job, 42}, :"#{test}", fn ->
+          :erlang.process_flag(:fullsweep_after, 7)
+          :erlang.suspend_process(suspended)
+        end)
+
+      assert %{rows: [row]} =
+               session |> call_tool(:runtime_process, %{process: inspect(pid)}) |> structured()
+
+      assert row.label == "{:import_job, *}"
+      assert row.group_leader == inspect(Process.group_leader())
+      assert is_integer(row.stack_size)
+
+      assert %{fullsweep_after: 7, minor_gcs: _, max_heap_size: %{size: _}} =
+               row.garbage_collection
+
+      assert row.error_handler == "error_handler"
+      assert row.suspending == [%{process: inspect(suspended), active: 1, outstanding: 0}]
+    end
+
+    test "keeps the atoms and modules of a label and masks the rest",
+         %{session: session, test: test} do
+      labels = [
+        {:idle, ":idle"},
+        {MyApp.Importer, "MyApp.Importer"},
+        {{MyApp.Importer, :run, {:page, 7}}, "{MyApp.Importer, :run, {:page, *}}"},
+        {"user@example.com", "*"},
+        {42, "*"},
+        {%{id: 42}, "*"},
+        {[:queue, "secret"], "*"},
+        {{:job, "s3cr3t", ~c"s3cr3t", self()}, "{:job, *, *, *}"},
+        {{:a, {:b, {:c, {:d, :e}}}}, "{:a, {:b, {:c, *}}}"},
+        {List.to_tuple(Enum.to_list(1..20)), "{*, *, *, *, *, *, *, *, ...}"}
+      ]
+
+      for {{label, masked}, index} <- Enum.with_index(labels) do
+        pid = labeled(label, :"#{test} #{index}")
+
+        assert %{rows: [%{label: ^masked}]} =
+                 session |> call_tool(:runtime_process, %{process: inspect(pid)}) |> structured()
+      end
+    end
+
+    test "has no label when the process set none", %{session: session} do
+      pid = start_supervised!({Holder, nil})
+
+      assert %{rows: [%{label: nil, suspending: []}]} =
+               session |> call_tool(:runtime_process, %{process: inspect(pid)}) |> structured()
     end
 
     test "finds a process by registered name", %{session: session} do
@@ -488,6 +591,150 @@ defmodule Phantom.Tools.RuntimeTest do
       assert Enum.all?(rows, &(&1.application == "phantom_mcp"))
       assert Enum.any?(rows, &(&1.depth == 0 and &1.type in ["worker", "supervisor"]))
     end
+
+    test "lists a helper linked to a worker under it, marked linked", context do
+      parent = self()
+
+      start_app(context, [
+        {Linker,
+         {:worker,
+          fn ->
+            {:ok, helper} = Holder.start_link(nil)
+            send(parent, {:pids, self(), helper})
+          end}},
+        Supervisor.child_spec({Holder, nil}, id: :other)
+      ])
+
+      assert_receive {:pids, worker, helper}
+      {worker, helper} = {inspect(worker), inspect(helper)}
+
+      assert %{rows: rows, truncated: false} = tree(context)
+
+      assert [
+               %{id: ":other", linked_to: nil},
+               %{id: ":worker", pid: ^worker, depth: 0, type: "worker", linked_to: nil},
+               %{pid: ^helper, depth: 1, type: "linked", linked_to: ^worker} = linked
+             ] = rows
+
+      assert %{id: nil, supervisor: nil, status: "running"} = linked
+      assert linked.module == "Phantom.Tools.RuntimeTest.Holder"
+    end
+
+    test "follows a helper to its own helpers and a linked supervisor to its children",
+         context do
+      parent = self()
+
+      start_app(context, [
+        {Linker,
+         {:worker,
+          fn ->
+            {:ok, supervisor} =
+              Supervisor.start_link([{Holder, nil}], strategy: :one_for_one)
+
+            {:ok, helper} =
+              GenServer.start_link(Linker, fn ->
+                {:ok, nested} = Holder.start_link(nil)
+                send(parent, {:nested, nested})
+              end)
+
+            send(parent, {:pids, self(), supervisor, helper})
+          end}}
+      ])
+
+      assert_receive {:nested, nested}
+      assert_receive {:pids, worker, supervisor, helper}
+      assert %{rows: [%{id: ":worker"} | linked]} = tree(context)
+
+      assert linked
+             |> Enum.map(&{&1.type, &1.depth, &1.linked_to || &1.supervisor})
+             |> Enum.sort() ==
+               Enum.sort([
+                 {"linked", 1, inspect(worker)},
+                 {"worker", 2, inspect(supervisor)},
+                 {"linked", 1, inspect(worker)},
+                 {"linked", 2, inspect(helper)}
+               ])
+
+      assert inspect(nested) in Enum.map(linked, & &1.pid)
+      assert Enum.uniq_by(linked, & &1.pid) == linked
+    end
+
+    test "doesn't mark a supervised process or another application's as linked", context do
+      parent = self()
+      nested = :"#{context.test} nested"
+
+      supervisor = fn id, children ->
+        %{
+          id: id,
+          type: :supervisor,
+          start: {Supervisor, :start_link, [children, [strategy: :one_for_one]]}
+        }
+      end
+
+      held = %{id: :held, start: {GenServer, :start_link, [Holder, nil, [name: nested]]}}
+
+      start_app(context, [
+        supervisor.(:outer, [supervisor.(:inner, [held])]),
+        {Linker,
+         {:worker,
+          fn ->
+            Process.link(Process.whereis(nested))
+            Process.link(parent)
+          end}}
+      ])
+
+      # With max_depth 1, the walk stops above the supervisor of the process held.
+      for args <- [%{}, %{"max_depth" => 1}] do
+        assert %{rows: [_ | _] = rows} = tree(context, args)
+        assert Enum.all?(rows, &(&1.linked_to == nil))
+      end
+
+      Process.unlink(worker_pid(context))
+    end
+
+    test "lists linked processes within the depth, row and collection caps", context do
+      start_app(context, [
+        {Linker, {:worker, fn -> for _ <- 1..5, do: {:ok, _} = Holder.start_link(nil) end}}
+      ])
+
+      assert %{rows: [%{id: ":worker"}]} = tree(context, %{"max_depth" => 0})
+
+      assert %{rows: [%{id: ":worker"}, %{type: "linked"}], truncated: true} =
+               tree(context, %{"limit" => 2})
+
+      assert %{rows: rows, notes: notes} = tree(context, %{}, max_collect: 3)
+      assert length(rows) == 3
+      assert "Looked at the first 3 links of workers only." in notes
+    end
+  end
+
+  # Starts an application of the test's own, with `children` under its top
+  # supervisor. A linked process counts as an application's by its group leader.
+  defp start_app(%{test: app}, children) do
+    :ok =
+      :application.load(
+        {:application, app,
+         mod: {LinkedApp, children}, vsn: ~c"1", applications: [:kernel, :stdlib]}
+      )
+
+    on_exit(fn ->
+      capture_log(fn -> Application.stop(app) end)
+      Application.unload(app)
+    end)
+
+    :ok = Application.start(app)
+  end
+
+  defp tree(%{session: session, test: app}, args \\ %{}, opts \\ []) do
+    args = Map.put(args, "application", to_string(app))
+    {:reply, result, _session} = Runtime.runtime_supervisors(args, session, opts)
+    structured(result)
+  end
+
+  defp worker_pid(context) do
+    %{rows: rows} = tree(context)
+    %{pid: "#PID" <> pid} = Enum.find(rows, &(&1.id == ":worker"))
+    pid |> String.to_charlist() |> :erlang.list_to_pid()
   end
 
   describe "nodes" do
@@ -502,6 +749,25 @@ defmodule Phantom.Tools.RuntimeTest do
   end
 
   describe "secrets" do
+    test "no tool shows the IDs in a process's label", %{session: session, test: test} do
+      secret = "s3cr3t-#{System.unique_integer([:positive])}"
+      name = :"#{test}"
+      pid = labeled({:import_job, 987_654_321, secret}, name)
+
+      calls = [
+        {:runtime_processes, %{registered_name: inspect(name)}},
+        {:runtime_process, %{process: inspect(pid)}},
+        {:runtime_supervisors, %{}},
+        {:runtime_trace, %{mode: "messages_to", process: inspect(pid), window_ms: 10}}
+      ]
+
+      for {tool, args} <- calls do
+        json = JSON.encode!(call_tool(session, tool, args))
+        refute json =~ secret, "#{tool} leaked"
+        refute json =~ "987654321", "#{tool} leaked"
+      end
+    end
+
     test "no read-only tool shows process state, dictionaries or table contents",
          %{session: session, test: test} do
       secret = "s3cr3t-#{System.unique_integer([:positive])}"

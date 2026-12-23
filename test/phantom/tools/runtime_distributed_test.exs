@@ -7,6 +7,7 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
     mount_runtime_tools only: [
                           :runtime_memory,
                           :runtime_processes,
+                          :runtime_supervisors,
                           :runtime_errors,
                           :runtime_telemetry
                         ]
@@ -18,6 +19,22 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
     mount_runtime_tools only: [:runtime_memory], timeout: 0
   end
 
+  # An application whose only worker links to a process on `node`.
+  defmodule RemoteLink do
+    use Application
+    use GenServer
+
+    @impl Application
+    def start(_type, node),
+      do: Supervisor.start_link([{__MODULE__, node}], strategy: :one_for_one)
+
+    def start_link(node), do: GenServer.start_link(__MODULE__, node)
+
+    @impl GenServer
+    def init(node), do: {:ok, Node.spawn_link(node, Process, :sleep, [:infinity])}
+  end
+
+  import ExUnit.CaptureLog
   import Phantom.Test
 
   @node1 "node1@127.0.0.1"
@@ -45,6 +62,23 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
 
     assert [_ | _] = rows
     assert Enum.all?(rows, &(&1.node == @node1))
+  end
+
+  test "runtime_supervisors skips a worker's link to another node", %{test: app} do
+    mod = {RemoteLink, String.to_atom(@node1)}
+    :ok = :application.load({:application, app, mod: mod, applications: [:kernel, :stdlib]})
+
+    on_exit(fn ->
+      capture_log(fn -> Application.stop(app) end)
+      Application.unload(app)
+    end)
+
+    :ok = Application.start(app)
+
+    assert %{structuredContent: %{rows: [%{type: "worker"}], errors: []}} =
+             Router
+             |> build_session()
+             |> call_tool(:runtime_supervisors, %{application: to_string(app)})
   end
 
   test "runtime_errors listens on each named node" do
