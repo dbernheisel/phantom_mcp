@@ -16,7 +16,7 @@ defmodule Phantom.MixProject do
       start_permanent: Mix.env() == :prod,
       # CI runs these with `elixir`, as a project that depends on Phantom.
       test_ignore_filters: [~r"^test/smoke/"],
-      version: "0.10.0-rc.0",
+      version: "0.10.0-rc.1",
       source_url: "https://github.com/dbernheisel/phantom_mcp"
     ]
   end

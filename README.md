@@ -17,7 +17,7 @@ agents.
 ```elixir
 def deps do
   [
-    {:phantom_mcp, "~> 0.10.0-rc.0"}
+    {:phantom_mcp, "~> 0.10.0-rc.1"}
   ]
 end
 ```
