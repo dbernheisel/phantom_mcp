@@ -12,6 +12,10 @@ defmodule Phantom.DashboardTest.Router do
     plug :protect_from_forgery
   end
 
+  pipeline :csp_nonces do
+    plug :put_nonces
+  end
+
   pipeline :staff_only do
     plug :require_staff
   end
@@ -37,6 +41,18 @@ defmodule Phantom.DashboardTest.Router do
       live_socket_path: "/other/live"
   end
 
+  scope "/nonce" do
+    pipe_through [:browser, :csp_nonces]
+
+    runtime_dashboard "/one",
+      live_session_name: :one_nonce_runtime_dashboard,
+      csp_nonce_assign_key: :script_nonce
+
+    runtime_dashboard "/each",
+      live_session_name: :each_nonce_runtime_dashboard,
+      csp_nonce_assign_key: %{style: :style_nonce, script: :script_nonce}
+  end
+
   scope "/staff" do
     pipe_through [:browser, :staff_only]
 
@@ -44,6 +60,9 @@ defmodule Phantom.DashboardTest.Router do
       live_session_name: :staff_runtime_dashboard,
       on_mount: Phantom.DashboardTest.StaffAuth
   end
+
+  defp put_nonces(conn, _opts),
+    do: conn |> assign(:script_nonce, "for-script") |> assign(:style_nonce, "for-style")
 
   defp require_staff(conn, _opts) do
     if get_session(conn, "staff"),

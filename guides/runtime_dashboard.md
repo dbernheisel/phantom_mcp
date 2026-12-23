@@ -32,8 +32,15 @@ defmodule MyAppWeb.Router do
 end
 ```
 
-It brings its own stylesheet and script, and serves them under the same path.
-They work with a content security policy of `default-src 'self'`.
+It serves its stylesheet and script under the same path, and runs on the
+Phoenix and LiveView your application has. They work with a content security
+policy of `default-src 'self'`. If yours takes nonces, name the assigns you
+keep them in:
+
+```elixir
+runtime_dashboard "/runtime",
+  csp_nonce_assign_key: %{style: :style_csp_nonce, script: :script_csp_nonce}
+```
 
 ## Your router must enforce who may open it
 

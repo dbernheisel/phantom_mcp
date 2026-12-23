@@ -13,8 +13,8 @@ defmodule Phantom.Dashboard.Layouts do
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="csrf-token" content={Plug.CSRFProtection.get_csrf_token()} />
         <.live_title suffix=" · Runtime Dashboard">{@page_title}</.live_title>
-        <link rel="stylesheet" href={Assets.css_path(@base_path)} />
-        <script defer src={Assets.js_path(@base_path)}>
+        <link rel="stylesheet" nonce={@csp_nonces.style} href={Assets.css_path(@base_path)} />
+        <script defer nonce={@csp_nonces.script} src={Assets.js_path(@base_path)}>
         </script>
       </head>
       <body>{@inner_content}</body>

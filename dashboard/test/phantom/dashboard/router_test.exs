@@ -84,6 +84,19 @@ defmodule Phantom.Dashboard.RouterTest do
            ] = routes |> Enum.map(&{&1.path, &1.helper}) |> Enum.sort()
   end
 
+  test "puts the nonces named by :csp_nonce_assign_key on its style and script" do
+    nonces = fn path ->
+      document = build_conn() |> get(path) |> html_response(200) |> LazyHTML.from_document()
+
+      for tag <- ["link[rel=stylesheet]", "script"],
+          do: document |> LazyHTML.query(tag) |> LazyHTML.attribute("nonce")
+    end
+
+    assert nonces.("/nonce/one") == [["for-script"], ["for-script"]]
+    assert nonces.("/nonce/each") == [["for-style"], ["for-script"]]
+    assert nonces.("/runtime") == [[], []]
+  end
+
   test "the host's pipeline guards every route" do
     assert build_conn() |> get("/staff/runtime") |> response(403)
     assert build_conn() |> get("/staff/runtime/overview") |> response(403)
@@ -112,6 +125,15 @@ defmodule Phantom.Dashboard.RouterTest do
   end
 
   describe "assets" do
+    test "run the application's own Phoenix and LiveView" do
+      script = build_conn() |> get("/runtime/js-0") |> response(200)
+
+      for app <- [:phoenix, :phoenix_live_view] do
+        installed = Application.app_dir(app, "priv/static/#{app}.min.js")
+        assert script =~ File.read!(installed)
+      end
+    end
+
     test "are cached for good under the hash of their contents only" do
       html = build_conn() |> get("/runtime") |> html_response(200)
       %{css: [css], js: [js]} = paths(html)

@@ -22,7 +22,12 @@ defmodule Phantom.Dashboard.Router do
   > as after that person has signed out.
   """
 
-  @options [:on_mount, live_session_name: :runtime_dashboard, live_socket_path: "/live"]
+  @options [
+    :on_mount,
+    :csp_nonce_assign_key,
+    live_session_name: :runtime_dashboard,
+    live_socket_path: "/live"
+  ]
 
   @doc """
   Mounts the Runtime Dashboard at `path`.
@@ -34,6 +39,10 @@ defmodule Phantom.Dashboard.Router do
 
   - `:on_mount` - the `Phoenix.LiveView.on_mount/1` hooks to run before the
     dashboard mounts, as `Phoenix.LiveView.Router.live_session/3` takes them.
+  - `:csp_nonce_assign_key` - the key in `conn.assigns` of the nonce that your
+    content security policy allows, for the dashboard's style and script. Or a
+    map with a key for each: `%{style: :style_nonce, script: :script_nonce}`.
+    Default: none.
   - `:live_session_name` - the name of its `live_session`. Default
     `:runtime_dashboard`. Give each its own to mount more than one. A router
     with path helpers names the dashboard's after it, such as
@@ -73,23 +82,29 @@ defmodule Phantom.Dashboard.Router do
 
     {opts[:live_session_name],
      [
-       session: {__MODULE__, :__session__, [opts[:live_socket_path]]},
+       session:
+         {__MODULE__, :__session__,
+          [opts[:live_socket_path], nonce_keys(opts[:csp_nonce_assign_key])]},
        root_layout: {Phantom.Dashboard.Layouts, :root},
        on_mount: List.wrap(opts[:on_mount])
      ]}
   end
 
+  defp nonce_keys(%{} = keys), do: %{style: keys[:style], script: keys[:script]}
+  defp nonce_keys(key) when is_atom(key), do: %{style: key, script: key}
+
   @doc false
   # The paths of the dashboard and of its socket, as the browser sees them: with
   # the endpoint's own path, and for the dashboard, its scope's params filled in.
   # The dashboard's is empty at the root, since a link to `//page` is another host.
-  def __session__(conn, live_socket_path) do
+  def __session__(conn, live_socket_path, nonce_keys) do
     mounted_at =
       if conn.path_params["page"], do: Enum.drop(conn.path_info, -1), else: conn.path_info
 
     %{
       "base_path" => Enum.map_join(conn.script_name ++ mounted_at, &"/#{&1}"),
-      "live_socket_path" => conn.private.phoenix_endpoint.path(live_socket_path)
+      "live_socket_path" => conn.private.phoenix_endpoint.path(live_socket_path),
+      "csp_nonces" => Map.new(nonce_keys, fn {tag, key} -> {tag, conn.assigns[key]} end)
     }
   end
 end

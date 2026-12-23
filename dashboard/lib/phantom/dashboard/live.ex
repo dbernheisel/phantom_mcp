@@ -10,8 +10,13 @@ defmodule Phantom.Dashboard.Live do
 
   @impl true
   def mount(_params, session, socket) do
-    %{"base_path" => base_path, "live_socket_path" => live_socket_path} = session
-    {:ok, assign(socket, pages: @pages, base_path: base_path, live_socket_path: live_socket_path)}
+    {:ok,
+     assign(socket,
+       pages: @pages,
+       base_path: session["base_path"],
+       live_socket_path: session["live_socket_path"],
+       csp_nonces: session["csp_nonces"]
+     )}
   end
 
   @impl true
