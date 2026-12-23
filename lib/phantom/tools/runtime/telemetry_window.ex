@@ -5,8 +5,8 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
   # `runtime_metrics` listens. Its registered name, one for each of them, makes
   # that one at a time per node. It's linked to the collector and traps exits,
   # so it detaches the handlers however the collector ends. If it's killed
-  # itself, its table goes with it, and each handler detaches itself on its next
-  # event.
+  # itself, its table goes with it, and each handler detaches itself on the next
+  # event that gives it a sample.
   #
   # stateDiagram-v2
   #   [*] --> Listening: init attaches the handlers

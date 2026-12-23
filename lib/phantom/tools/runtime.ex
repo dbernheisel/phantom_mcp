@@ -115,8 +115,8 @@ defmodule Phantom.Tools.Runtime do
   # How long runtime_telemetry listens when the call doesn't say.
   @telemetry_ms 5_000
 
-  # How long runtime_metrics listens when the call doesn't say. A new Phoenix
-  # application measures its VM every 10 seconds.
+  # How long runtime_metrics listens when the call doesn't say: two periods of
+  # telemetry_poller's default poller, which measures the VM every 5 seconds.
   @metrics_ms 10_000
 
   # How long runtime_os measures CPU use when the call doesn't say.

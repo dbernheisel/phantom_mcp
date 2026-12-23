@@ -11,7 +11,7 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
   #
   # The metrics and their history come first, sharing half the node's timeout,
   # so no handler is attached while the application's own functions run here.
-  # The functions within a metric (`keep`, `measurement`, `tag_values`) run
+  # The functions within a metric (`keep`, `measurement`, `tags`, `tag_values`) run
   # later, in the process that emitted the event.
 
   alias Phantom.Tools.Runtime.TelemetryWindow
@@ -59,9 +59,16 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
 
   # With its place in the list, since two metrics can share a name.
   defp named(metrics, name) do
-    metrics = Enum.filter(metrics, &(name == nil or String.contains?(metric_name(&1), name)))
-    {:ok, Enum.with_index(metrics)}
+    if is_list(metrics) and Enum.all?(metrics, &metric?/1) do
+      metrics = Enum.filter(metrics, &(name == nil or String.contains?(metric_name(&1), name)))
+      {:ok, Enum.with_index(metrics)}
+    else
+      {:error, "returned something else than a list of Telemetry.Metrics"}
+    end
   end
+
+  defp metric?(%{__struct__: type}), do: is_map_key(@types, type)
+  defp metric?(_other), do: false
 
   defp metric_name(metric), do: Enum.join(metric.name, ".")
 
@@ -156,6 +163,10 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
 
   defp tags(%{tags: []}, _metadata), do: %{}
 
+  # Its result is the tags, in place of a list and `tag_values`.
+  defp tags(%{tags: tags}, metadata) when is_function(tags, 1),
+    do: Map.new(tags.(metadata), fn {tag, value} -> {tag_name(tag), shown(value)} end)
+
   defp tags(%{tags: tags, tag_values: tag_values}, metadata) do
     values = tag_values.(metadata)
     for tag <- tags, %{^tag => value} <- [values], into: %{}, do: {tag_name(tag), shown(value)}
@@ -240,7 +251,7 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
         for({metric, index} <- metrics, not is_map_key(readings, index), do: metric_name(metric))
       ),
       list_note(
-        "The metric's own keep, measurement or tag_values failed on #{node()}, or gave no " <>
+        "The metric's own keep, measurement, tags or tag_values failed on #{node()}, or gave no " <>
           "number, for this many events of",
         for {metric, index} <- metrics,
             failed = Enum.count(Map.get(readings, index, []), &(&1 == :failed)),

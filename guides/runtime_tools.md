@@ -413,7 +413,7 @@ mount_runtime_tools only: [
 > A metric's tags are returned as they are, and so are the labels of its
 > history. A metric tagged with a user's ID, an email address or a path with a
 > token in it sends that to the model and whoever reads its output. Check your
-> metrics' `:tags` and `:tag_values` before you mount the tool.
+> metrics' `:tags` before you mount the tool.
 
 It listens for `window_ms`, ten seconds by default or `:max_window_ms` when
 that's shorter, and always detaches its handlers, at the latest when the window
@@ -431,9 +431,10 @@ with many tags doesn't crowd out the others. `name` listens only to metrics
 whose name contains it.
 
 A note names the metrics that had no events in the window. Metrics that your
-application measures periodically need a window as long as their period: a new
-Phoenix application measures the VM every 10 seconds, so a call sees about one
-measurement. For more, raise `:max_window_ms`, or configure `:metrics_history`.
+application measures periodically need a window as long as their period: in a
+new Phoenix application, `telemetry_poller` measures the VM every 5 seconds, so
+a call sees about two measurements. For more, raise `:max_window_ms`, or
+configure `:metrics_history`.
 
 With `:metrics_history`, the callback is called once for each metric, and what
 it returns comes as rows with `source` `history`, summarized in the same way by
@@ -445,7 +446,7 @@ in a note.
 
 A tag value that's text over 255 bytes shows as `*`, and so does a list, map,
 tuple, pid, or a struct that can't be turned into text. A metric's own `:keep`,
-`:measurement` and `:tag_values` functions run in the process that emitted the
+`:measurement`, `:tags` and `:tag_values` functions run in the process that emitted the
 event, as they do for any reporter. When one of them raises, or a measurement
 isn't a number, a note counts those events, and the other metrics go on. After
 `:max_events` measurements (10,000 by default) it stops early and says how far

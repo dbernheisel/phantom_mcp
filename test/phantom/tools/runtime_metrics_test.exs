@@ -46,6 +46,18 @@ defmodule Phantom.Tools.RuntimeMetricsTest do
       ]
     end
 
+    def tagged_by_function do
+      [
+        counter("runtime_metrics_test.stop.count",
+          tags: &%{:route => &1.route, "user" => &1.user}
+        ),
+        counter("runtime_metrics_test.stop.bad", tags: fn _metadata -> :not_a_map end)
+      ]
+    end
+
+    def not_metrics, do: [%{name: [:a], token: "s3cr3t-token"}]
+    def not_a_list, do: %{token: "s3cr3t-token"}
+
     def broken do
       [
         counter("runtime_metrics_test.stop.bad_tags", tags: [:a], tag_values: & &1.nope),
@@ -284,6 +296,22 @@ defmodule Phantom.Tools.RuntimeMetricsTest do
       refute JSON.encode!(result) =~ @secret
     end
 
+    test "takes the tags a function returns, and keeps short values only", %{session: session} do
+      result =
+        metrics(session, %{}, [metrics: {Metrics, :tagged_by_function}], fn ->
+          for user <- [%{token: @secret}, 7, 7], do: stop(%{}, %{route: "/a", user: user})
+        end)
+
+      assert [
+               %{tags: %{"route" => "/a", "user" => 7}, count: 2},
+               %{tags: %{"route" => "/a", "user" => "*"}, count: 1}
+             ] = rows(result, "runtime_metrics_test.stop.count")
+
+      assert [note] = result.notes
+      assert note =~ "runtime_metrics_test.stop.bad (3)"
+      refute JSON.encode!(result) =~ @secret
+    end
+
     test "a metric that fails to read an event doesn't cost the others", %{session: session} do
       log =
         capture_log(fn ->
@@ -407,7 +435,12 @@ defmodule Phantom.Tools.RuntimeMetricsTest do
     end
 
     test "and the call answers when the metrics function fails", %{session: session} do
-      for {function, error} <- [raises: "raised RuntimeError", exits: "exited"] do
+      for {function, error} <- [
+            raises: "raised RuntimeError",
+            exits: "exited",
+            not_metrics: "returned something else than a list of Telemetry.Metrics",
+            not_a_list: "returned something else than a list of Telemetry.Metrics"
+          ] do
         assert %{rows: [], errors: [%{error: message}]} =
                  result = call(session, %{}, metrics: {Metrics, function})
 
