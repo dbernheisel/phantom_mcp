@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 0.10.0-rc.1 (2026-12-22)
+
 - New: `config :phantom_mcp, :group` sets the options of the Group that Phantom
   starts, such as a longer `:replicated_anti_entropy_interval` so an idle
   application wakes less often. See the
