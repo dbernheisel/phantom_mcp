@@ -133,11 +133,8 @@ jobs:
           key: ${{ runner.os }}-dashboard-${{ matrix.elixir }}-${{ matrix.otp }}-${{ hashFiles('dashboard/mix.lock') }}
           restore-keys: ${{ runner.os }}-dashboard-${{ matrix.elixir }}-${{ matrix.otp }}-
 
-      - name: Install dependencies
-        run: mix deps.get
-
-      - name: Check lockfile is up to date
-        run: mix deps.get --check-unlocked
+      - name: Install dependencies, and check lockfile is up to date
+        run: mix deps.get --check-locked
 
       - name: Check for unused dependencies
         run: mix deps.unlock --check-unused

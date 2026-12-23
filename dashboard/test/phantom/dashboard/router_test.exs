@@ -51,6 +51,21 @@ defmodule Phantom.Dashboard.RouterTest do
     assert socket_path.("/orgs/acme/runtime") == ["/other/live"]
   end
 
+  test "names its path helpers after its live session, and takes none for its assets" do
+    routes = Phoenix.Router.routes(Phantom.DashboardTest.HelpersRouter)
+
+    assert [
+             {"/other", "other_dashboard"},
+             {"/other/:page", "other_dashboard"},
+             {"/other/css-:hash", nil},
+             {"/other/js-:hash", nil},
+             {"/runtime", "runtime_dashboard"},
+             {"/runtime/:page", "runtime_dashboard"},
+             {"/runtime/css-:hash", nil},
+             {"/runtime/js-:hash", nil}
+           ] = routes |> Enum.map(&{&1.path, &1.helper}) |> Enum.sort()
+  end
+
   test "the host's pipeline guards every route" do
     assert build_conn() |> get("/staff/runtime") |> response(403)
     assert build_conn() |> get("/staff/runtime/overview") |> response(403)

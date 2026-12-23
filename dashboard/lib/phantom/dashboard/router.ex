@@ -35,7 +35,9 @@ defmodule Phantom.Dashboard.Router do
   - `:on_mount` - the `Phoenix.LiveView.on_mount/1` hooks to run before the
     dashboard mounts, as `Phoenix.LiveView.Router.live_session/3` takes them.
   - `:live_session_name` - the name of its `live_session`. Default
-    `:runtime_dashboard`. Give each its own to mount more than one.
+    `:runtime_dashboard`. Give each its own to mount more than one. A router
+    with path helpers names the dashboard's after it, such as
+    `runtime_dashboard_path`.
   - `:live_socket_path` - where your endpoint mounts `Phoenix.LiveView.Socket`.
     Default `"/live"`.
   """
@@ -47,14 +49,14 @@ defmodule Phantom.Dashboard.Router do
       {session_name, session_opts} = Phantom.Dashboard.Router.__options__(opts)
 
       scope path, alias: false, as: false do
-        import Phoenix.LiveView.Router, only: [live: 3, live_session: 3]
+        import Phoenix.LiveView.Router, only: [live: 4, live_session: 3]
 
-        get "/css-:hash", Phantom.Dashboard.Assets, :css
-        get "/js-:hash", Phantom.Dashboard.Assets, :js
+        get "/css-:hash", Phantom.Dashboard.Assets, :css, as: nil
+        get "/js-:hash", Phantom.Dashboard.Assets, :js, as: nil
 
         live_session session_name, session_opts do
-          live "/", Phantom.Dashboard.Live, :home
-          live "/:page", Phantom.Dashboard.Live, :page
+          live "/", Phantom.Dashboard.Live, :home, as: session_name
+          live "/:page", Phantom.Dashboard.Live, :page, as: session_name
         end
       end
     end
