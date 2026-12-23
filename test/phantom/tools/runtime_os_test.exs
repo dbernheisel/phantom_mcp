@@ -227,11 +227,15 @@ defmodule Phantom.Tools.RuntimeOsTest do
     end
   end
 
-  # Runs `reset` while runtime_os waits between its two samples.
+  # Runs `reset` while runtime_os waits between its two samples: once cpu_sup
+  # has answered the first. A monitor held by its measurement server doesn't
+  # show that, since on Linux the server also monitors code_server while its
+  # first load reading loads modules.
   defp assert_no_cpu_reading(session, reset) do
     server = measurement_server(:cpu_sup)
+    :ok = :sys.install(:cpu_sup, {&tell_sampled/3, self()})
     reading = Task.async(fn -> read(session, %{"window_ms" => 500}) end)
-    wait_until(fn -> Process.info(server, :monitors) != {:monitors, []} end)
+    assert_receive :sampled, 5_000
     reset.(server)
 
     assert %{rows: [row], notes: notes} = Task.await(reading)
@@ -242,12 +246,13 @@ defmodule Phantom.Tools.RuntimeOsTest do
 
   defp measurement_server(cpu_sup), do: cpu_sup |> :sys.get_state() |> elem(1)
 
-  defp wait_until(condition) do
-    unless condition.() do
-      Process.sleep(5)
-      wait_until(condition)
-    end
+  # Of cpu_sup's answers, only util's is a tuple of four.
+  defp tell_sampled(test, {:out, {_cpus, _busy, _idle, _misc}, _from, _state}, _name) do
+    send(test, :sampled)
+    :done
   end
+
+  defp tell_sampled(test, _event, _name), do: test
 
   describe "readings" do
     test "takes the CPU use from the second of two samples by one process",
