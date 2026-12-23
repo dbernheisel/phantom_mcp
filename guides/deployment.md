@@ -43,6 +43,23 @@ Nodes joined only through a `Phoenix.PubSub` adapter, such as Redis, don't
 share streams: route their legacy clients with
 [sticky sessions](#sticky-sessions-for-legacy-clients).
 
+Group's processes wake every second to check on other nodes, even when there are
+none. Where idle wakeups cost battery, such as in a desktop app, make them rarer
+with [Group's options](https://hexdocs.pm/group/Group.html):
+
+```elixir
+config :phantom_mcp, :group,
+  replicated_anti_entropy_interval: :timer.minutes(5),
+  replicated_peer_lease_timeout: :timer.minutes(15)
+```
+
+Phantom reads them when its application starts. Use the same options on every
+node, and keep the lease longer than the interval: connected nodes with
+different `:shards` crash, and a node whose lease is shorter than another's
+interval keeps forgetting that node's streams. A longer interval also takes longer to
+repair a message lost between nodes; a node that disconnects is still noticed
+at once.
+
 Before 0.10, this needed a `Phantom.Tracker` child and `pubsub:` on
 `Phantom.Plug`. Both still work but log a deprecation warning, and Phantom
 0.11 removes them. Keep `Phoenix.PubSub` if your app or

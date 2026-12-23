@@ -9,7 +9,7 @@ defmodule Phantom.Application do
   def start(_type, _args) do
     Supervisor.start_link(
       [
-        {Group, name: Phantom.Group},
+        {Group, group_options()},
         Phantom.Tracker.Relay,
         Phantom.SessionMeta,
         {Registry, keys: :unique, name: Phantom.A2A.PushRegistry},
@@ -25,5 +25,13 @@ defmodule Phantom.Application do
       strategy: :one_for_one,
       name: Phantom.Supervisor
     )
+  end
+
+  @doc false
+  # The rest of Phantom looks Group up by this name, so configuration can't change it.
+  def group_options do
+    :phantom_mcp
+    |> Application.get_env(:group, [])
+    |> Keyword.put(:name, Phantom.Group)
   end
 end
