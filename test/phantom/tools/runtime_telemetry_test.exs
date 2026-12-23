@@ -65,7 +65,10 @@ defmodule Phantom.Tools.RuntimeTelemetryTest do
     do: Enum.filter(:telemetry.list_handlers([]), &match?({TelemetryWindow, _}, &1.id))
 
   defp await_attached, do: await(fn -> attached() != [] end)
-  defp await_detached, do: await(fn -> attached() == [] end)
+  # The window holds a registered name until it exits, a moment after it
+  # detaches. A collector started before that gets "already listening".
+  defp await_detached,
+    do: await(fn -> attached() == [] and Process.whereis(TelemetryWindow) == nil end)
 
   defp await(fun, tries \\ 400) do
     cond do
