@@ -441,7 +441,9 @@ defmodule Phantom.Tools.RuntimeTelemetryTest do
     do: %{show: nil, window_ms: 60_000, max_events: 10, max_names: 10, limit: 10}
 
   defp start_window do
-    {:ok, pid} = TelemetryWindow.start_link([[:oban, :job, :stop]], 10)
+    {:ok, pid} =
+      TelemetryWindow.start_link([{[:oban, :job, :stop], &TelemetryWindow.sample/3}], 10)
+
     pid
   end
 end

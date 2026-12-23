@@ -64,24 +64,15 @@ defmodule Phantom.Tools.Runtime.TelemetryCollect do
   end
 
   defp listen(events, opts) do
-    case TelemetryWindow.start_link(events, opts.max_events) do
-      {:ok, window} ->
-        started = System.monotonic_time(:millisecond)
-        full? = wait(window, opts.window_ms)
-        elapsed = System.monotonic_time(:millisecond) - started
-        window |> TelemetryWindow.finish() |> summarize(full? && elapsed, opts)
+    samplers = for event <- events, do: {event, &TelemetryWindow.sample/3}
 
-      {:error, {:already_started, _pid}} ->
+    case TelemetryWindow.listen(samplers, opts.window_ms, opts.max_events) do
+      {:ok, samples, stopped_after} ->
+        summarize(samples, stopped_after, opts)
+
+      :busy ->
         note = "runtime_telemetry is already listening on #{node()}. Try again when it ends."
         %{rows: [], total: 0, notes: [note]}
-    end
-  end
-
-  defp wait(window, window_ms) do
-    receive do
-      {^window, :full} -> true
-    after
-      window_ms -> false
     end
   end
 
@@ -113,7 +104,7 @@ defmodule Phantom.Tools.Runtime.TelemetryCollect do
   end
 
   defp group(samples, max_names) do
-    Enum.reduce(samples, {%{}, false}, fn {_number, section, name, duration, queue, failed?},
+    Enum.reduce(samples, {%{}, false}, fn {section, name, duration, queue, failed?},
                                           {groups, folded?} ->
       key = {section, format(section, name)}
       fold? = not is_map_key(groups, key) and map_size(groups) >= max_names

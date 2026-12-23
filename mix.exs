@@ -54,15 +54,9 @@ defmodule Phantom.MixProject do
       {:phoenix_pubsub, "~> 2.0", optional: true, only: [:dev, :test, :prod, :stdio]},
       {:uuid_v7, "~> 0.6"},
       {:yamerl, "~> 0.10", optional: true},
-      # Phantom.Webhook.Client.Mint, the default client for A2A push
-      # notifications and Events webhooks
       {:mint, "~> 1.10", optional: true},
-      # Phantom.Tracker, session metadata, events and webhook deliveries
-      # across the cluster
       {:group, "~> 0.3.2"},
-      # Phantom.A2A.Client
       {:req, "~> 0.5", optional: true},
-      # runtime_oban's queries. Oban brings it.
       {:ecto, "~> 3.12", optional: true},
       ## Test
       {:phoenix_live_view, "~> 1.0", only: [:dev, :test, :stdio]},
@@ -71,12 +65,11 @@ defmodule Phantom.MixProject do
       {:makeup_javascript, "~> 0.1", only: :dev},
       {:phoenix_live_reload, "~> 1.5", only: [:dev, :test, :stdio]},
       {:bandit, "~> 1.0", only: [:dev, :test]},
-      # runtime_db_pool's tests run a real pool over a stub connection
       {:db_connection, "~> 2.0", only: :test},
-      # runtime_oban's tests run Oban over SQLite, with and without Met
       {:oban, "~> 2.20", only: :test},
       {:oban_met, "~> 1.0", only: :test},
-      {:ecto_sqlite3, "~> 0.22", only: :test}
+      {:ecto_sqlite3, "~> 0.22", only: :test},
+      {:telemetry_metrics, "~> 1.0", only: :test}
     ]
   end
 

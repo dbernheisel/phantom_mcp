@@ -8,9 +8,9 @@ call them.
 - `Phantom.Tools.Runtime` reads the running system: versions and loaded
   applications, memory, the machine's CPU, memory, swap and disks, processes,
   ETS tables, ports, supervision trees, database connection pools, short
-  traces, recent errors, timings from telemetry, a Phoenix application's
-  endpoints, routes, LiveViews, channels and PubSub topics, and Oban's queues
-  and jobs, and evaluates code.
+  traces, recent errors, timings from telemetry, your own metrics, a Phoenix
+  application's endpoints, routes, LiveViews, channels and PubSub topics, and
+  Oban's queues and jobs, and evaluates code.
   Its read-only tools are safe to mount in production behind your own
   authorization.
 - `Phantom.Tools.Dev` helps while you build: docs and source locations for any
@@ -33,6 +33,7 @@ call them.
 | `runtime_errors` | errors logged, grouped by who failed and why, with the latest crash's stacktrace |
 | `runtime_phoenix` | a Phoenix application's endpoints, unreachable routes, LiveViews by view, channels by module, or PubSub subscribers by topic |
 | `runtime_telemetry` | over a short window, the time taken by requests, LiveView callbacks, channel messages, Ecto queries, Oban jobs and HTTP calls, slowest first |
+| `runtime_metrics` | the metrics your application defines with `Telemetry.Metrics`, summarized by their tags over a short window, and their history |
 | `runtime_oban` | Oban's queues with their backlog and producers, or its stuck, retrying, discarded, scheduled or unique jobs |
 | `runtime_eval` | evaluates Elixir code on the node, after reloading changed code |
 | `get_docs` | docs for a module or function |
@@ -50,7 +51,7 @@ defmodule MyApp.MCP.Router do
 
   if Mix.env() == :dev do
     mount_dev_tools repo: MyApp.Repo
-    mount_runtime_tools()
+    mount_runtime_tools metrics: MyAppWeb.Telemetry
   end
 end
 ```
@@ -63,6 +64,9 @@ children =
     MyAppWeb.Endpoint
   ] ++ if(Mix.env() == :dev, do: [Phantom.Tools.Dev.LogBuffer], else: [])
 ```
+
+`metrics:` names the module whose `metrics/0` returns your
+`Telemetry.Metrics`, for `runtime_metrics`. Leave it out when you have none.
 
 Each tool brings its description and schemas. With more than one repo, list
 them: `mount_dev_tools repo: [MyApp.Repo, MyApp.AnalyticsRepo]`. A call then
@@ -110,7 +114,7 @@ defmodule MyApp.MCP.Router do
                     runtime_processes runtime_process runtime_ets
                     runtime_ports runtime_supervisors runtime_call_latency
                     runtime_errors runtime_phoenix runtime_db_pool
-                    runtime_telemetry runtime_oban]
+                    runtime_telemetry runtime_metrics runtime_oban]
 
   mount_runtime_tools only: [
                         :runtime_system,
@@ -126,7 +130,8 @@ defmodule MyApp.MCP.Router do
                         :runtime_phoenix,
                         :runtime_db_pool,
                         :runtime_telemetry,
-                        :runtime_oban
+                        :runtime_oban,
+                        runtime_metrics: [metrics: MyAppWeb.Telemetry]
                       ]
 
   # ... your other tools
@@ -153,7 +158,8 @@ The read-only tools collect metadata only. They never read process state,
 process dictionaries, ETS contents or message contents, except that
 `runtime_phoenix` sizes a few LiveViews' assigns and `runtime_db_pool` reads
 a few keys, both below. `runtime_oban` alone queries your database, for job
-metadata. Their results are cut
+metadata, and `runtime_metrics` returns the tags your own metrics take from
+event metadata. Their results are cut
 to a size, and say so in `truncated` and `notes`. Collection runs at low
 priority with a deadline.
 
@@ -383,6 +389,69 @@ and the timings are worked out after the window. After `:max_events` (10,000
 by default) it stops early and says how far it got. Names after the first
 1,000 (`:max_names`) count together as `(other)`. Only one call at a time
 listens on a node.
+
+`runtime_metrics` summarizes the metrics your application defines with
+[`Telemetry.Metrics`](https://hexdocs.pm/telemetry_metrics), the ones
+LiveDashboard charts. It doesn't need LiveDashboard or Phoenix. Name the module
+whose `metrics/0` returns them, or a `{module, function}`, and optionally
+LiveDashboard's own
+[`metrics_history`](https://hexdocs.pm/phoenix_live_dashboard/metrics_history.html)
+callback:
+
+```elixir
+mount_runtime_tools only: [
+                      :runtime_memory,
+                      runtime_metrics: [
+                        metrics: MyAppWeb.Telemetry,
+                        metrics_history: {MyAppWeb.MetricsStorage, :metrics_history, []}
+                      ]
+                    ]
+```
+
+> #### Tags reach the model {: .warning}
+>
+> A metric's tags are returned as they are, and so are the labels of its
+> history. A metric tagged with a user's ID, an email address or a path with a
+> token in it sends that to the model and whoever reads its output. Check your
+> metrics' `:tags` before you mount the tool.
+
+It listens for `window_ms`, ten seconds by default or `:max_window_ms` when
+that's shorter, and always detaches its handlers, at the latest when the window
+ends, also when the call fails or is cancelled. Each row is one metric with one
+set of `tags`, its `type`, its `unit` and its `count`, and by type:
+
+- `counter`: only the `count`, of events, whatever they measured.
+- `sum`: the `sum`.
+- `last_value`: the `last` one.
+- `summary` and `distribution`: `min`, `avg`, `p50`, `p95` and `max`.
+
+These cover the window, not the time since the application started. Each
+metric's busiest tags come first, then each one's second busiest, so a metric
+with many tags doesn't crowd out the others. `name` listens only to metrics
+whose name contains it.
+
+A note names the metrics that had no events in the window. Metrics that your
+application measures periodically need a window as long as their period: in a
+new Phoenix application, `telemetry_poller` measures the VM every 5 seconds, so
+a call sees about two measurements. For more, raise `:max_window_ms`, or
+configure `:metrics_history`.
+
+With `:metrics_history`, the callback is called once for each metric, and what
+it returns comes as rows with `source` `history`, summarized in the same way by
+`label`, with the time of the first and last measurement in `first_at` and
+`last_at`. Rows measured during the call have `source` `window`. The history is
+read before the window starts. It and your metrics function share half of
+`:timeout`, and a metric whose history fails or doesn't arrive in time is named
+in a note.
+
+A tag value that's text over 255 bytes shows as `*`, and so does a list, map,
+tuple, pid, or a struct that can't be turned into text. A metric's own `:keep`,
+`:measurement`, `:tags` and `:tag_values` functions run in the process that emitted the
+event, as they do for any reporter. When one of them raises, or a measurement
+isn't a number, a note counts those events, and the other metrics go on. After
+`:max_events` measurements (10,000 by default) it stops early and says how far
+it got. Only one call at a time listens on a node, apart from
+`runtime_telemetry`'s.
 
 `runtime_oban` shows one view of an Oban instance at a time, and changes
 nothing: it can't retry, cancel or pause. Name the instance when it isn't the
