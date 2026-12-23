@@ -1,10 +1,10 @@
-defmodule Phantom.History.DETSStore do
+defmodule Phantom.Dashboard.History.DETSStore do
   @moduledoc """
-  A `Phantom.History.Store` that also writes entries to a DETS file, so they
+  A `Phantom.Dashboard.History.Store` that also writes entries to a DETS file, so they
   survive a restart.
 
-      config :phantom_mcp, :history,
-        store: Phantom.History.DETSStore,
+      config :phantom_mcp_dashboard, :history,
+        store: Phantom.Dashboard.History.DETSStore,
         path: "/var/lib/my_app/history.dets",
         max_entries: 5_000
 
@@ -15,13 +15,14 @@ defmodule Phantom.History.DETSStore do
     * `:max_entries` - entries kept, in memory and in the file. Past it, the
       oldest are dropped from both. Default `1_000`.
 
-  Entries are recorded and read in memory, as with `Phantom.History.ETSStore`,
+  Entries are recorded and read in memory, as with `Phantom.Dashboard.History.ETSStore`,
   so a slow disk never holds up a call. Every few seconds, and when it stops,
   the store's process saves the changes to the file. A node that is killed loses
   what it hasn't saved yet, and repairs the file the next time it opens it.
 
-  The store loads the file when it starts, and Phantom doesn't start when it
-  can't open the file. When it can't save, such as on a full disk, it logs an
+  The store loads the file when it starts. When it can't open the file, the
+  `phantom_mcp_dashboard` application doesn't start, which stops a release from
+  booting. When it can't save, such as on a full disk, it logs an
   error and keeps entries only in memory until the node restarts. Repairing the
   file needs free space too, and can lose entries. A DETS file can't pass 2 GB.
   Only the application's user can read the file.
@@ -35,13 +36,13 @@ defmodule Phantom.History.DETSStore do
   ```
   """
 
-  @behaviour Phantom.History.Store
+  @behaviour Phantom.Dashboard.History.Store
 
   use GenServer
 
   require Logger
 
-  alias Phantom.History.Table
+  alias Phantom.Dashboard.History.Table
 
   @save_interval to_timeout(second: 5)
 
@@ -51,16 +52,16 @@ defmodule Phantom.History.DETSStore do
     GenServer.start_link(__MODULE__, opts, name: Keyword.fetch!(opts, :name))
   end
 
-  @impl Phantom.History.Store
+  @impl Phantom.Dashboard.History.Store
   defdelegate record(name, entry), to: Table
 
-  @impl Phantom.History.Store
+  @impl Phantom.Dashboard.History.Store
   defdelegate list(name, filters), to: Table
 
-  @impl Phantom.History.Store
+  @impl Phantom.Dashboard.History.Store
   defdelegate counts(name, filters), to: Table
 
-  @impl Phantom.History.Store
+  @impl Phantom.Dashboard.History.Store
   defdelegate trim(name, keep), to: Table
 
   @impl GenServer
@@ -106,7 +107,7 @@ defmodule Phantom.History.DETSStore do
 
   defp log_failure(%{path: path}, reason) do
     Logger.error(
-      "Phantom.History can't save to #{path}, and keeps entries only in memory " <>
+      "Phantom.Dashboard.History can't save to #{path}, and keeps entries only in memory " <>
         "until it restarts: #{inspect(reason)}"
     )
   end

@@ -1,4 +1,4 @@
-defmodule Phantom.History.Table do
+defmodule Phantom.Dashboard.History.Table do
   @moduledoc false
   # The bounded ETS table that both history stores write to and read from.
   #

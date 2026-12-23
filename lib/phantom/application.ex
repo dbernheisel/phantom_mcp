@@ -10,7 +10,6 @@ defmodule Phantom.Application do
     Supervisor.start_link(
       [
         {Group, group_options()},
-        {Phantom.History, Application.get_env(:phantom_mcp, :history, [])},
         Phantom.Tracker.Relay,
         Phantom.SessionMeta,
         {Registry, keys: :unique, name: Phantom.A2A.PushRegistry},

@@ -10,7 +10,7 @@ defmodule Phantom.Dashboard.MixProject do
       elixir: "~> 1.19",
       description: "Phantom's Runtime Dashboard: a read-only Phoenix LiveView of a running node",
       deps: deps(),
-      docs: [main: "readme", extras: ["README.md", "CHANGELOG.md"]],
+      docs: docs(),
       elixirc_paths: elixirc_paths(Mix.env()),
       package: package(),
       source_url: @source_url
@@ -18,7 +18,7 @@ defmodule Phantom.Dashboard.MixProject do
   end
 
   def application do
-    [extra_applications: [:logger, :crypto]]
+    [mod: {Phantom.Dashboard.Application, []}, extra_applications: [:logger, :crypto]]
   end
 
   defp elixirc_paths(:test), do: ["lib", "test/support"]
@@ -41,6 +41,44 @@ defmodule Phantom.Dashboard.MixProject do
          System.get_env("HEX_BUILD") != "1",
        do: {:phantom_mcp, path: ".."},
        else: {:phantom_mcp, "~> 0.10.0-rc.2"}
+  end
+
+  @mermaidjs """
+  <script defer src="https://cdn.jsdelivr.net/npm/mermaid@10.2.3/dist/mermaid.min.js"></script>
+  <script>
+    let initialized = false;
+
+    window.addEventListener("exdoc:loaded", () => {
+      if (!initialized) { mermaid.initialize({
+          startOnLoad: false,
+          theme: document.body.className.includes("dark") ? "dark" : "default"
+        });
+        initialized = true;
+      }
+
+      let id = 0;
+      for (const codeEl of document.querySelectorAll("pre code.mermaid")) {
+        const preEl = codeEl.parentElement;
+        const graphDefinition = codeEl.textContent;
+        const graphEl = document.createElement("div");
+        const graphId = "mermaid-graph-" + id++;
+        mermaid.render(graphId, graphDefinition).then(({svg, bindFunctions}) => {
+          graphEl.innerHTML = svg;
+          bindFunctions?.(graphEl);
+          preEl.insertAdjacentElement("afterend", graphEl);
+          preEl.remove();
+        });
+      }
+    });
+  </script>
+  """
+
+  defp docs do
+    [
+      main: "readme",
+      extras: ["README.md", "CHANGELOG.md"],
+      before_closing_body_tag: %{html: @mermaidjs}
+    ]
   end
 
   defp package do

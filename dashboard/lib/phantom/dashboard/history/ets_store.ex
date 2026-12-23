@@ -1,9 +1,9 @@
-defmodule Phantom.History.ETSStore do
+defmodule Phantom.Dashboard.History.ETSStore do
   @moduledoc """
-  The default `Phantom.History.Store`. It keeps entries in an ETS table on each
+  The default `Phantom.Dashboard.History.Store`. It keeps entries in an ETS table on each
   node, so they are lost when the node restarts.
 
-      config :phantom_mcp, :history, max_entries: 5_000
+      config :phantom_mcp_dashboard, :history, max_entries: 5_000
 
   ## Options
 
@@ -21,11 +21,11 @@ defmodule Phantom.History.ETSStore do
   ```
   """
 
-  @behaviour Phantom.History.Store
+  @behaviour Phantom.Dashboard.History.Store
 
   use GenServer
 
-  alias Phantom.History.Table
+  alias Phantom.Dashboard.History.Table
 
   @doc false
   def start_link(opts) do
@@ -33,16 +33,16 @@ defmodule Phantom.History.ETSStore do
     GenServer.start_link(__MODULE__, opts, name: Keyword.fetch!(opts, :name))
   end
 
-  @impl Phantom.History.Store
+  @impl Phantom.Dashboard.History.Store
   defdelegate record(name, entry), to: Table
 
-  @impl Phantom.History.Store
+  @impl Phantom.Dashboard.History.Store
   defdelegate list(name, filters), to: Table
 
-  @impl Phantom.History.Store
+  @impl Phantom.Dashboard.History.Store
   defdelegate counts(name, filters), to: Table
 
-  @impl Phantom.History.Store
+  @impl Phantom.Dashboard.History.Store
   defdelegate trim(name, keep), to: Table
 
   @impl GenServer

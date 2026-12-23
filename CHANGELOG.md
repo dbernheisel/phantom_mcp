@@ -1,10 +1,5 @@
 ## Unreleased
 
-- New: `Phantom.History`, a bounded history of MCP calls on each node.
-  `Phantom.History.ETSStore`, the default, keeps the latest 1,000 entries in
-  memory, and `Phantom.History.DETSStore` also keeps them in a file across
-  restarts. Phantom doesn't record calls to it yet. See the
-  [Deployment](guides/deployment.md#call-history) guide.
 - New: `redact: true` on a tool or event `field` shows `**redacted**` instead of
   its value in `inspect/1`, logs, `[:phantom, :dispatch]` telemetry `params`,
   validation errors and crash reports. Handlers receive the real value, and

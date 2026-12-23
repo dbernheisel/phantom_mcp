@@ -1,7 +1,7 @@
-defmodule Phantom.History.DETSStoreTest do
+defmodule Phantom.Dashboard.History.DETSStoreTest do
   use ExUnit.Case, async: true
 
-  alias Phantom.History.DETSStore
+  alias Phantom.Dashboard.History.DETSStore
 
   @moduletag :tmp_dir
 

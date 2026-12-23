@@ -1,15 +1,15 @@
-defmodule Phantom.History.Store do
+defmodule Phantom.Dashboard.History.Store do
   @moduledoc """
-  Where `Phantom.History` keeps its entries on each node.
+  Where `Phantom.Dashboard.History` keeps its entries on each node.
 
-  Phantom has two stores, `Phantom.History.ETSStore`, the default, and
-  `Phantom.History.DETSStore`. For another, implement this behaviour and
+  There are two stores, `Phantom.Dashboard.History.ETSStore`, the default, and
+  `Phantom.Dashboard.History.DETSStore`. For another, implement this behaviour and
   configure it:
 
-      config :phantom_mcp, :history, store: MyApp.HistoryStore
+      config :phantom_mcp_dashboard, :history, store: MyApp.HistoryStore
 
-  Phantom starts the store with `c:child_spec/1` and passes the `:name` it
-  gave it to every other callback.
+  The dashboard's application starts the store with `c:child_spec/1` and passes
+  the `:name` it gave it to every other callback.
 
   `c:record/2` runs in the process that handles the call, and the dashboard may
   read while calls are recorded, so neither should wait on a single process.

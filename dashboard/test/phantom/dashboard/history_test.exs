@@ -1,14 +1,14 @@
-defmodule Phantom.HistoryTest do
+defmodule Phantom.Dashboard.HistoryTest do
   # Uses the application's own history and changes its environment.
   use ExUnit.Case, async: false
 
-  alias Phantom.History
+  alias Phantom.Dashboard.History
 
   setup do
     History.trim(0)
 
     on_exit(fn ->
-      Application.delete_env(:phantom_mcp, :history)
+      Application.delete_env(:phantom_mcp_dashboard, :history)
       History.trim(0)
     end)
   end
@@ -23,14 +23,18 @@ defmodule Phantom.HistoryTest do
   end
 
   @tag :tmp_dir
-  test "`config :phantom_mcp, :history` picks the store and its options", %{tmp_dir: tmp_dir} do
+  test "`config :phantom_mcp_dashboard, :history` picks the store and its options", %{
+    tmp_dir: tmp_dir
+  } do
     path = Path.join(tmp_dir, "history.dets")
     config = [store: History.DETSStore, path: path, max_entries: 2]
-    Application.put_env(:phantom_mcp, :history, config)
+    Application.put_env(:phantom_mcp_dashboard, :history, config)
 
-    :ok = Supervisor.terminate_child(Phantom.Supervisor, History)
+    :ok = Supervisor.terminate_child(Phantom.Dashboard.Supervisor, History)
 
-    on_exit(fn -> {:ok, _pid} = Supervisor.restart_child(Phantom.Supervisor, History) end)
+    on_exit(fn ->
+      {:ok, _pid} = Supervisor.restart_child(Phantom.Dashboard.Supervisor, History)
+    end)
 
     start_supervised!({History, config})
     for at <- 1..3, do: :ok = History.record(%{at: at, method: "ping"})

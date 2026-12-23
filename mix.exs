@@ -154,13 +154,7 @@ defmodule Phantom.MixProject do
         Reference: ["guides/protocol_support.md", "CHANGELOG.md"]
       ],
       groups_for_modules: [
-        Infra: [
-          Phantom.Plug,
-          Phantom.Stdio,
-          Phantom.Tracker,
-          Phantom.Cache,
-          ~r/^Phantom\.History/
-        ],
+        Infra: [Phantom.Plug, Phantom.Stdio, Phantom.Tracker, Phantom.Cache],
         MCP:
           ~r/^Phantom\.(?!A2A|App|UI$|Tasks$|Skill$|Event|Cache|ErrorWrapper|Plug|Request|Router|Test|Tracker|Stdio|Tools)/,
         "MCP Extension - Tasks": [Phantom.Tasks],

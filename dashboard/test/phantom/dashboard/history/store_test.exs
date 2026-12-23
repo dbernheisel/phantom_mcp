@@ -1,7 +1,10 @@
-defmodule Phantom.History.StoreTest do
+defmodule Phantom.Dashboard.History.StoreTest do
   use ExUnit.Case,
     async: true,
-    parameterize: [%{store: Phantom.History.ETSStore}, %{store: Phantom.History.DETSStore}]
+    parameterize: [
+      %{store: Phantom.Dashboard.History.ETSStore},
+      %{store: Phantom.Dashboard.History.DETSStore}
+    ]
 
   @moduletag :tmp_dir
   @max_entries 10
@@ -12,7 +15,7 @@ defmodule Phantom.History.StoreTest do
     %{name: name}
   end
 
-  defp store_options(%{store: Phantom.History.DETSStore, tmp_dir: tmp_dir}),
+  defp store_options(%{store: Phantom.Dashboard.History.DETSStore, tmp_dir: tmp_dir}),
     do: [path: Path.join(tmp_dir, "history.dets")]
 
   defp store_options(_ctx), do: []

@@ -1,39 +1,40 @@
-defmodule Phantom.History do
+defmodule Phantom.Dashboard.History do
   @moduledoc """
-  A bounded history of MCP calls on this node.
+  A bounded history of MCP calls on this node, for the dashboard's pages.
 
-  Phantom starts the history with its application. By default
-  `Phantom.History.ETSStore` keeps the latest 1,000 entries in memory, and they
-  are lost when the node restarts. To keep them across restarts, use
-  `Phantom.History.DETSStore`:
+  It starts with the `phantom_mcp_dashboard` application. By default
+  `Phantom.Dashboard.History.ETSStore` keeps the latest 1,000 entries in
+  memory, and they are lost when the node restarts. To keep them across
+  restarts, use `Phantom.Dashboard.History.DETSStore`:
 
-      config :phantom_mcp, :history,
-        store: Phantom.History.DETSStore,
+      config :phantom_mcp_dashboard, :history,
+        store: Phantom.Dashboard.History.DETSStore,
         path: "/var/lib/my_app/history.dets",
         max_entries: 5_000
 
-  `:store` is any module that implements `Phantom.History.Store`, and the other
-  options are the store's own. Phantom reads them when its application starts.
+  `:store` is any module that implements `Phantom.Dashboard.History.Store`, and
+  the other options are the store's own. They are read when the application
+  starts.
 
   Past `:max_entries`, each new entry drops the oldest one. The bound counts
   entries, not bytes, so what each entry holds decides how much memory the
   history takes.
 
   Each node keeps its own history, and nothing is shared between nodes. To read
-  another node's, call it there:
+  another node's, call it there, if it runs `phantom_mcp_dashboard` too:
 
-      :erpc.call(node, Phantom.History, :list, [[method: "tools/call"]])
+      :erpc.call(node, Phantom.Dashboard.History, :list, [[method: "tools/call"]])
 
-  Phantom doesn't record calls itself yet: the history holds what your
-  application gives `record/1`. Entries are stored as they are, so leave out or
+  Nothing records calls by itself yet: the history holds what your application
+  gives `record/1`. Entries are stored as they are, so leave out or
   mask sensitive values first.
   """
 
-  alias Phantom.History.Store
+  alias Phantom.Dashboard.History.Store
 
   @doc false
   def child_spec(config) do
-    {store, opts} = Keyword.pop(config, :store, Phantom.History.ETSStore)
+    {store, opts} = Keyword.pop(config, :store, Phantom.Dashboard.History.ETSStore)
 
     opts
     |> Keyword.put(:name, __MODULE__)
@@ -44,7 +45,7 @@ defmodule Phantom.History do
   @doc """
   Record an entry, dropping the oldest past the bound.
 
-      Phantom.History.record(%{
+      Phantom.Dashboard.History.record(%{
         at: System.system_time(:microsecond),
         method: "tools/call",
         name: "greet",
@@ -72,7 +73,7 @@ defmodule Phantom.History do
 
   Takes the filters of `list/1`.
 
-      Phantom.History.counts(session_id: "s1")
+      Phantom.Dashboard.History.counts(session_id: "s1")
       #=> %{{"tools/call", "greet"} => 3, {"ping", nil} => 1}
   """
   def counts(filters \\ []), do: store().counts(__MODULE__, filters)
@@ -80,12 +81,12 @@ defmodule Phantom.History do
   @doc "Drop all but the newest `keep` entries. `trim(0)` clears the history."
   def trim(keep), do: store().trim(__MODULE__, keep)
 
-  @typedoc "See `t:Phantom.History.Store.entry/0`."
+  @typedoc "See `t:Phantom.Dashboard.History.Store.entry/0`."
   @type entry :: Store.entry()
 
   defp store do
-    :phantom_mcp
+    :phantom_mcp_dashboard
     |> Application.get_env(:history, [])
-    |> Keyword.get(:store, Phantom.History.ETSStore)
+    |> Keyword.get(:store, Phantom.Dashboard.History.ETSStore)
   end
 end
