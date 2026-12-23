@@ -20,6 +20,14 @@ defmodule Phantom.Dashboard.RouterTest do
     }
   end
 
+  defp socket_path(conn) do
+    conn
+    |> html_response(200)
+    |> LazyHTML.from_document()
+    |> LazyHTML.query("html")
+    |> LazyHTML.attribute("data-live-socket")
+  end
+
   test "mounts at the path given" do
     assert {:ok, _view, html} = live(build_conn(), "/runtime")
     assert %{css: ["/runtime/css-" <> _], js: ["/runtime/js-" <> _], links: links} = paths(html)
@@ -38,17 +46,18 @@ defmodule Phantom.Dashboard.RouterTest do
   end
 
   test "connects to the :live_socket_path" do
-    socket_path = fn path ->
-      build_conn()
-      |> get(path)
-      |> html_response(200)
-      |> LazyHTML.from_document()
-      |> LazyHTML.query("html")
-      |> LazyHTML.attribute("data-live-socket")
-    end
+    assert build_conn() |> get("/runtime") |> socket_path() == ["/live"]
+    assert build_conn() |> get("/orgs/acme/runtime") |> socket_path() == ["/other/live"]
+  end
 
-    assert socket_path.("/runtime") == ["/live"]
-    assert socket_path.("/orgs/acme/runtime") == ["/other/live"]
+  test "is under the endpoint's own path, and so is its socket" do
+    conn = dispatch(build_conn(), Phantom.DashboardTest.PrefixedEndpoint, :get, "/runtime")
+
+    assert %{css: ["/app/runtime/css-" <> _], js: ["/app/runtime/js-" <> _], links: links} =
+             conn |> html_response(200) |> paths()
+
+    assert "/app/runtime/overview" in links
+    assert socket_path(conn) == ["/app/live"]
   end
 
   test "names its path helpers after its live session, and takes none for its assets" do

@@ -39,7 +39,7 @@ defmodule Phantom.Dashboard.Router do
     with path helpers names the dashboard's after it, such as
     `runtime_dashboard_path`.
   - `:live_socket_path` - where your endpoint mounts `Phoenix.LiveView.Socket`.
-    Default `"/live"`.
+    Default `"/live"`. Leave out the endpoint's own path, from its `:url`.
   """
   defmacro runtime_dashboard(path, opts \\ []) do
     # Naming a hook here doesn't need it compiled before the router.
@@ -80,15 +80,15 @@ defmodule Phantom.Dashboard.Router do
   end
 
   @doc false
-  # The path the dashboard is mounted at, as the browser sees it: with the
-  # params of the scope it's in and the endpoint's own path filled in.
+  # The paths of the dashboard and of its socket, as the browser sees them: with
+  # the endpoint's own path, and for the dashboard, its scope's params filled in.
   def __session__(conn, live_socket_path) do
     mounted_at =
       if conn.path_params["page"], do: Enum.drop(conn.path_info, -1), else: conn.path_info
 
     %{
       "base_path" => "/" <> Enum.join(conn.script_name ++ mounted_at, "/"),
-      "live_socket_path" => live_socket_path
+      "live_socket_path" => conn.private.phoenix_endpoint.path(live_socket_path)
     }
   end
 end
