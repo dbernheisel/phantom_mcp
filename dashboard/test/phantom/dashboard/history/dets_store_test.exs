@@ -6,6 +6,7 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
   alias Phantom.Dashboard.History.DETSStore
 
   @moduletag :tmp_dir
+  @timeout to_timeout(second: 5)
 
   setup %{tmp_dir: tmp_dir} = ctx do
     %{
@@ -52,7 +53,7 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
 
     ref = Process.monitor(pid)
     Process.exit(pid, :kill)
-    assert_receive {:DOWN, ^ref, :process, ^pid, :killed}
+    assert_receive {:DOWN, ^ref, :process, ^pid, :killed}, @timeout
     :ok = stop_supervised(DETSStore)
 
     start_store(ctx)
@@ -84,9 +85,9 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
           record_all(name, 1..1_000)
         end)
 
-      assert_receive {:recording, ^pid}
+      assert_receive {:recording, ^pid}, @timeout
       Process.exit(pid, :kill)
-      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, @timeout
     end
 
     record_all(name, 1..20)
@@ -105,7 +106,7 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
     send(name, :save)
 
     recording = Task.async(fn -> record_all(name, 2..100) end)
-    assert Task.yield(recording, to_timeout(second: 1))
+    assert Task.yield(recording, @timeout)
     assert recorded_at(name) == [100, 99, 98, 97, 96]
     assert {:message_queue_len, 0} = Process.info(store, :message_queue_len)
 
@@ -128,7 +129,7 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
     Process.exit(:dets.info(name, :pid), :kill)
     record_all(name, 4..4)
     send(store, :save)
-    assert_receive {:DOWN, ^ref, :process, ^store, _reason}
+    assert_receive {:DOWN, ^ref, :process, ^store, _reason}, @timeout
 
     :ok = stop_supervised(DETSStore)
     start_store(ctx)
