@@ -83,18 +83,14 @@ defmodule Phantom.History.DETSStore do
   end
 
   @impl GenServer
-  def handle_info(:save, %{name: name, path: path} = state) do
+  def handle_info(:save, %{name: name} = state) do
     case save(state) do
       {:ok, state} ->
         schedule_save()
         {:noreply, state}
 
       {:error, reason} ->
-        Logger.error(
-          "Phantom.History can't save to #{path}, and keeps entries only in memory " <>
-            "until it restarts: #{inspect(reason)}"
-        )
-
+        log_failure(state, reason)
         :dets.close(name)
         {:noreply, %{state | saved: :failed}}
     end
@@ -104,8 +100,15 @@ defmodule Phantom.History.DETSStore do
   def terminate(_reason, %{saved: :failed}), do: :ok
 
   def terminate(_reason, %{name: name} = state) do
-    save(state)
+    with {:error, reason} <- save(state), do: log_failure(state, reason)
     :dets.close(name)
+  end
+
+  defp log_failure(%{path: path}, reason) do
+    Logger.error(
+      "Phantom.History can't save to #{path}, and keeps entries only in memory " <>
+        "until it restarts: #{inspect(reason)}"
+    )
   end
 
   defp schedule_save, do: Process.send_after(self(), :save, @save_interval)
