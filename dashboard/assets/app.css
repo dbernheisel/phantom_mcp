@@ -1,0 +1,147 @@
+:root {
+  color-scheme: light dark;
+  --panel: #fff;
+  --side: #eef0f2;
+  --line: #d9dde1;
+  --ink: #1c2227;
+  --mute: #58636d;
+  --accent: #2f5fd0;
+  --bad: #b3261e;
+  --sel: #dfe8fb;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --panel: #1b2025;
+    --side: #171b1f;
+    --line: #2e353c;
+    --ink: #e6e9ec;
+    --mute: #9aa5ae;
+    --accent: #7ea2f4;
+    --bad: #f0877f;
+    --sel: #25324d;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--panel);
+  color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, sans-serif;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.dashboard {
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  min-height: 100vh;
+}
+
+.dashboard > nav {
+  background: var(--side);
+  border-right: 1px solid var(--line);
+  padding: 12px 8px;
+}
+
+.dashboard > nav b {
+  display: block;
+  padding: 4px 10px 10px;
+}
+
+.dashboard > nav a {
+  display: block;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--mute);
+  text-decoration: none;
+}
+
+.dashboard > nav a[aria-current] {
+  background: var(--sel);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.dashboard > main {
+  min-width: 0;
+  max-width: 1060px;
+  padding: 16px 20px;
+}
+
+.page header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.page h1 {
+  flex: 1;
+  margin: 0;
+  font-size: 1.0625rem;
+}
+
+.page h2 {
+  margin: 16px 0 4px;
+  font-size: 0.8125rem;
+  color: var(--mute);
+}
+
+.page header label {
+  color: var(--mute);
+  font-size: 0.8125rem;
+}
+
+.page select {
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+
+.page dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 16px;
+  margin: 0;
+}
+
+.page dt {
+  color: var(--mute);
+}
+
+.page dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.page [role="alert"] {
+  color: var(--bad);
+}
+
+@media (max-width: 720px) {
+  .dashboard {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+
+  .dashboard > nav {
+    display: flex;
+    flex-wrap: wrap;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}

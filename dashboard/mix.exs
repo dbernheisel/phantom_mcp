@@ -1,0 +1,54 @@
+defmodule Phantom.Dashboard.MixProject do
+  use Mix.Project
+
+  @source_url "https://github.com/dbernheisel/phantom_mcp"
+
+  def project do
+    [
+      app: :phantom_mcp_dashboard,
+      version: "0.1.0-dev",
+      elixir: "~> 1.19",
+      description: "Phantom's Runtime Dashboard: a read-only Phoenix LiveView of a running node",
+      deps: deps(),
+      docs: [main: "readme", extras: ["README.md", "CHANGELOG.md"]],
+      elixirc_paths: elixirc_paths(Mix.env()),
+      package: package(),
+      source_url: @source_url
+    ]
+  end
+
+  def application do
+    [extra_applications: [:logger, :crypto]]
+  end
+
+  defp elixirc_paths(:test), do: ["lib", "test/support"]
+  defp elixirc_paths(_env), do: ["lib"]
+
+  defp deps do
+    [
+      phantom_mcp(),
+      {:phoenix, "~> 1.7"},
+      {:phoenix_live_view, "~> 1.0"},
+      {:ex_doc, "~> 0.31", only: :dev, runtime: false},
+      {:lazy_html, "~> 0.1", only: :test}
+    ]
+  end
+
+  # In this repository, the phantom_mcp beside it. The Hex package has no such
+  # folder and takes the release, as does HEX_BUILD=1, for `mix hex.build`.
+  defp phantom_mcp do
+    if File.exists?(Path.expand("../lib/phantom/tools/runtime.ex", __DIR__)) and
+         System.get_env("HEX_BUILD") != "1",
+       do: {:phantom_mcp, path: ".."},
+       else: {:phantom_mcp, "~> 0.10.0-rc.2"}
+  end
+
+  defp package do
+    [
+      maintainers: ["David Bernheisel"],
+      licenses: ["MIT"],
+      files: ~w[lib assets .formatter.exs mix.exs README.md LICENSE CHANGELOG.md],
+      links: %{"GitHub" => @source_url}
+    ]
+  end
+end

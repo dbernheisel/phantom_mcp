@@ -9,6 +9,13 @@
   `[:phantom, :dispatch]` telemetry `params` and an inspected `Phantom.Request`
   show its arguments as `**redacted**`. So does the content of an elicitation's
   answer in a `tasks/update` request or a client's response.
+- New: read what each read-only runtime tool reads from your own code, without
+  an MCP session, such as `Phantom.Tools.Runtime.memory/2` for
+  `runtime_memory`, with the same caps and deadlines. They don't authorize the
+  caller. See `Phantom.Tools.Runtime`.
+- New: the Runtime Dashboard, read-only LiveView pages for people, in a package
+  of its own, `phantom_mcp_dashboard`. Your router must enforce who may open
+  it. See the [Runtime Dashboard](guides/runtime_dashboard.md) guide.
 - New: `runtime_ports` lists sockets opened with Erlang's `socket` backend
   (`inet_backend: :socket`) or with `:socket`, which it left out without
   saying so. Every socket has its `state`, `type` and `module`, and

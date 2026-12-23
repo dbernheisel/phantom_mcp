@@ -1,0 +1,92 @@
+defmodule Phantom.Dashboard.Router do
+  @moduledoc """
+  Mounts the Runtime Dashboard in a Phoenix router.
+
+      defmodule MyAppWeb.Router do
+        use MyAppWeb, :router
+        import Phantom.Dashboard.Router
+
+        scope "/admin" do
+          pipe_through [:browser, :require_staff]
+
+          runtime_dashboard "/runtime", on_mount: {MyAppWeb.UserAuth, :require_staff}
+        end
+      end
+
+  > #### Your router must decide who may open it {: .error}
+  >
+  > The dashboard has no login of its own, and shows the inside of a running
+  > node to anyone who reaches it. Put it behind a pipeline that checks who's
+  > asking, and give `:on_mount` a hook that checks it too: the pipeline runs
+  > when the page loads, but not when its websocket connects again later, such
+  > as after that person has signed out.
+  """
+
+  @options [:on_mount, live_session_name: :runtime_dashboard, live_socket_path: "/live"]
+
+  @doc """
+  Mounts the Runtime Dashboard at `path`.
+
+  The pipeline needs `:fetch_session` and `:protect_from_forgery`, which
+  Phoenix's `:browser` has.
+
+  ## Options
+
+  - `:on_mount` - the `Phoenix.LiveView.on_mount/1` hooks to run before the
+    dashboard mounts, as `Phoenix.LiveView.Router.live_session/3` takes them.
+  - `:live_session_name` - the name of its `live_session`. Default
+    `:runtime_dashboard`. Give each its own to mount more than one.
+  - `:live_socket_path` - where your endpoint mounts `Phoenix.LiveView.Socket`.
+    Default `"/live"`.
+  """
+  defmacro runtime_dashboard(path, opts \\ []) do
+    # Naming a hook here doesn't need it compiled before the router.
+    opts = Macro.prewalk(opts, &expand_alias(&1, __CALLER__))
+
+    quote bind_quoted: [path: path, opts: opts] do
+      {session_name, session_opts} = Phantom.Dashboard.Router.__options__(opts)
+
+      scope path, alias: false, as: false do
+        import Phoenix.LiveView.Router, only: [live: 3, live_session: 3]
+
+        get "/css-:hash", Phantom.Dashboard.Assets, :css
+        get "/js-:hash", Phantom.Dashboard.Assets, :js
+
+        live_session session_name, session_opts do
+          live "/", Phantom.Dashboard.Live, :home
+          live "/:page", Phantom.Dashboard.Live, :page
+        end
+      end
+    end
+  end
+
+  defp expand_alias({:__aliases__, _, _} = alias, env),
+    do: Macro.expand(alias, %{env | function: {:runtime_dashboard, 2}})
+
+  defp expand_alias(other, _env), do: other
+
+  @doc false
+  def __options__(opts) do
+    opts = Keyword.validate!(opts, @options)
+
+    {opts[:live_session_name],
+     [
+       session: {__MODULE__, :__session__, [opts[:live_socket_path]]},
+       root_layout: {Phantom.Dashboard.Layouts, :root},
+       on_mount: List.wrap(opts[:on_mount])
+     ]}
+  end
+
+  @doc false
+  # The path the dashboard is mounted at, as the browser sees it: with the
+  # params of the scope it's in and the endpoint's own path filled in.
+  def __session__(conn, live_socket_path) do
+    mounted_at =
+      if conn.path_params["page"], do: Enum.drop(conn.path_info, -1), else: conn.path_info
+
+    %{
+      "base_path" => "/" <> Enum.join(conn.script_name ++ mounted_at, "/"),
+      "live_socket_path" => live_socket_path
+    }
+  end
+end
