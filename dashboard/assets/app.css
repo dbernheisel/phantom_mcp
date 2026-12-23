@@ -214,6 +214,11 @@ code {
   color: var(--mute);
 }
 
+.page h2 span {
+  margin-left: 8px;
+  font-weight: 400;
+}
+
 .page dl {
   display: grid;
   grid-template-columns: auto 1fr;

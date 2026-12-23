@@ -53,7 +53,9 @@ defmodule Phantom.Dashboard.System do
           <span :if={system.rows != []}>{summary(system.rows)}</span>
         </:meta>
         <section :for={row <- system.rows}>
-          <h2>{row.node}</h2>
+          <h2>
+            {row.node} <span :if={length(system.rows) > 1}>{applications(row)}</span>
+          </h2>
           <div class="scroll">
             <table>
               <thead>
@@ -89,8 +91,16 @@ defmodule Phantom.Dashboard.System do
     """
   end
 
-  defp summary([row]), do: count(row.application_count, "application", "applications")
+  defp summary([row]), do: applications(row)
   defp summary(rows), do: count(length(rows), "node", "nodes")
+
+  # The list can be cut to fit. The count never is.
+  defp applications(%{applications: shown, application_count: count})
+       when length(shown) < count,
+       do: "#{length(shown)} of #{count(count, "application", "applications")}"
+
+  defp applications(%{application_count: count}),
+    do: count(count, "application", "applications")
 
   defp variable(name, nil), do: "#{name} isn't set"
   defp variable(name, value), do: "#{name}=#{value}"

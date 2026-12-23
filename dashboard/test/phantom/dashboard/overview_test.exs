@@ -65,4 +65,21 @@ defmodule Phantom.Dashboard.OverviewTest do
     render_async(view, @timeout)
     refute has_element?(view, "table")
   end
+
+  test "leaves out the memory change when the host allows no window" do
+    session = %{"page" => Overview, "runtime_opts" => [max_window_ms: 0]}
+    {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: session)
+    render_async(view, @timeout)
+
+    assert has_element?(view, "dt", "Total memory")
+    refute has_element?(view, "dt", "Memory change")
+  end
+
+  test "names no versions when no node answers", %{view: view} do
+    assert has_element?(view, "header .meta span:first-child", "OTP")
+
+    view |> element("#page-nodes") |> render_change(%{"node" => "gone@127.0.0.1"})
+    render_async(view, @timeout)
+    assert has_element?(view, "header .meta span:first-child", "read at")
+  end
 end

@@ -21,7 +21,7 @@ defmodule Phantom.Dashboard.Overview do
   @measured_ms to_timeout(second: 5)
 
   @impl true
-  def mount(socket), do: {:ok, assign(socket, allocators: false)}
+  def mount(socket), do: {:ok, assign(socket, allocators: false, change: nil)}
 
   @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
@@ -43,8 +43,14 @@ defmodule Phantom.Dashboard.Overview do
     |> read_memory()
     |> Page.read(:versions, &Runtime.system/2)
     |> assign(change_ms: window_ms)
-    |> Page.read(:change, &Runtime.memory/2, %{"window_ms" => window_ms})
+    |> read_change(window_ms)
   end
+
+  # The host can allow no window, with a `:max_window_ms` of 0.
+  defp read_change(socket, 0), do: socket
+
+  defp read_change(socket, window_ms),
+    do: Page.read(socket, :change, &Runtime.memory/2, %{"window_ms" => window_ms})
 
   defp read_memory(socket) do
     args = %{"allocators" => socket.assigns.allocators}
@@ -66,7 +72,7 @@ defmodule Phantom.Dashboard.Overview do
         result={@memory}
       >
         <:meta>
-          <span :if={@versions.ok?}>{versions(@versions.result.rows)}</span>
+          <span :if={@versions.ok? && @versions.result.rows != []}>{versions(@versions.result.rows)}</span>
         </:meta>
         <:controls>
           <form id={"#{@id}-allocators"} phx-change="allocators" phx-target={@myself}>
@@ -95,8 +101,8 @@ defmodule Phantom.Dashboard.Overview do
             <dd>{row.cpu_run_queue}</dd>
             <dt>Run queue, I/O</dt>
             <dd>{row.io_run_queue}</dd>
-            <dt>Memory change over {format_duration(@change_ms)}</dt>
-            <dd>{change(@change, row.node)}</dd>
+            <dt :if={@change}>Memory change over {format_duration(@change_ms)}</dt>
+            <dd :if={@change}>{change(@change, row.node)}</dd>
           </dl>
           <div :if={row[:allocators]} class="scroll">
             <table>
