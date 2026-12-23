@@ -30,8 +30,8 @@ defmodule Phantom.History.DETSStore do
 
   ```mermaid
   flowchart LR
-    call[Process handling a call] -- "1. record" --> dets[(DETS file)]
-    call -- "2. record" --> ets[(ETS)]
+    call[Process handling a call] -- record, first --> dets[(DETS file)]
+    call -- record, second --> ets[(ETS)]
     reader[Reader] -- list, counts --> ets
     store[DETSStore process] -. "owns; loads the file into ETS on start" .-> ets
   ```

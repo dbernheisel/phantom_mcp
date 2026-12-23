@@ -72,8 +72,8 @@ defmodule Phantom.History do
 
   Takes the filters of `list/1`.
 
-      iex> Phantom.History.counts(session_id: "s1")
-      %{{"tools/call", "greet"} => 3, {"ping", nil} => 1}
+      Phantom.History.counts(session_id: "s1")
+      #=> %{{"tools/call", "greet"} => 3, {"ping", nil} => 1}
   """
   def counts(filters \\ []), do: store().counts(__MODULE__, filters)
 
