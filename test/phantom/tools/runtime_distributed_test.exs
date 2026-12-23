@@ -1,6 +1,8 @@
 defmodule Phantom.Tools.RuntimeDistributedTest do
   use Phantom.Test.NodeCase
 
+  alias Phantom.Test.ObanRepo
+
   defmodule Router do
     use Phantom.Router, name: "RuntimeDistributed", vsn: "1.0"
 
@@ -11,6 +13,7 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
                           :runtime_supervisors,
                           :runtime_errors,
                           :runtime_telemetry,
+                          :runtime_db_stats,
                           runtime_metrics: [
                             metrics: Test.Metrics,
                             metrics_history: {Test.Metrics, :history, []}
@@ -156,6 +159,21 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
              )
 
     assert [%{node: @node1, name: "OnNode1 (default)", count: 1}] = rows
+  end
+
+  @tag :tmp_dir
+  test "runtime_db_stats asks each named node's own repo", %{tmp_dir: tmp_dir} do
+    repo = [database: Path.join(tmp_dir, "stats.db"), pool_size: 1, log: false]
+    held = :erpc.call(String.to_atom(@node1), ObanRepo, :start_held, [repo, []])
+    on_exit(fn -> ObanRepo.stop_held(held) end)
+
+    assert %{structuredContent: %{rows: [row], errors: [], notes: [note]}} =
+             Router
+             |> build_session()
+             |> call_tool(:runtime_db_stats, %{show: "integrity_check", nodes: [@node1, @node2]})
+
+    assert %{"message" => "ok", node: @node1, repo: "Phantom.Test.ObanRepo"} = row
+    assert note == "No Ecto SQL repo is running on #{@node2}."
   end
 
   test "runtime_metrics asks each named node for its metrics and history" do

@@ -2,11 +2,11 @@ defmodule Phantom.Tools.Runtime do
   @moduledoc """
   Tools that let an agent look inside your running application: versions and
   loaded applications, memory, the machine's CPU, memory, swap and disks,
-  processes, ETS tables, ports, supervision trees, database connection pools,
-  short traces, recent errors, a Phoenix application's endpoints, routes,
-  LiveViews, channels and PubSub topics, timings from telemetry, your own
-  `Telemetry.Metrics`, Oban's queues and jobs, and code evaluation. Mount them
-  in your router with
+  processes, ETS tables, ports, supervision trees, database connection pools
+  and statistics, short traces, recent errors, a Phoenix application's
+  endpoints, routes, LiveViews, channels and PubSub topics, timings from
+  telemetry, your own `Telemetry.Metrics`, Oban's queues and jobs, and code
+  evaluation. Mount them in your router with
   `Phantom.Router.mount_runtime_tools/1`:
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes]
@@ -22,8 +22,10 @@ defmodule Phantom.Tools.Runtime do
   who waits for a DBConnection pool's connections, how many it has, and
   the pool's connection module, never the connections' state.
   `runtime_oban` queries Oban's jobs table, but never returns a job's args,
-  meta or error messages. A process's label shows its atoms and module names
-  only, with everything else in it as `*`, such as `{:import_job, *}`.
+  meta or error messages. `runtime_db_stats` queries the statistics your
+  database keeps, and leaves out the SQL in them unless you set `:sql_text`.
+  A process's label shows its atoms and module names only, with everything
+  else in it as `*`, such as `{:import_job, *}`.
   `runtime_system` returns environment variables only when you name them in
   `:env_keys`. `runtime_os` reads OTP's `os_mon`, and never starts it.
   `runtime_metrics` returns the tags of your metrics as they are.
@@ -79,12 +81,18 @@ defmodule Phantom.Tools.Runtime do
   - `:metrics_history` - for `runtime_metrics`, the
     `{module, function, args}` that returns a metric's past measurements, the
     same as LiveDashboard's `:metrics_history`. Default: none.
+  - `:repo` - for `runtime_db_stats`, the Ecto repo to ask, or a list of them.
+    A call can name one of the list, and gets the first that runs if it names
+    none. Default: any running repo.
+  - `:sql_text` - whether `runtime_db_stats` returns the SQL of statements,
+    with whatever values are in it, and of columns' defaults. Default `false`.
   """
 
   @compile {:no_warn_undefined, Phoenix.CodeReloader}
 
   alias Phantom.Tools.Dev.LogBuffer
   alias Phantom.Tools.Runtime.Collect
+  alias Phantom.Tools.Runtime.DbStatsCollect
   alias Phantom.Tools.Runtime.ErrorBuffer
   alias Phantom.Tools.Runtime.MetricsCollect
   alias Phantom.Tools.Runtime.ObanCollect
@@ -104,7 +112,9 @@ defmodule Phantom.Tools.Runtime do
     max_assigns: 3,
     env_keys: [],
     metrics: nil,
-    metrics_history: nil
+    metrics_history: nil,
+    repo: nil,
+    sql_text: false
   ]
 
   @eval_timeout 30_000
@@ -286,6 +296,25 @@ defmodule Phantom.Tools.Runtime do
       opts
     )
     |> reply(session, opts, notes)
+  end
+
+  @doc "One of the database's statistics, such as index use, table sizes, cache hits or locks."
+  def runtime_db_stats(%{"show" => show} = args, session, opts \\ []) do
+    opts = merge(opts, args)
+
+    collect_opts = %{
+      show: show,
+      name: args["name"],
+      repo: args["repo"],
+      repos: opts[:repo] && List.wrap(opts[:repo]),
+      sql_text: opts[:sql_text] == true,
+      limit: limit(args, opts),
+      timeout: opts[:timeout]
+    }
+
+    args
+    |> on_nodes(opts, {DbStatsCollect, :stats}, [collect_opts], 0)
+    |> reply(session, opts, [])
   end
 
   @doc "A short trace on this node: who sends to a process, calls per function, or a process's exits."
@@ -711,6 +740,38 @@ defmodule Phantom.Tools.Runtime do
               checkout throughout gets held_ms_at_least, and is listed first.\
               """
 
+            unquote(nodes)
+          end
+        end,
+      runtime_db_stats:
+        quote do
+          tool :runtime_db_stats,
+            description: """
+            Statistics the database keeps, one at a time, from the application's \
+            ecto_psql_extras, ecto_mysql_extras or ecto_sqlite3_extras. A note says \
+            which to add when it's missing, and which statistics the database has \
+            when it lacks the one asked for. On PostgreSQL, start with diagnose, a \
+            health report; then cache_hit, unused_indexes, missing_fk_indexes, \
+            seq_scans, bloat, total_table_size, blocking or long_running_queries. \
+            Statements' SQL is left out unless the mounting application shows it. \
+            Each call takes one connection of the application's pool for a short \
+            while. Nodes that share a database return the same rows. For the pool \
+            itself, use runtime_db_pool.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :show, :string,
+              required: true,
+              enum: unquote(DbStatsCollect.names()),
+              description: "The statistic to show."
+
+            field :name, :string,
+              description: "Only rows with a value that contains this, such as a table's name."
+
+            field :repo, :string,
+              description: "The Ecto repo to ask, such as MyApp.Repo, when several run."
+
+            unquote(limit)
             unquote(nodes)
           end
         end,
