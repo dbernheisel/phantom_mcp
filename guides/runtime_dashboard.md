@@ -86,6 +86,43 @@ all of them, in its header. A node that doesn't answer in time is named on the
 page, beside what the others returned. A node must run `phantom_mcp` to be
 read.
 
+## Call history
+
+The dashboard keeps a bounded history of MCP calls on each node that runs
+`phantom_mcp_dashboard`, in the store you configure:
+
+| Store | Keeps entries | After a restart |
+|---|---|---|
+| `Phantom.Dashboard.History.ETSStore` (default) | In memory | Lost |
+| `Phantom.Dashboard.History.DETSStore` | In memory and in a file | Loaded from the file |
+
+Nothing records calls by itself yet. Until it does, the history holds what your
+application gives `Phantom.Dashboard.History.record/1`, and no page shows it.
+
+```elixir
+config :phantom_mcp_dashboard, :history,
+  store: Phantom.Dashboard.History.DETSStore,
+  path: "/var/lib/my_app/history.dets",
+  max_entries: 5_000
+```
+
+This is read when the `phantom_mcp_dashboard` application starts. When it can't
+open the file, it doesn't start, which stops a release from booting. Put the
+file on a disk that outlives a deploy, such as a mounted volume. Calls never
+wait for the file: the store saves to it every few seconds and when it stops, so
+a node that is killed loses its last few seconds of history.
+
+Past `:max_entries`, 1,000 by default, each new entry drops the oldest one, in
+memory and in the file. The bound counts entries, not bytes.
+
+The history is per node: each node keeps the calls it handled, nothing is shared
+between nodes, and each node needs its own file. Read another node's history
+with `:erpc.call(node, Phantom.Dashboard.History, :list, [])`.
+
+`Phantom.Dashboard.History.list/1` and `Phantom.Dashboard.History.counts/1`
+filter by method, name, session and time. For another store, implement
+`Phantom.Dashboard.History.Store`.
+
 ## A page in your own LiveView
 
 Each page is a LiveComponent that works without the rest of the dashboard:

@@ -1,0 +1,141 @@
+defmodule Phantom.Dashboard.History.DETSStore do
+  @moduledoc """
+  A `Phantom.Dashboard.History.Store` that also writes entries to a DETS file, so they
+  survive a restart.
+
+      config :phantom_mcp_dashboard, :history,
+        store: Phantom.Dashboard.History.DETSStore,
+        path: "/var/lib/my_app/history.dets",
+        max_entries: 5_000
+
+  ## Options
+
+    * `:path` - the file. Required. Each node needs its own, including nodes on
+      the same machine.
+    * `:max_entries` - entries kept, in memory and in the file. Past it, the
+      oldest are dropped from both. Default `1_000`.
+
+  Entries are recorded and read in memory, as with `Phantom.Dashboard.History.ETSStore`,
+  so a slow disk never holds up a call. Every few seconds, and when it stops,
+  the store's process saves the changes to the file. A node that is killed loses
+  what it hasn't saved yet, and repairs the file the next time it opens it.
+
+  The store loads the file when it starts. When it can't open the file, the
+  `phantom_mcp_dashboard` application doesn't start, which stops a release from
+  booting. When it can't save, such as on a full disk, it logs an
+  error and keeps entries only in memory until the node restarts. Repairing the
+  file needs free space too, and can lose entries. A DETS file can't pass 2 GB.
+  Only the application's user can read the file.
+
+  ```mermaid
+  flowchart LR
+    caller[Process handling a call] -- record --> ets[(ETS)]
+    reader[Reader] -- list, counts --> ets
+    ets -- save every few seconds --> dets[(DETS file)]
+    dets -- load on start --> ets
+  ```
+  """
+
+  @behaviour Phantom.Dashboard.History.Store
+
+  use GenServer
+
+  require Logger
+
+  alias Phantom.Dashboard.History.Table
+
+  @save_interval to_timeout(second: 5)
+
+  @doc false
+  def start_link(opts) do
+    opts = Keyword.validate!(opts, [:name, :path, max_entries: Table.default_max_entries()])
+    GenServer.start_link(__MODULE__, opts, name: Keyword.fetch!(opts, :name))
+  end
+
+  @impl Phantom.Dashboard.History.Store
+  defdelegate record(name, entry), to: Table
+
+  @impl Phantom.Dashboard.History.Store
+  defdelegate list(name, filters), to: Table
+
+  @impl Phantom.Dashboard.History.Store
+  defdelegate counts(name, filters), to: Table
+
+  @impl Phantom.Dashboard.History.Store
+  defdelegate trim(name, keep), to: Table
+
+  @impl GenServer
+  def init(opts) do
+    name = opts[:name]
+    path = Keyword.fetch!(opts, :path)
+    Process.flag(:trap_exit, true)
+
+    with :ok <- File.mkdir_p(Path.dirname(path)),
+         {:ok, ^name} <- :dets.open_file(name, file: String.to_charlist(path), type: :set),
+         :ok <- File.chmod(path, 0o600),
+         ^name <- name |> Table.create() |> then(&:dets.to_ets(name, &1)) do
+      saved = Table.seqs(name)
+      :ok = Table.set_bound(name, opts[:max_entries])
+      schedule_save()
+      {:ok, %{name: name, path: path, saved: saved}}
+    else
+      {:error, reason} -> {:stop, {:history_file, path, reason}}
+    end
+  end
+
+  @impl GenServer
+  def handle_info(:save, %{name: name} = state) do
+    case save(state) do
+      {:ok, state} ->
+        schedule_save()
+        {:noreply, state}
+
+      {:error, reason} ->
+        log_failure(state, reason)
+        :dets.close(name)
+        {:noreply, %{state | saved: :failed}}
+    end
+  end
+
+  @impl GenServer
+  def terminate(_reason, %{saved: :failed}), do: :ok
+
+  def terminate(_reason, %{name: name} = state) do
+    with {:error, reason} <- save(state), do: log_failure(state, reason)
+    :dets.close(name)
+  end
+
+  defp log_failure(%{path: path}, reason) do
+    Logger.error(
+      "Phantom.Dashboard.History can't save to #{path}, and keeps entries only in memory " <>
+        "until it restarts: #{inspect(reason)}"
+    )
+  end
+
+  defp schedule_save, do: Process.send_after(self(), :save, @save_interval)
+
+  # Makes the file match ETS. Dropped rows go first, so the file never holds
+  # more than ETS does.
+  defp save(%{name: name, saved: saved} = state) do
+    rows = Table.seqs(name)
+
+    if MapSet.equal?(rows, saved) do
+      {:ok, state}
+    else
+      with :ok <- each_ok(MapSet.difference(saved, rows), &:dets.delete(name, &1)),
+           :ok <- each_ok(MapSet.difference(rows, saved), &save_row(name, &1)),
+           :ok <- :dets.sync(name) do
+        {:ok, %{state | saved: rows}}
+      end
+    end
+  end
+
+  # A row that was dropped since `save/1` listed it isn't there to insert.
+  defp save_row(name, seq), do: :dets.insert(name, :ets.lookup(name, seq))
+
+  defp each_ok(seqs, fun) do
+    Enum.find_value(seqs, :ok, fn seq ->
+      with :ok <- fun.(seq), do: nil
+    end)
+  end
+end

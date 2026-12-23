@@ -1,0 +1,194 @@
+defmodule Phantom.Dashboard.History.DETSStoreTest do
+  use ExUnit.Case, async: true
+
+  import ExUnit.CaptureLog
+
+  alias Phantom.Dashboard.History.DETSStore
+
+  @moduletag :tmp_dir
+  @timeout to_timeout(second: 5)
+
+  setup %{tmp_dir: tmp_dir} = ctx do
+    %{
+      name: Module.concat(DETSStore, ctx.test),
+      path: Path.join([tmp_dir, "new", "history.dets"])
+    }
+  end
+
+  defp start_store(ctx, opts \\ []) do
+    start_supervised!({DETSStore, Keyword.merge([name: ctx.name, path: ctx.path], opts)})
+  end
+
+  defp record_all(name, range) do
+    for at <- range, do: :ok = DETSStore.record(name, %{at: at, method: "ping"})
+  end
+
+  defp recorded_at(name), do: name |> DETSStore.list([]) |> Enum.map(& &1.at)
+
+  # What the store's timer does.
+  defp save(name) do
+    send(name, :save)
+    :sys.get_state(name)
+  end
+
+  test "reopens its file after its process restarts", %{name: name} = ctx do
+    start_store(ctx)
+    record_all(name, 1..3)
+
+    :ok = stop_supervised(DETSStore)
+    assert :ets.whereis(name) == :undefined
+
+    start_store(ctx)
+    assert recorded_at(name) == [3, 2, 1]
+
+    record_all(name, 4..4)
+    assert recorded_at(name) == [4, 3, 2, 1]
+  end
+
+  test "reopens what it last saved after its process is killed", %{name: name} = ctx do
+    pid = start_store(ctx)
+    record_all(name, 1..3)
+    save(name)
+    record_all(name, 4..4)
+
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :killed}, @timeout
+    :ok = stop_supervised(DETSStore)
+
+    start_store(ctx)
+    assert recorded_at(name) == [3, 2, 1]
+  end
+
+  test "drops the oldest entries from the file too", %{name: name} = ctx do
+    start_store(ctx, max_entries: 5)
+    record_all(name, 1..5)
+    save(name)
+    record_all(name, 6..10)
+    save(name)
+    assert :dets.info(name, :size) == 5
+
+    :ok = DETSStore.trim(name, 2)
+    save(name)
+    assert :dets.info(name, :size) == 2
+  end
+
+  test "keeps the file bounded when recording processes are killed", %{name: name} = ctx do
+    start_store(ctx, max_entries: 20)
+
+    test = self()
+
+    for _ <- 1..500 do
+      {pid, ref} =
+        spawn_monitor(fn ->
+          send(test, {:recording, self()})
+          record_all(name, 1..1_000)
+        end)
+
+      assert_receive {:recording, ^pid}, @timeout
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, @timeout
+    end
+
+    record_all(name, 1..20)
+    save(name)
+
+    assert length(DETSStore.list(name, [])) == 20
+    assert :dets.info(name, :size) == 20
+  end
+
+  test "records and reads while the file is stalled, and saves once it recovers",
+       %{name: name} = ctx do
+    store = start_store(ctx, max_entries: 5)
+    record_all(name, 1..1)
+    dets = :dets.info(name, :pid)
+    :erlang.suspend_process(dets)
+    send(name, :save)
+
+    recording = Task.async(fn -> record_all(name, 2..100) end)
+    assert Task.yield(recording, @timeout)
+    assert recorded_at(name) == [100, 99, 98, 97, 96]
+    assert {:message_queue_len, 0} = Process.info(store, :message_queue_len)
+
+    :erlang.resume_process(dets)
+    save(name)
+    assert :dets.info(name, :size) == 5
+
+    :ok = stop_supervised(DETSStore)
+    start_store(ctx)
+    assert recorded_at(name) == [100, 99, 98, 97, 96]
+  end
+
+  @tag :capture_log
+  test "restarts from its file when DETS stops", %{name: name} = ctx do
+    store = start_store(ctx)
+    record_all(name, 1..3)
+    save(name)
+
+    ref = Process.monitor(store)
+    Process.exit(:dets.info(name, :pid), :kill)
+    record_all(name, 4..4)
+    send(store, :save)
+    assert_receive {:DOWN, ^ref, :process, ^store, _reason}, @timeout
+
+    :ok = stop_supervised(DETSStore)
+    start_store(ctx)
+    assert recorded_at(name) == [3, 2, 1]
+  end
+
+  # A read-only file fails every write, as a full disk does.
+  defp make_file_read_only(%{name: name, path: path}) do
+    :sys.replace_state(name, fn state ->
+      :ok = :dets.close(name)
+      {:ok, ^name} = :dets.open_file(name, file: String.to_charlist(path), access: :read)
+      state
+    end)
+  end
+
+  test "logs a failed save and keeps entries in memory", %{name: name} = ctx do
+    start_store(ctx)
+    make_file_read_only(ctx)
+    record_all(name, 1..1)
+
+    assert capture_log(fn -> save(name) end) =~ "can't save to #{ctx.path}"
+
+    record_all(name, 2..2)
+    assert recorded_at(name) == [2, 1]
+  end
+
+  test "logs when the save fails as it stops", %{name: name} = ctx do
+    start_store(ctx)
+    make_file_read_only(ctx)
+    record_all(name, 1..1)
+
+    assert capture_log(fn -> stop_supervised(DETSStore) end) =~ "can't save to #{ctx.path}"
+  end
+
+  test "applies a lower bound to the entries it reopens", %{name: name} = ctx do
+    start_store(ctx, max_entries: 5)
+    record_all(name, 1..5)
+    :ok = stop_supervised(DETSStore)
+
+    start_store(ctx, max_entries: 2)
+    assert recorded_at(name) == [5, 4]
+    save(name)
+    assert :dets.info(name, :size) == 2
+  end
+
+  test "keeps the file private to the application's user", ctx do
+    start_store(ctx)
+    assert Bitwise.band(File.stat!(ctx.path).mode, 0o777) == 0o600
+  end
+
+  @tag :capture_log
+  test "doesn't start on a file that isn't its own, or change it", ctx do
+    File.mkdir_p!(Path.dirname(ctx.path))
+    File.write!(ctx.path, "not a history")
+
+    assert {:error, {{:history_file, path, {:not_a_dets_file, _}}, _child}} =
+             start_supervised({DETSStore, name: ctx.name, path: ctx.path})
+
+    assert path == ctx.path
+    assert File.read!(ctx.path) == "not a history"
+  end
+end
