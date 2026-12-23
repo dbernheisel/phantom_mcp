@@ -1,6 +1,8 @@
 defmodule Phantom.Dashboard.History.DETSStoreTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   alias Phantom.Dashboard.History.DETSStore
 
   @moduletag :tmp_dir
@@ -131,6 +133,34 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
     :ok = stop_supervised(DETSStore)
     start_store(ctx)
     assert recorded_at(name) == [3, 2, 1]
+  end
+
+  # A read-only file fails every write, as a full disk does.
+  defp make_file_read_only(%{name: name, path: path}) do
+    :sys.replace_state(name, fn state ->
+      :ok = :dets.close(name)
+      {:ok, ^name} = :dets.open_file(name, file: String.to_charlist(path), access: :read)
+      state
+    end)
+  end
+
+  test "logs a failed save and keeps entries in memory", %{name: name} = ctx do
+    start_store(ctx)
+    make_file_read_only(ctx)
+    record_all(name, 1..1)
+
+    assert capture_log(fn -> save(name) end) =~ "can't save to #{ctx.path}"
+
+    record_all(name, 2..2)
+    assert recorded_at(name) == [2, 1]
+  end
+
+  test "logs when the save fails as it stops", %{name: name} = ctx do
+    start_store(ctx)
+    make_file_read_only(ctx)
+    record_all(name, 1..1)
+
+    assert capture_log(fn -> stop_supervised(DETSStore) end) =~ "can't save to #{ctx.path}"
   end
 
   test "applies a lower bound to the entries it reopens", %{name: name} = ctx do
