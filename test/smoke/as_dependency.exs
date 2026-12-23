@@ -47,6 +47,7 @@ defmodule Smoke.Router do
                         :runtime_phoenix,
                         :runtime_telemetry,
                         :runtime_oban,
+                        :runtime_db_stats,
                         runtime_metrics: [metrics: Smoke.Telemetry]
                       ]
 end
@@ -156,6 +157,16 @@ defmodule Smoke.AsDependencyTest do
     end
   end
 
+  test "runtime_db_stats says no repo is running" do
+    Phantom.Test.start(router: Smoke.Router)
+    session = Phantom.Test.build_session(Smoke.Router)
+
+    assert {:reply, %{structuredContent: %{rows: [], errors: [], notes: [note]}}, _session} =
+             Phantom.Tools.Runtime.runtime_db_stats(%{"show" => "table_size"}, session)
+
+    assert note =~ "No Ecto SQL repo is running"
+  end
+
   test "runtime_telemetry listens without the libraries it knows" do
     Phantom.Test.start(router: Smoke.Router)
     session = Phantom.Test.build_session(Smoke.Router)
@@ -193,6 +204,7 @@ defmodule Smoke.AsDependencyTest do
              ~w[echo runtime_metrics runtime_telemetry]
 
     refute function_exported?(Smoke.Router, :runtime_oban, 2)
+    refute function_exported?(Smoke.Router, :runtime_db_stats, 2)
     refute function_exported?(Smoke.Router, :runtime_phoenix, 2)
   end
 

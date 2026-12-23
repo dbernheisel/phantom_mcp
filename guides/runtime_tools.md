@@ -7,10 +7,10 @@ call them.
 
 - `Phantom.Tools.Runtime` reads the running system: versions and loaded
   applications, memory, the machine's CPU, memory, swap and disks, processes,
-  ETS tables, ports, supervision trees, database connection pools, short
-  traces, recent errors, timings from telemetry, your own metrics, a Phoenix
-  application's endpoints, routes, LiveViews, channels and PubSub topics, and
-  Oban's queues and jobs, and evaluates code.
+  ETS tables, ports, supervision trees, database connection pools and
+  statistics, short traces, recent errors, timings from telemetry, your own
+  metrics, a Phoenix application's endpoints, routes, LiveViews, channels and
+  PubSub topics, and Oban's queues and jobs, and evaluates code.
   Its read-only tools are safe to mount in production behind your own
   authorization.
 - `Phantom.Tools.Dev` helps while you build: docs and source locations for any
@@ -28,6 +28,7 @@ call them.
 | `runtime_ports` | ports and sockets with their addresses, state, type and I/O counters |
 | `runtime_supervisors` | the applications' supervision trees, with the processes linked to their workers |
 | `runtime_db_pool` | database connection pools: who holds each connection and where, and who waits and how long |
+| `runtime_db_stats` | one of your database's statistics, such as index use, table sizes, cache hits, bloat or locks |
 | `runtime_trace` | who sends to a process, calls per function, or a process's exits, for a short window |
 | `runtime_call_latency` | one GenServer over a short window: each message's mailbox wait and handling time, its callers, how busy it was |
 | `runtime_errors` | errors logged, grouped by who failed and why, with the latest crash's stacktrace |
@@ -114,7 +115,8 @@ defmodule MyApp.MCP.Router do
                     runtime_processes runtime_process runtime_ets
                     runtime_ports runtime_supervisors runtime_call_latency
                     runtime_errors runtime_phoenix runtime_db_pool
-                    runtime_telemetry runtime_metrics runtime_oban]
+                    runtime_db_stats runtime_telemetry runtime_metrics
+                    runtime_oban]
 
   mount_runtime_tools only: [
                         :runtime_system,
@@ -129,6 +131,7 @@ defmodule MyApp.MCP.Router do
                         :runtime_errors,
                         :runtime_phoenix,
                         :runtime_db_pool,
+                        :runtime_db_stats,
                         :runtime_telemetry,
                         :runtime_oban,
                         runtime_metrics: [metrics: MyAppWeb.Telemetry]
@@ -157,8 +160,8 @@ end
 The read-only tools collect metadata only. They never read process state,
 process dictionaries, ETS contents or message contents, except that
 `runtime_phoenix` sizes a few LiveViews' assigns and `runtime_db_pool` reads
-a few keys, both below. `runtime_oban` alone queries your database, for job
-metadata, and `runtime_metrics` returns the tags your own metrics take from
+a few keys, both below. Two query your database: `runtime_oban` for job
+metadata, and `runtime_db_stats` for its statistics. `runtime_metrics` returns the tags your own metrics take from
 event metadata. Their results are cut
 to a size, and say so in `truncated` and `notes`. Collection runs at low
 priority with a deadline.
@@ -353,6 +356,64 @@ kept the same checkout throughout in `held_ms_at_least`. It never reads the
 connections' state. These internals
 are DBConnection 2.x's; a future version may change them, and the tool would
 then find no pools.
+
+`runtime_db_stats` returns one of your database's own statistics, the ones on
+LiveDashboard's Ecto Stats page. The queries are those of a library for your
+database, which Phantom doesn't depend on, so add it yourself:
+
+| Database | Library |
+| --- | --- |
+| PostgreSQL | [`ecto_psql_extras`](https://hexdocs.pm/ecto_psql_extras) |
+| MySQL, MariaDB | [`ecto_mysql_extras`](https://hexdocs.pm/ecto_mysql_extras) |
+| SQLite | [`ecto_sqlite3_extras`](https://hexdocs.pm/ecto_sqlite3_extras) |
+
+Without it, a call returns a note that names the one to add. The tool is
+mounted only when your application depends on Ecto SQL, even if `:only` names
+it. `show` picks the statistic by the library's name for it. On PostgreSQL,
+`diagnose` is a good start: it checks the cache hits, bloat, and unused,
+duplicate and missing indexes at once. `calls` and `outliers` need the
+`pg_stat_statements` extension there, and `ssl_used` needs `sslinfo`. A note
+says so when it's missing, or which statistics the database does have. The
+libraries' own limits stay, such as the ten slowest queries of `outliers`.
+`name` returns only the rows with a value that contains it, such as a table's
+name.
+
+It only reads. It never offers `ecto_psql_extras`'s `kill_all`, which ends
+every other connection, or `mandelbrot`, and a statistic that a library adds
+later isn't offered until Phantom lists it.
+
+> #### Statements can hold your data {: .warning}
+>
+> The SQL of a running statement can hold any value your application or a
+> person at a console put in it. So `runtime_db_stats` leaves out the columns
+> with SQL in `locks`, `all_locks`, `long_running_queries`, `blocking`, `calls`
+> and `outliers`, in MySQL's `connections`, and in `table_schema`, a column's
+> default, and the message of the `outliers` check in `diagnose`. To return
+> them to the model, cut to 1,000 characters each, mount it with
+> `runtime_db_stats: [sql_text: true]`.
+
+What's left still names your schemas, tables, columns and indexes, and in
+`connections`, the database's users and the addresses they connect from.
+
+With one repo running, it asks that one. With several, a call names one in
+`repo`. The `:repo` option limits the tool to one or a list, and a call that
+names none then gets the first that runs:
+`runtime_db_stats: [repo: [MyApp.Repo, MyApp.AnalyticsRepo]]`. A repo started
+under another name than its module's isn't found.
+
+Each call takes one connection of the pool your application uses, for at most
+half of `:timeout`, so 2.5 seconds by default. A statistic that takes longer is
+an error, and costs the pool that connection, which it replaces. PostgreSQL
+is told to cancel the query. Sizes, `bloat` and SQLite's `integrity_check`
+take longer the larger the database is, and `diagnose`, `missing_fk_indexes` and
+`missing_fk_constraints` make a query for each table: with 2,000 tables, those
+three didn't finish in 2.5 seconds. Raise `:timeout` for such a schema. Nodes
+that share a database return the same rows, so ask one.
+
+That was tested with SQLite, and with PostgreSQL 18, `calls` and `outliers`
+included, on databases with little data. It wasn't tested on a large database,
+or on MySQL or MariaDB, where a server may also go on with a query that was
+cut off.
 
 `runtime_telemetry` is read-only. It attaches `:telemetry` handlers for
 `window_ms` (five seconds by default) and always detaches them, at the latest

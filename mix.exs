@@ -69,6 +69,9 @@ defmodule Phantom.MixProject do
       {:oban, "~> 2.20", only: :test},
       {:oban_met, "~> 1.0", only: :test},
       {:ecto_sqlite3, "~> 0.22", only: :test},
+      {:ecto_sqlite3_extras, "~> 1.2", only: :test},
+      {:ecto_psql_extras, "~> 0.8", only: :test},
+      {:ecto_mysql_extras, "~> 0.6", only: :test},
       {:telemetry_metrics, "~> 1.0", only: :test}
     ]
   end

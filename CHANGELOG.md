@@ -26,6 +26,13 @@
   `metrics: MyAppWeb.Telemetry`, and optionally LiveDashboard's
   `:metrics_history` callback for earlier measurements. Tags reach the model as
   they are. See the [Runtime Tools](guides/runtime_tools.md) guide.
+- New: `runtime_db_stats`, a runtime tool that returns the statistics your
+  database keeps, such as index use, table sizes, cache hits, bloat and locks,
+  through `ecto_psql_extras`, `ecto_mysql_extras` or `ecto_sqlite3_extras`.
+  When your application has none, a note says which to add. The SQL of
+  statements is left out unless you set `sql_text: true`. It's mounted only
+  when your application depends on Ecto SQL. MySQL is untested. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
 - New: `runtime_memory` reports the total bytes of I/O through ports and the
   CPU and I/O run queues, and with `allocators: true`, the allocated memory by
   allocator, with each one's maximum since the node started.
