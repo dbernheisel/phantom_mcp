@@ -60,12 +60,13 @@ defmodule Phantom.Dashboard.Router do
       scope path, alias: false, as: false do
         import Phoenix.LiveView.Router, only: [live: 4, live_session: 3]
 
-        get "/css-:hash", Phantom.Dashboard.Assets, :css, as: nil
-        get "/js-:hash", Phantom.Dashboard.Assets, :js, as: nil
+        # The params' long names keep them apart from the host's own.
+        get "/css-:runtime_dashboard_hash", Phantom.Dashboard.Assets, :css, as: nil
+        get "/js-:runtime_dashboard_hash", Phantom.Dashboard.Assets, :js, as: nil
 
         live_session session_name, session_opts do
           live "/", Phantom.Dashboard.Live, :home, as: session_name
-          live "/:page", Phantom.Dashboard.Live, :page, as: session_name
+          live "/:runtime_dashboard_page", Phantom.Dashboard.Live, :page, as: session_name
         end
       end
     end
@@ -99,7 +100,9 @@ defmodule Phantom.Dashboard.Router do
   # The dashboard's is empty at the root, since a link to `//page` is another host.
   def __session__(conn, live_socket_path, nonce_keys) do
     mounted_at =
-      if conn.path_params["page"], do: Enum.drop(conn.path_info, -1), else: conn.path_info
+      if conn.path_params["runtime_dashboard_page"],
+        do: Enum.drop(conn.path_info, -1),
+        else: conn.path_info
 
     %{
       "base_path" => Enum.map_join(conn.script_name ++ mounted_at, &"/#{&1}"),

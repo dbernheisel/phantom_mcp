@@ -117,7 +117,8 @@ defmodule Phantom.Tools.Runtime do
   > arguments of the types and names listed, since others can raise.
 
   They block until every node answers, for up to `:timeout` and any
-  `window_ms`. In a LiveView, call them from
+  `window_ms`. Only `process/2` can take longer, since its lookup of a name on
+  another node has no deadline. In a LiveView, call them from
   `Phoenix.LiveView.start_async/3`.
   """
 

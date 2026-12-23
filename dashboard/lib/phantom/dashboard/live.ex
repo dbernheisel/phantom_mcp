@@ -24,7 +24,7 @@ defmodule Phantom.Dashboard.Live do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    page = page(params["page"])
+    page = page(params["runtime_dashboard_page"])
     {:noreply, assign(socket, page: page, page_title: page.title)}
   end
 

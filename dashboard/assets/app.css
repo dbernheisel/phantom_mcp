@@ -207,10 +207,21 @@ label {
 
   .sidebar > form {
     display: block;
-    padding: 8px 8px 0;
+    padding: 8px;
   }
 
-  .sidebar > section {
+  /* The picker opens the pages. An unavailable one keeps its button, to say why. */
+  .sidebar h2,
+  .sidebar li:has(a) {
     display: none;
+  }
+
+  .sidebar button::after {
+    content: " isn't available. Why?";
+  }
+
+  .sidebar [popover] {
+    position-area: bottom span-right;
+    margin: 4px 8px;
   }
 }

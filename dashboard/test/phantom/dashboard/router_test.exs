@@ -54,6 +54,21 @@ defmodule Phantom.Dashboard.RouterTest do
     assert "/orgs/acme/runtime/overview" in links
   end
 
+  test "leaves the host's own params alone, whatever their names" do
+    for path <- ["/teams/acme/1/runtime", "/teams/acme/1/runtime/overview"] do
+      assert {:ok, _view, html} = live(build_conn(), path)
+      assert %{css: [css], links: links} = paths(html)
+      assert "/teams/acme/1/runtime/overview" in links
+
+      conn = get(build_conn(), css)
+      assert response(conn, 200)
+      assert [cache_control] = get_resp_header(conn, "cache-control")
+      assert cache_control =~ "immutable"
+    end
+
+    assert {:ok, _view, _html} = live(build_conn(), "/runtime?page=2")
+  end
+
   test "connects to the :live_socket_path" do
     assert build_conn() |> get("/runtime") |> socket_path() == ["/live"]
     assert build_conn() |> get("/orgs/acme/runtime") |> socket_path() == ["/other/live"]
@@ -74,13 +89,13 @@ defmodule Phantom.Dashboard.RouterTest do
 
     assert [
              {"/other", "other_dashboard"},
-             {"/other/:page", "other_dashboard"},
-             {"/other/css-:hash", nil},
-             {"/other/js-:hash", nil},
+             {"/other/:runtime_dashboard_page", "other_dashboard"},
+             {"/other/css-:runtime_dashboard_hash", nil},
+             {"/other/js-:runtime_dashboard_hash", nil},
              {"/runtime", "runtime_dashboard"},
-             {"/runtime/:page", "runtime_dashboard"},
-             {"/runtime/css-:hash", nil},
-             {"/runtime/js-:hash", nil}
+             {"/runtime/:runtime_dashboard_page", "runtime_dashboard"},
+             {"/runtime/css-:runtime_dashboard_hash", nil},
+             {"/runtime/js-:runtime_dashboard_hash", nil}
            ] = routes |> Enum.map(&{&1.path, &1.helper}) |> Enum.sort()
   end
 

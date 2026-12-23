@@ -45,6 +45,7 @@ defmodule Phantom.Dashboard.Overview do
           <p role="alert">Couldn't read the runtime.</p>
         </:failed>
         <p :for={error <- memory.errors} role="alert">{error.node}: {error.error}</p>
+        <p :if={memory.truncated}>Showing {length(memory.rows)} of {memory.total} nodes.</p>
         <section :for={row <- memory.rows}>
           <h2>{row.node}</h2>
           <dl>

@@ -31,7 +31,10 @@ defmodule Phantom.Dashboard.Assets do
   defp serve(conn, contents, type, hash) do
     conn
     |> put_resp_content_type(type)
-    |> put_resp_header("cache-control", cache_control(conn.path_params["hash"], hash))
+    |> put_resp_header(
+      "cache-control",
+      cache_control(conn.path_params["runtime_dashboard_hash"], hash)
+    )
     # Plug.CSRFProtection refuses to serve a script to a plain GET otherwise.
     |> put_private(:plug_skip_csrf_protection, true)
     |> send_resp(200, contents)

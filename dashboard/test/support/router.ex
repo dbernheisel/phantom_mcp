@@ -41,6 +41,12 @@ defmodule Phantom.DashboardTest.Router do
       live_socket_path: "/other/live"
   end
 
+  scope "/teams/:page/:hash" do
+    pipe_through :browser
+
+    runtime_dashboard "/runtime", live_session_name: :team_runtime_dashboard
+  end
+
   scope "/nonce" do
     pipe_through [:browser, :csp_nonces]
 
