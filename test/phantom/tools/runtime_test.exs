@@ -662,6 +662,7 @@ defmodule Phantom.Tools.RuntimeTest do
     test "doesn't mark a supervised process or another application's as linked", context do
       nested = :"#{context.test} nested"
       plain = :"#{context.test} plain"
+      indirect = :"#{context.test} indirect"
 
       supervisor = fn id, children ->
         %{
@@ -671,26 +672,27 @@ defmodule Phantom.Tools.RuntimeTest do
         }
       end
 
-      held = %{id: :held, start: {GenServer, :start_link, [Holder, nil, [name: nested]]}}
+      held = [
+        %{id: :held, start: {GenServer, :start_link, [Holder, nil, [name: nested]]}},
+        %{id: :plain, start: {__MODULE__, :start_plain, [plain]}}
+      ]
 
       {:ok, other_server} = GenServer.start(Holder, nil)
       other_process = spawn(fn -> receive do: (:never -> :ok) end)
 
       start_app(context, [
-        %{id: :plain, start: {__MODULE__, :start_plain, [plain]}},
-        supervisor.(:outer, [supervisor.(:inner, [held])]),
+        %{id: :indirect, start: {__MODULE__, :start_indirect, [indirect]}},
+        supervisor.(:outer, [supervisor.(:inner, held)]),
         {Linker,
          {:worker,
           fn ->
-            for linked <- [Process.whereis(nested), Process.whereis(plain)],
-                do: Process.link(linked)
-
+            for name <- [nested, plain, indirect], do: Process.link(Process.whereis(name))
             Process.link(other_server)
             Process.link(other_process)
           end}}
       ])
 
-      # With max_depth 1, the walk stops above the supervisor of the process held.
+      # With max_depth 1, the walk stops above the inner supervisor's children.
       for args <- [%{}, %{"max_depth" => 1}] do
         assert %{rows: [_ | _] = rows} = tree(context, args)
         assert Enum.all?(rows, &(&1.linked_to == nil))
@@ -707,9 +709,32 @@ defmodule Phantom.Tools.RuntimeTest do
       assert %{rows: [%{id: ":worker"}, %{type: "linked"}], truncated: true} =
                tree(context, %{"limit" => 2})
 
-      assert %{rows: rows, notes: notes} = tree(context, %{}, max_collect: 3)
+      assert %{rows: rows, notes: notes, truncated: true} = tree(context, %{}, max_collect: 3)
       assert length(rows) == 3
       assert "Looked at the first 3 links of workers only." in notes
+    end
+
+    test "says it's truncated only when the cap left links unread", context do
+      start_app(context, [{Linker, {:worker, fn -> {:ok, _} = Holder.start_link(nil) end}}])
+
+      # The worker's links to its supervisor and its helper, and the helper's to it.
+      assert %{rows: [_worker, %{type: "linked"}], truncated: false, notes: []} =
+               tree(context, %{}, max_collect: 3)
+
+      for max <- [1, 2] do
+        assert %{truncated: true, notes: notes} = tree(context, %{}, max_collect: max)
+        assert "Looked at the first #{max} links of workers only." in notes
+      end
+    end
+
+    test "reads no more links or processes once the cap is reached", context do
+      helpers = fn -> for _ <- 1..50, do: {:ok, _} = Holder.start_link(nil) end
+      start_app(context, [{Linker, {:first, helpers}}, {Linker, {:second, helpers}}])
+
+      # The first worker's links use up the cap, so the second's aren't read.
+      reads = process_reads(fn -> tree(context, %{"max_depth" => 1}, max_collect: 5) end)
+      assert Enum.count(reads, &(&1 == :links)) == 1
+      assert Enum.count(reads, &match?([:group_leader | _], &1)) in 4..5
     end
   end
 
@@ -741,6 +766,50 @@ defmodule Phantom.Tools.RuntimeTest do
     pid = spawn_link(fn -> receive do: (:never -> :ok) end)
     Process.register(pid, name)
     {:ok, pid}
+  end
+
+  # A supervised process that neither its supervisor nor proc_lib started.
+  def start_indirect(name) do
+    supervisor = self()
+
+    spawn(fn ->
+      {:ok, pid} = start_plain(name)
+      send(supervisor, {name, pid})
+      Process.unlink(pid)
+    end)
+
+    receive do
+      {^name, pid} ->
+        Process.link(pid)
+        {:ok, pid}
+    end
+  end
+
+  # What `fun` asks Process.info/2 for, in this process and those it spawns.
+  defp process_reads(fun) do
+    parent = self()
+    collector = spawn_link(fn -> collect_reads(parent, []) end)
+    session = :trace.session_create(:process_reads, collector, [])
+    :trace.function(session, {:erlang, :process_info, 2}, true, [])
+    :trace.process(session, self(), true, [:call, :set_on_spawn])
+    fun.()
+    :trace.process(session, self(), false, [:call, :set_on_spawn])
+    ref = :trace.delivered(session, :all)
+    assert_receive {:trace_delivered, :all, ^ref}
+    :trace.session_destroy(session)
+    send(collector, :done)
+    assert_receive {:reads, reads}
+    reads
+  end
+
+  defp collect_reads(parent, reads) do
+    receive do
+      {:trace, _pid, :call, {:erlang, :process_info, [_target, items]}} ->
+        collect_reads(parent, [items | reads])
+
+      :done ->
+        send(parent, {:reads, reads})
+    end
   end
 
   describe "nodes" do

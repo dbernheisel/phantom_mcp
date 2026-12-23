@@ -152,22 +152,23 @@ defmodule Phantom.Tools.Runtime.Collect do
           {top, _module} <- top_supervisor(app),
           do: {app, top, walk(top, app, 0, opts)}
 
-    {rows, links_left} =
-      Enum.flat_map_reduce(trees, opts.max_collect, fn {app, top, rows}, links_left ->
+    links = %{app: nil, master: nil, seen: MapSet.new(), left: opts.max_collect, cut?: false}
+
+    {rows, %{cut?: cut?}} =
+      Enum.flat_map_reduce(trees, links, fn {app, top, rows}, links ->
         master = :application_controller.get_master(app)
-        links = %{app: app, master: master, seen: MapSet.new([top, master]), left: links_left}
-        {rows, links} = with_linked(rows, links, opts)
-        {rows, links.left}
+        links = %{links | app: app, master: master, seen: MapSet.new([top, master])}
+        with_linked(rows, links, opts)
       end)
 
     {rows, notes} = cap(rows, opts.max_collect, "children")
 
     notes =
-      if links_left < 0,
+      if cut?,
         do: notes ++ ["Looked at the first #{opts.max_collect} links of workers only."],
         else: notes
 
-    %{rows: Enum.take(rows, opts.limit), total: length(rows), notes: notes}
+    %{rows: Enum.take(rows, opts.limit), total: length(rows), notes: notes, truncated: cut?}
   end
 
   # Reads this node's ErrorBuffer after `window_ms`, or else listens that long
@@ -356,9 +357,10 @@ defmodule Phantom.Tools.Runtime.Collect do
   def mask_label(label, _depth) when is_atom(label), do: inspect(label)
 
   def mask_label(label, depth) when is_tuple(label) and depth < @label_depth do
-    {shown, rest} = label |> Tuple.to_list() |> Enum.split(@label_size)
-    masked = Enum.map(shown, &mask_label(&1, depth + 1))
-    "{" <> Enum.join(if(rest == [], do: masked, else: masked ++ ["..."]), ", ") <> "}"
+    shown = min(tuple_size(label), @label_size)
+    masked = for index <- 0..(shown - 1)//1, do: mask_label(elem(label, index), depth + 1)
+    more = if tuple_size(label) > shown, do: ["..."], else: []
+    "{" <> Enum.join(masked ++ more, ", ") <> "}"
   end
 
   def mask_label(_label, _depth), do: "*"
@@ -605,6 +607,8 @@ defmodule Phantom.Tools.Runtime.Collect do
   # Puts under each worker the processes linked to it that no supervisor
   # started, and under those their own. Each is listed once. `links.seen` has
   # every process of the tree, so it's filled before any link is followed.
+  # Every link read counts against `links.left`; at 0, no more are, and `cut?`
+  # says that some were left.
   defp with_linked(rows, links, opts) do
     seen = for %{pid: pid} when is_pid(pid) <- rows, into: links.seen, do: pid
 
@@ -621,20 +625,19 @@ defmodule Phantom.Tools.Runtime.Collect do
   defp linked(_pid, depth, links, %{max_depth: max_depth}) when depth >= max_depth,
     do: {[], links}
 
+  defp linked(_pid, _depth, %{left: 0} = links, _opts), do: {[], %{links | cut?: true}}
+
   defp linked(pid, depth, links, opts) do
     pid
-    |> linked_pids()
-    |> Enum.flat_map_reduce(links, fn candidate, links ->
-      cond do
-        MapSet.member?(links.seen, candidate) -> {[], links}
-        links.left <= 0 -> {[], %{links | left: -1}}
-        true -> helper(candidate, pid, depth + 1, %{links | left: links.left - 1}, opts)
-      end
+    |> links()
+    |> Enum.flat_map_reduce(links, fn
+      _link, %{left: 0} = links -> {:halt, %{links | cut?: true}}
+      link, links -> helper(link, pid, depth + 1, %{links | left: links.left - 1}, opts)
     end)
   end
 
   defp helper(pid, linked_to, depth, links, opts) do
-    if helper?(pid, links.master) do
+    if helper?(pid, links) do
       links = %{links | seen: MapSet.put(links.seen, pid)}
       {rows, links} = below_helper(pid, depth, links, opts)
       {[linked_row(pid, linked_to, depth, links.app) | rows], links}
@@ -665,24 +668,28 @@ defmodule Phantom.Tools.Runtime.Collect do
     }
   end
 
-  # A link can be to a port or to a process on another node, which
-  # Process.info/2 doesn't take.
-  defp linked_pids(pid) do
+  defp links(pid) do
     case Process.info(pid, :links) do
-      {:links, links} -> Enum.filter(links, &(is_pid(&1) and node(&1) == node()))
+      {:links, links} -> links
       nil -> []
     end
   end
 
-  # Of the same application, and not the child of a supervisor that wasn't
-  # walked, such as one below `max_depth`.
-  defp helper?(pid, master) do
-    case Process.info(pid, [:group_leader, {:dictionary, :"$ancestors"}]) do
-      [{:group_leader, ^master}, {_, [parent | _]}] -> not supervisor?(parent)
-      [{:group_leader, ^master}, _ancestors] -> true
-      _ -> false
-    end
+  # A process of the same application that isn't in the tree, nor the child of
+  # a supervisor that wasn't walked, such as one below `max_depth`. A link can
+  # also be to a port or to a process on another node.
+  defp helper?(pid, links) when is_pid(pid) and node(pid) == node() do
+    not MapSet.member?(links.seen, pid) and
+      case Process.info(pid, [:group_leader, :parent]) do
+        [group_leader: leader, parent: parent] ->
+          leader == links.master and not supervisor?(parent)
+
+        nil ->
+          false
+      end
   end
+
+  defp helper?(_link, _links), do: false
 
   # A process running a plain function has no module of its own to show.
   defp initial_module(pid) do
@@ -713,10 +720,7 @@ defmodule Phantom.Tools.Runtime.Collect do
     end
   end
 
-  # An ancestor can be a name, or a process on another node.
-  defp supervisor?(name) when is_atom(name) and name != nil,
-    do: name |> Process.whereis() |> supervisor?()
-
+  # A parent can be `:undefined`, or a process on another node.
   defp supervisor?(_other), do: false
 
   defp supervisor_name(pid) do

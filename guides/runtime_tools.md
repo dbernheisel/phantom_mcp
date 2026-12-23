@@ -178,8 +178,10 @@ under those their own. Such a row has the type `linked`, the pid it's linked
 to in `linked_to`, and no `id` or `supervisor`. When it's a supervisor itself,
 its children follow as usual. Only processes of the same application on the
 same node count, each once, so one linked to two workers shows under the
-first. These rows count toward `max_depth` and the row and byte caps, and
-`:max_collect` caps how many links are looked at.
+first. These rows count toward `max_depth` and the row and byte caps.
+`:max_collect` also caps how many links are read on each node, those to
+supervisors and ports included. When that leaves some unread, `truncated` is
+true and a note says so.
 
 `runtime_errors` returns what your application logged at `:error` and above:
 a crash's exception module or exit class, such as `KeyError` or
