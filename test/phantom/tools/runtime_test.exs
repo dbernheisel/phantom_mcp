@@ -660,8 +660,8 @@ defmodule Phantom.Tools.RuntimeTest do
     end
 
     test "doesn't mark a supervised process or another application's as linked", context do
-      parent = self()
       nested = :"#{context.test} nested"
+      plain = :"#{context.test} plain"
 
       supervisor = fn id, children ->
         %{
@@ -673,13 +673,20 @@ defmodule Phantom.Tools.RuntimeTest do
 
       held = %{id: :held, start: {GenServer, :start_link, [Holder, nil, [name: nested]]}}
 
+      {:ok, other_server} = GenServer.start(Holder, nil)
+      other_process = spawn(fn -> receive do: (:never -> :ok) end)
+
       start_app(context, [
+        %{id: :plain, start: {__MODULE__, :start_plain, [plain]}},
         supervisor.(:outer, [supervisor.(:inner, [held])]),
         {Linker,
          {:worker,
           fn ->
-            Process.link(Process.whereis(nested))
-            Process.link(parent)
+            for linked <- [Process.whereis(nested), Process.whereis(plain)],
+                do: Process.link(linked)
+
+            Process.link(other_server)
+            Process.link(other_process)
           end}}
       ])
 
@@ -688,8 +695,6 @@ defmodule Phantom.Tools.RuntimeTest do
         assert %{rows: [_ | _] = rows} = tree(context, args)
         assert Enum.all?(rows, &(&1.linked_to == nil))
       end
-
-      Process.unlink(worker_pid(context))
     end
 
     test "lists linked processes within the depth, row and collection caps", context do
@@ -731,10 +736,11 @@ defmodule Phantom.Tools.RuntimeTest do
     structured(result)
   end
 
-  defp worker_pid(context) do
-    %{rows: rows} = tree(context)
-    %{pid: "#PID" <> pid} = Enum.find(rows, &(&1.id == ":worker"))
-    pid |> String.to_charlist() |> :erlang.list_to_pid()
+  # A supervised process that OTP's proc_lib didn't start, so it has no ancestors.
+  def start_plain(name) do
+    pid = spawn_link(fn -> receive do: (:never -> :ok) end)
+    Process.register(pid, name)
+    {:ok, pid}
   end
 
   describe "nodes" do
