@@ -1,5 +1,11 @@
 ## Unreleased
 
+- New: `runtime_ports` lists sockets opened with Erlang's `socket` backend
+  (`inet_backend: :socket`) or with `:socket`, which it left out without
+  saying so. Every socket has its `state`, `type` and `module`, and
+  `:max_collect` counts ports and sockets together. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
+
 ## 0.10.0-rc.1 (2026-12-22)
 
 - New: `config :phantom_mcp, :group` sets the options of the Group that Phantom
