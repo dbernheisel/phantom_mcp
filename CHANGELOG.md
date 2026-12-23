@@ -15,6 +15,11 @@
   its version, description and whether it's started. It returns environment
   variables only when you name them in the `:env_keys` option. See the
   [Runtime Tools](guides/runtime_tools.md) guide.
+- New: `runtime_os`, a runtime tool that reports the machine's CPU load and
+  use, memory, swap and disks from Erlang's `os_mon`. It never starts
+  `os_mon`: when it isn't running, a note says how to add it. In a container,
+  CPU, memory and swap are usually the host's. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
 - New: `runtime_memory` reports the total bytes of I/O through ports and the
   CPU and I/O run queues, and with `allocators: true`, the allocated memory by
   allocator, with each one's maximum since the node started.

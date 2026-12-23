@@ -1,11 +1,12 @@
 defmodule Phantom.Tools.Runtime do
   @moduledoc """
   Tools that let an agent look inside your running application: versions and
-  loaded applications, memory, processes, ETS tables, ports, supervision
-  trees, database connection pools, short traces, recent errors, a Phoenix
-  application's endpoints, routes, LiveViews, channels and PubSub topics,
-  timings from telemetry, Oban's queues and jobs, and code evaluation. Mount
-  them in your router with `Phantom.Router.mount_runtime_tools/1`:
+  loaded applications, memory, the machine's CPU, memory, swap and disks,
+  processes, ETS tables, ports, supervision trees, database connection pools,
+  short traces, recent errors, a Phoenix application's endpoints, routes,
+  LiveViews, channels and PubSub topics, timings from telemetry, Oban's queues
+  and jobs, and code evaluation. Mount them in your router with
+  `Phantom.Router.mount_runtime_tools/1`:
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes]
 
@@ -23,8 +24,8 @@ defmodule Phantom.Tools.Runtime do
   meta or error messages. A process's label shows its atoms and module names
   only, with everything else in it as `*`, such as `{:import_job, *}`.
   `runtime_system` returns environment variables only when you name them in
-  `:env_keys`. Results are cut to a size and say so in `truncated` and
-  `notes`. Collection runs at low priority, with a deadline, on this node or,
+  `:env_keys`. `runtime_os` reads OTP's `os_mon`, and never starts it.
+  Results are cut to a size and say so in `truncated` and `notes`. Collection runs at low priority, with a deadline, on this node or,
   when the call names them in `nodes`, on connected nodes over `:erpc`. A node that
   doesn't answer is reported in `errors` instead of failing the call.
 
@@ -76,6 +77,7 @@ defmodule Phantom.Tools.Runtime do
   alias Phantom.Tools.Runtime.Collect
   alias Phantom.Tools.Runtime.ErrorBuffer
   alias Phantom.Tools.Runtime.ObanCollect
+  alias Phantom.Tools.Runtime.OsCollect
   alias Phantom.Tools.Runtime.PhoenixCollect
   alias Phantom.Tools.Runtime.TelemetryCollect
   alias Phantom.Tools.Runtime.Trace
@@ -99,6 +101,9 @@ defmodule Phantom.Tools.Runtime do
 
   # How long runtime_telemetry listens when the call doesn't say.
   @telemetry_ms 5_000
+
+  # How long runtime_os measures CPU use when the call doesn't say.
+  @cpu_ms 1_000
 
   # How long a job runs before runtime_oban calls it stuck, in seconds.
   @stuck_after_s 600
@@ -134,6 +139,23 @@ defmodule Phantom.Tools.Runtime do
       opts
     )
     |> reply(session, opts, [])
+  end
+
+  @doc "The machine's CPU load and use, memory, swap and disks, from OTP's `os_mon`."
+  def runtime_os(args, session, opts \\ []) do
+    opts = Keyword.merge(@defaults, opts)
+    default_window = min(@cpu_ms, opts[:max_window_ms])
+    {window, notes} = window(Map.put_new(args, "window_ms", default_window), opts)
+    collect_opts = %{window_ms: window, timeout: opts[:timeout]}
+
+    args
+    |> on_nodes(opts, {OsCollect, :os}, [collect_opts], window)
+    |> fit_lists(
+      [:disks],
+      "Cut the disks to fit, keeping the fullest; disk_count counts them all.",
+      opts
+    )
+    |> reply(session, opts, notes)
   end
 
   @doc "Processes ranked, filtered or grouped."
@@ -484,6 +506,27 @@ defmodule Phantom.Tools.Runtime do
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
+            unquote(nodes)
+          end
+        end,
+      runtime_os:
+        quote do
+          tool :runtime_os,
+            description: """
+            The machine under the application: CPU load averages, count and use in \
+            percent of all CPUs, measured over window_ms; memory and swap in bytes; \
+            and mounted disks, fullest first, as of os_mon's last check, up to 30 \
+            minutes ago by default. In a container, CPU, memory and swap \
+            are usually the host's, not the container's limits. Needs Erlang's os_mon \
+            running, and says how to add it when it isn't. Null is what the OS \
+            doesn't report. For the memory of the VM itself, use runtime_memory.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :window_ms, :integer,
+              minimum: 100,
+              description: "How long to measure CPU use, in milliseconds. Default 1000."
+
             unquote(nodes)
           end
         end,
@@ -956,7 +999,7 @@ defmodule Phantom.Tools.Runtime do
     do: %{result | rows: Enum.sort_by(result.rows, &(Map.get(&1, field) || 0), :desc)}
 
   # A row's lists, such as an exhausted pool's holders and waiters or a node's
-  # applications, can outgrow the byte cap, which would drop the whole row.
+  # applications or disks, can outgrow the byte cap, which would drop the row.
   # While the rows together pass the cap, the longest of the largest row's
   # `lists` is halved; the rows' counts always stay. On a tie the first of
   # `lists` goes first, so a pool keeps a holder while it can.

@@ -6,10 +6,11 @@ You mount them in your own router with `mount_runtime_tools` and
 call them.
 
 - `Phantom.Tools.Runtime` reads the running system: versions and loaded
-  applications, memory, processes, ETS tables, ports, supervision trees,
-  database connection pools, short traces, recent errors, timings from
-  telemetry, a Phoenix application's endpoints, routes, LiveViews, channels
-  and PubSub topics, and Oban's queues and jobs, and evaluates code.
+  applications, memory, the machine's CPU, memory, swap and disks, processes,
+  ETS tables, ports, supervision trees, database connection pools, short
+  traces, recent errors, timings from telemetry, a Phoenix application's
+  endpoints, routes, LiveViews, channels and PubSub topics, and Oban's queues
+  and jobs, and evaluates code.
   Its read-only tools are safe to mount in production behind your own
   authorization.
 - `Phantom.Tools.Dev` helps while you build: docs and source locations for any
@@ -20,6 +21,7 @@ call them.
 | --- | --- |
 | `runtime_system` | OTP, Elixir, Phoenix and app versions, architecture, every loaded application, and the environment variables you name |
 | `runtime_memory` | memory by category, counts against their limits, allocators, I/O, CPU and I/O run queues, uptime |
+| `runtime_os` | the machine's CPU load and use, memory, swap and disks, from Erlang's `os_mon` |
 | `runtime_processes` | processes ranked by memory, reductions or message queue, filtered or grouped |
 | `runtime_process` | one process: label, initial call, stacktrace, links, monitors, ancestors, stack size, garbage collection |
 | `runtime_ets` | ETS tables with their size and memory |
@@ -104,15 +106,16 @@ defmodule MyApp.MCP.Router do
 
   alias Phantom.Session
 
-  @runtime_tools ~w[runtime_system runtime_memory runtime_processes
-                    runtime_process runtime_ets runtime_ports
-                    runtime_supervisors runtime_call_latency runtime_errors
-                    runtime_phoenix runtime_db_pool runtime_telemetry
-                    runtime_oban]
+  @runtime_tools ~w[runtime_system runtime_memory runtime_os
+                    runtime_processes runtime_process runtime_ets
+                    runtime_ports runtime_supervisors runtime_call_latency
+                    runtime_errors runtime_phoenix runtime_db_pool
+                    runtime_telemetry runtime_oban]
 
   mount_runtime_tools only: [
                         :runtime_system,
                         :runtime_memory,
+                        :runtime_os,
                         :runtime_processes,
                         :runtime_process,
                         :runtime_ets,
@@ -179,6 +182,58 @@ so take it as an estimate. `io_input_bytes` and `io_output_bytes`
 count what went through ports since the node started, which leaves out sockets
 of the `socket` backend. `run_queue` is the sum of `cpu_run_queue` and
 `io_run_queue`, the work waiting for a dirty I/O scheduler.
+
+`runtime_os` reads the machine under the VM through Erlang's
+[`os_mon`](https://www.erlang.org/doc/apps/os_mon/os_mon_app.html), which comes
+with OTP but runs only when your application lists it:
+
+```elixir
+# mix.exs
+def application do
+  [
+    mod: {MyApp.Application, []},
+    extra_applications: [:logger, :runtime_tools, :os_mon]
+  ]
+end
+```
+
+The tool never starts it. Without it, the call returns no rows and a note that
+says how to add it. Once it runs, `os_mon` also checks memory and disks on its
+own and logs an alarm when one is almost full.
+
+- `cpu_percent` is the share of all CPUs' time spent busy over `window_ms`, one
+  second by default. Time waiting for I/O or taken by other virtual machines
+  counts as not busy.
+- `load_1m`, `load_5m` and `load_15m` are the load averages that `uptime`
+  shows. Compare them with `cpu_count`.
+- `memory` has the `total_bytes`, `available_bytes`, `free_bytes`,
+  `cached_bytes` and `buffered_bytes`, and `swap` the `total_bytes` and
+  `free_bytes`. What the OS doesn't report is null: on macOS that's the
+  cached and buffered memory and all of `swap`.
+- `disks` are the local mounts with their `total_bytes` and `used_percent`,
+  fullest first, as of `os_mon`'s last check. It checks every 30 minutes by
+  default; its `disk_space_check_interval` setting changes that. When they
+  don't fit `:max_bytes`, the list is cut, `truncated` is true, and
+  `disk_count` still counts them all.
+
+When one of `os_mon`'s services is turned off, or doesn't answer within
+`window_ms` plus half of `:timeout`, its fields are empty and a note says so.
+`cpu_percent` alone is empty, with a note, when `os_mon` restarts or a CPU
+comes or goes during the window, since the reading would then count from when
+the machine started.
+
+> #### In a container {: .warning}
+>
+> On Linux, `os_mon` reads `/proc`, which in a container usually describes the
+> host. `cpu_count`, `cpu_percent`, the load averages, `memory` and `swap` are
+> then the host's, whatever the container's own limits. A container limited to
+> 2 of 16 CPUs shows about 13% when it uses all it may. `disks` are the
+> container's own mounts.
+
+That was tested with OTP 29 on macOS, and on Linux in Docker (cgroup v2), with
+and without CPU and memory limits. It wasn't tested on Kubernetes, on Linux
+outside a container, under runtimes that replace `/proc` such as LXCFS or
+gVisor, or on Windows, where `os_mon` has no CPU readings.
 
 A process's label, set with `Process.set_label/1`, can hold an ID or an email
 address. `runtime_processes`, `runtime_process` and `runtime_errors` read that
