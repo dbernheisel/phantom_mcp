@@ -41,6 +41,12 @@ defmodule Phantom.Router do
 
   The `:trace_context` value is a map of the W3C `traceparent`,
   `tracestate`, and `baggage` the client provided in the request's `_meta`.
+
+  In `params`, fields declared with `redact: true` are masked, and so are all
+  the arguments of a tool or event type the router doesn't have. In
+  `[:phantom, :dispatch, :exception]`, a tool with such fields has a `reason`
+  without its message and a `stacktrace` without arguments. `request.params`
+  keeps the real values, and shows them masked when inspected.
   """
 
   import Plug.Router.Utils, only: [build_path_match: 1]
@@ -549,7 +555,7 @@ defmodule Phantom.Router do
           [:phantom, :dispatch],
           %{
             method: method,
-            params: params,
+            params: Phantom.Request.redact_params(method, params, __MODULE__),
             request: request,
             session: session,
             trace_context: Phantom.Request.trace_context(request)
@@ -2019,8 +2025,8 @@ defmodule Phantom.Router do
   @doc false
   # The callback's answer as `:ok` or `{:forbidden, error}`. Anything but
   # `:ok`, including a raise, refuses.
-  def authorize_event_subscription(router, %Phantom.Event{name: name}, args, session) do
-    case router.authorize_event_subscription(name, args, session) do
+  def authorize_event_subscription(router, %Phantom.Event{} = event, args, session) do
+    case call_authorize_event(router, event, args, session) do
       :ok -> :ok
       {:error, %{code: _} = error} -> {:forbidden, error}
       {:error, reason} when is_binary(reason) -> {:forbidden, Request.forbidden(reason)}
@@ -2034,6 +2040,12 @@ defmodule Phantom.Router do
       )
 
       {:forbidden, Request.forbidden()}
+  end
+
+  defp call_authorize_event(router, event, args, session) do
+    router.authorize_event_subscription(event.name, args, session)
+  catch
+    kind, reason -> JSONSchema.reraise(kind, reason, __STACKTRACE__, event.input_schema)
   end
 
   @doc false
@@ -2346,8 +2358,7 @@ defmodule Phantom.Router do
         Process.put(:phantom_tool_request_id, request_id)
 
         try do
-          handler_result = apply(spec.handler, spec.function, [params, task_session])
-          process_handler_result(kind, handler_result, spec, params, task_session)
+          call_handler(kind, spec, params, task_session)
         rescue
           exception ->
             :telemetry.execute([:phantom, :dispatch, :exception], %{}, %{
@@ -2355,7 +2366,7 @@ defmodule Phantom.Router do
               reason: exception,
               stacktrace: __STACKTRACE__,
               method: telemetry_method(kind),
-              params: params,
+              params: redact_handler_params(spec, params, request),
               request: request,
               session: task_session
             })
@@ -2368,6 +2379,27 @@ defmodule Phantom.Router do
 
     {:noreply, session}
   end
+
+  # An elicitation's answer is masked before it's merged in, as in the request:
+  # one of the wrong shape has keys that the schema doesn't know.
+  defp redact_handler_params(spec, params, request) do
+    masked = Request.redact_params(request.method, request.params, request.router)
+
+    spec
+    |> input_schema()
+    |> JSONSchema.redact(params)
+    |> Map.merge(input_response_args(%{request | params: masked}))
+  end
+
+  defp call_handler(kind, spec, params, session) do
+    handler_result = apply(spec.handler, spec.function, [params, session])
+    process_handler_result(kind, handler_result, spec, params, session)
+  catch
+    class, reason -> JSONSchema.reraise(class, reason, __STACKTRACE__, input_schema(spec))
+  end
+
+  defp input_schema(%Tool{input_schema: schema}), do: schema
+  defp input_schema(%Prompt{}), do: nil
 
   defp telemetry_method(:tool), do: "tools/call"
   defp telemetry_method(:prompt), do: "prompts/get"

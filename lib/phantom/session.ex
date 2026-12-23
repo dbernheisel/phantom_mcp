@@ -1267,7 +1267,7 @@ defmodule Phantom.Session do
 
     state =
       Enum.reduce(other, state, fn raw_request, state_acc ->
-        case Request.build(raw_request) do
+        case Request.build(raw_request, state_acc.session.router) do
           {:ok, request} ->
             case validate_stdio_request(request) do
               :ok ->
@@ -1314,6 +1314,25 @@ defmodule Phantom.Session do
 
   def handle_info(_what, state) do
     {:noreply, state}
+  end
+
+  @doc false
+  # The last message, as crash reports and `:sys.get_status/1` show it, without
+  # the values of redacted fields. The state never holds them unmasked.
+  def format_status(status) do
+    router = status.state.session.router
+
+    Map.new(status, fn
+      {:message, {:phantom_dispatch, requests}} ->
+        {:message, {:phantom_dispatch, Enum.map(requests, &Request.redact_body(&1, router))}}
+
+      {:message, {tag, id, response}}
+      when tag in [:phantom_client_response, :phantom_elicitation_response] ->
+        {:message, {tag, id, Request.redact_answer(response)}}
+
+      other ->
+        other
+    end)
   end
 
   @doc false

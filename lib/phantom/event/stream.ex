@@ -24,6 +24,7 @@ defmodule Phantom.Event.Stream do
   alias Phantom.Event.Buffer
   alias Phantom.Request
   alias Phantom.Session
+  alias Phantom.Tool.JSONSchema
 
   require Logger
 
@@ -93,6 +94,13 @@ defmodule Phantom.Event.Stream do
   def handle_info({:DOWN, _ref, :process, _pid, _reason}, state), do: {:stop, :normal, state}
 
   def handle_info(_message, state), do: {:noreply, state}
+
+  @impl GenServer
+  def format_status(status) do
+    update_in(status.state, fn %{event: event, args: args} = state ->
+      %{state | args: JSONSchema.redact(event.input_schema, args)}
+    end)
+  end
 
   defp drain(state) do
     %{event: event, session: session} = state

@@ -79,6 +79,58 @@ tool :create_question, MyApp.MCP,
   }
 ```
 
+### Redacting sensitive arguments
+
+Mark a field that holds a secret, such as a token or a card number, with
+`redact: true`:
+
+```elixir
+tool :connect_account, description: "Connect an account" do
+  field :token, :string, required: true, redact: true
+  field :region, :string
+
+  field :card, :map do
+    field :holder, :string
+    field :number, :string, redact: true
+  end
+end
+```
+
+Your handler receives the real values, and clients see the same schema as
+without the option. Phantom shows `**redacted**` in place of the value in:
+
+- `inspect/1` of the `Phantom.Request`, the `Phantom.Session` that holds it,
+  and an event's webhook subscription, so also in logs. An
+  [elicitation](elicitation.md)'s answer to a field of the same name is
+  redacted too, or the whole answer when its message doesn't name the tool.
+- the `params` of the `[:phantom, :dispatch]` telemetry events
+- validation errors. When the field's `:validate` function returns an error,
+  its text is left out, since it may quote the value. Set the field's
+  `:message` to say what's wrong.
+- the crash report of the session's process
+- an exception the handler raises: its message and other fields, and the
+  arguments in the stacktrace. A value it throws and the details of its exit
+  reason are left out too. The exception's type and the lines of the stacktrace stay,
+  so return `Phantom.Tool.error/1` for a failure the client should read about.
+
+On a field with nested fields, `redact: true` redacts all of them. The option
+also works on the fields of an `event` and of a reusable schema, but not in a
+map-based `input_schema`. When a client calls a tool the router doesn't have,
+all its arguments are redacted.
+
+Some places still show the real value:
+
+- The arguments your handler receives are a plain map. Log
+  `session.request` instead of them, and leave the values out of the messages
+  and results you write.
+- Phoenix logs each request's parameters. Add the names of your fields to
+  [`:filter_parameters`](https://hexdocs.pm/phoenix/Phoenix.Logger.html#module-parameter-filtering):
+  `config :phoenix, :filter_parameters, ["password", "token", "number"]`.
+- Telemetry events with a `conn` in their metadata carry the request's body in
+  it.
+- When an [A2A](a2a.md) client calls the tool, the A2A message and the
+  `[:phantom, :a2a, :dispatch]` events hold the arguments as they were sent.
+
 See `Phantom.Tool` for annotations, icons, output schemas, and every response
 helper.
 

@@ -25,8 +25,8 @@ defmodule Phantom.Cache do
       compiled_tools = info |> Map.get(:tools, []) |> Enum.sort_by(& &1.name)
       compiled_events = info |> Map.get(:events, []) |> Enum.sort_by(& &1.name)
 
-      :persistent_term.put({Phantom, router, :tools}, compiled_tools)
-      :persistent_term.put({Phantom, router, :events}, compiled_events)
+      put(router, :tools, compiled_tools)
+      put(router, :events, compiled_events)
       :persistent_term.put({Phantom, router, :prompts}, compiled_prompts)
       :persistent_term.put({Phantom, router, :resource_templates}, compiled_resource_templates)
       :persistent_term.put({Phantom, router, :initialized}, true)
@@ -43,7 +43,7 @@ defmodule Phantom.Cache do
     validate!(tools)
     raise_if_duplicates(tools)
     Phantom.Tracker.notify_tool_list()
-    :persistent_term.put({Phantom, router, :tools}, tools)
+    put(router, :tools, tools)
   end
 
   @doc "Add an MCP Prompt for the given router."
@@ -80,7 +80,7 @@ defmodule Phantom.Cache do
     events = Enum.sort_by(Enum.uniq(events ++ existing), & &1.name)
     validate!(events)
     raise_if_duplicates(events)
-    :persistent_term.put({Phantom, router, :events}, events)
+    put(router, :events, events)
     Phantom.Tracker.notify_event_list()
     :ok
   end
@@ -94,7 +94,7 @@ defmodule Phantom.Cache do
     register(router)
     name = to_string(name)
     events = :persistent_term.get({Phantom, router, :events}, [])
-    :persistent_term.put({Phantom, router, :events}, Enum.reject(events, &(&1.name == name)))
+    put(router, :events, Enum.reject(events, &(&1.name == name)))
     Phantom.Event.terminate(router, name)
     Phantom.Tracker.notify_event_list()
     :ok
@@ -227,6 +227,17 @@ defmodule Phantom.Cache do
       authorized -> Enum.filter(available, &(&1.name in authorized))
     end
   end
+
+  # Each request to a tool or event type looks up what to redact by its name.
+  defp put(router, type, entities) do
+    redacted = Map.new(entities, &{&1.name, &1.input_schema && &1.input_schema.redacted})
+    :persistent_term.put({Phantom, router, type, :redacted}, redacted)
+    :persistent_term.put({Phantom, router, type}, entities)
+  end
+
+  @doc false
+  def fetch_redacted(router, type, name),
+    do: {Phantom, router, type, :redacted} |> :persistent_term.get(%{}) |> Map.fetch(name)
 
   @doc false
   def initialized?(router) do
