@@ -11,4 +11,14 @@ defmodule Phantom.DashboardTest.Peer do
     :ok = :erpc.call(node, :code, :add_paths, [:code.get_path()])
     {peer, node}
   end
+
+  # Another node that stays connected and never answers.
+  def start_stuck(name) do
+    {_peer, node} = start(name)
+    os_pid = :erpc.call(node, System, :pid, [])
+    {_, 0} = System.cmd("kill", ["-STOP", os_pid])
+    {os_pid, node}
+  end
+
+  def kill(os_pid), do: {_, 0} = System.cmd("kill", ["-KILL", os_pid])
 end

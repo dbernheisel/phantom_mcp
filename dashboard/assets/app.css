@@ -8,6 +8,7 @@
   --accent: #5a4bc4;
   --bad: #b3261e;
   --sel: #e8e5fb;
+  --track: #ebe9f4;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -20,6 +21,7 @@
     --accent: #a59bf5;
     --bad: #f4938a;
     --sel: #322d58;
+    --track: #2b2939;
   }
 }
 
@@ -57,6 +59,15 @@ select {
 label {
   color: var(--mute);
   font-size: 0.8125rem;
+}
+
+input {
+  accent-color: var(--accent);
+  vertical-align: middle;
+}
+
+code {
+  font: 0.8125rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .dashboard {
@@ -157,20 +168,55 @@ label {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: 6px 14px;
+  margin-bottom: 18px;
 }
 
 .page h1 {
-  flex: 1;
   margin: 0;
   font-size: 1.125rem;
+}
+
+.page .meta {
+  flex: 1 1 180px;
+  margin: 0;
+  color: var(--mute);
+  font-size: 0.8125rem;
+}
+
+.page .meta span {
+  display: inline-block;
+}
+
+.page .meta span:not(:last-child)::after {
+  content: " ·";
+}
+
+.page header button {
+  padding: 4px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.page header button:hover {
+  background: var(--sel);
 }
 
 .page h2 {
   margin: 16px 0 4px;
   font-size: 0.8125rem;
   color: var(--mute);
+}
+
+.page h2 span {
+  margin-left: 8px;
+  font-weight: 400;
 }
 
 .page dl {
@@ -185,13 +231,91 @@ label {
 }
 
 .page dd {
+  grid-column: 2;
+  min-width: 0;
   margin: 0;
+  overflow-wrap: anywhere;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
-.page [role="alert"] {
+.page .scroll {
+  overflow-x: auto;
+  margin: 12px 0;
+}
+
+.page table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.page :is(th, td) {
+  padding: 7px 12px 7px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.page th {
+  color: var(--mute);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.page tbody tr:hover td {
+  background: var(--side);
+}
+
+.page .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.page .wrap {
+  min-width: 180px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.page [role="alert"],
+.page .bad {
   color: var(--bad);
+}
+
+.page [role="alert"] {
+  margin: 0 0 12px;
+}
+
+.page .notes {
+  margin: 0 0 12px;
+  padding: 0;
+  color: var(--mute);
+  list-style: none;
+}
+
+/* Two bars where the first rows will be. The text is for screen readers. */
+.page .loading::before,
+.page .loading::after {
+  content: "";
+  display: block;
+  width: 80%;
+  height: 10px;
+  margin: 8px 0;
+  border-radius: 5px;
+  background: var(--track);
+}
+
+.page .loading::after {
+  width: 60%;
+}
+
+.page .loading span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 @media (max-width: 720px) {

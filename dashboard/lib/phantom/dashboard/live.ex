@@ -4,18 +4,28 @@ defmodule Phantom.Dashboard.Live do
 
   import Phantom.Dashboard.Components
 
+  alias Phantom.Dashboard.Errors
+  alias Phantom.Dashboard.OS
   alias Phantom.Dashboard.Overview
+  alias Phantom.Dashboard.Page
   alias Phantom.Dashboard.PageNotFound
+  alias Phantom.Dashboard.System
 
   # In the sidebar's order, a group's pages together. `component` is the
   # LiveComponent that shows the page.
-  @pages [%{path: "overview", title: "Overview", group: "Node", component: Overview}]
+  @pages [
+    %{path: "overview", title: "Overview", group: "Node", component: Overview},
+    %{path: "system", title: "System", group: "Node", component: System},
+    %{path: "os", title: "OS", group: "Node", component: OS},
+    %{path: "errors", title: "Errors", group: "Activity", component: Errors}
+  ]
 
   @impl true
   def mount(_params, session, socket) do
     {:ok,
      assign(socket,
-       pages: @pages,
+       pages: Enum.map(@pages, &check_available/1),
+       runtime_opts: session["runtime_opts"],
        base_path: session["base_path"],
        live_socket_path: session["live_socket_path"],
        csp_nonces: session["csp_nonces"]
@@ -23,27 +33,49 @@ defmodule Phantom.Dashboard.Live do
   end
 
   @impl true
-  def handle_params(params, _uri, socket) do
-    page = page(params["runtime_dashboard_page"])
-    {:noreply, assign(socket, page: page, page_title: page.title)}
+  def handle_params(params, uri, socket) do
+    page = find_page(params["runtime_dashboard_page"])
+    {:noreply, assign(socket, page: page, page_title: page.title, node: picked_node(uri))}
   end
 
   @impl true
   def handle_event("open_page", %{"page" => path}, socket),
-    do: {:noreply, push_patch(socket, to: "#{socket.assigns.base_path}/#{path}")}
+    do: {:noreply, open(socket, find_page(path), socket.assigns.node)}
+
+  def handle_event("select_node", %{"node" => node}, socket),
+    do: {:noreply, open(socket, socket.assigns.page, node)}
+
+  defp open(socket, page, node),
+    do: push_patch(socket, to: page_path(socket.assigns.base_path, page, node))
 
   @impl true
   def render(assigns) do
     ~H"""
     <div class="dashboard">
-      <.sidebar pages={@pages} current={@page.path} base_path={@base_path} />
+      <.sidebar pages={@pages} current={@page.path} base_path={@base_path} node={@node} />
       <main>
-        <.live_component module={@page.component} id={@page.path} />
+        <.live_component
+          module={@page.component}
+          id={@page.path}
+          runtime_opts={@runtime_opts}
+          {Page.kept_by_parent(@node)}
+        />
       </main>
     </div>
     """
   end
 
-  defp page(nil), do: hd(@pages)
-  defp page(path), do: Enum.find(@pages, &(&1.path == path)) || raise(PageNotFound, page: path)
+  # From the query alone: in the params, a host's scope can have a `:node` too.
+  defp picked_node(uri), do: URI.decode_query(URI.parse(uri).query || "")["node"]
+
+  defp check_available(%{component: OS} = page) do
+    if OS.running?(), do: page, else: Map.put(page, :unavailable, OS.how_to_add())
+  end
+
+  defp check_available(page), do: page
+
+  defp find_page(nil), do: hd(@pages)
+
+  defp find_page(path),
+    do: Enum.find(@pages, &(&1.path == path)) || raise(PageNotFound, page: path)
 end

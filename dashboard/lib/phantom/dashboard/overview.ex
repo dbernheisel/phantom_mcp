@@ -1,51 +1,87 @@
 defmodule Phantom.Dashboard.Overview do
   @moduledoc """
-  The dashboard's Overview page: a node's memory, I/O and run queues.
+  The dashboard's Overview page: a node's memory, I/O and run queues, how its
+  memory changes over 5 seconds, and on request its allocators.
 
   Show it in a LiveView of your own with only an `id`. That LiveView decides
   who may see it:
 
       <.live_component module={Phantom.Dashboard.Overview} id="overview" />
+
+  Give it `runtime_opts` to read with options of `Phantom.Tools.Runtime`, such
+  as `runtime_opts={[timeout: 2_000]}`.
   """
   use Phoenix.LiveComponent
 
   import Phantom.Dashboard.Components
 
+  alias Phantom.Dashboard.Page
   alias Phantom.Tools.Runtime
 
-  @impl true
-  def mount(socket), do: {:ok, socket |> assign(selected: to_string(node())) |> read()}
+  @measured_ms to_timeout(second: 5)
 
   @impl true
-  def handle_event("select_node", %{"node" => node}, socket),
-    do: {:noreply, socket |> assign(selected: node) |> read()}
+  def mount(socket), do: {:ok, assign(socket, allocators: false, change: nil)}
 
-  defp read(socket) do
-    args = %{"nodes" => [socket.assigns.selected]}
+  @impl true
+  def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
-    socket
-    |> assign(nodes: connected_nodes())
-    |> assign_async(:memory, fn -> read_memory(args) end, reset: true)
+  @impl true
+  def handle_event("allocators", params, socket) do
+    socket = assign(socket, allocators: params["allocators"] == "true")
+    {:noreply, read_memory(socket)}
   end
 
-  defp read_memory(args) do
-    with {:ok, memory} <- Runtime.memory(args), do: {:ok, %{memory: memory}}
+  def handle_event(event, params, socket),
+    do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
+
+  # The change takes seconds to measure, so the rest doesn't wait for it.
+  defp read(socket) do
+    window_ms = Page.window_ms(socket.assigns.runtime_opts, @measured_ms)
+
+    socket
+    |> read_memory()
+    |> Page.read(:versions, &Runtime.system/2)
+    |> assign(change_ms: window_ms)
+    |> read_change(window_ms)
+  end
+
+  # The host can allow no window, with a `:max_window_ms` of 0.
+  defp read_change(socket, 0), do: socket
+
+  defp read_change(socket, window_ms),
+    do: Page.read(socket, :change, &Runtime.memory/2, %{"window_ms" => window_ms})
+
+  defp read_memory(socket) do
+    args = %{"allocators" => socket.assigns.allocators}
+    Page.read(socket, :memory, &Runtime.memory/2, args)
   end
 
   @impl true
   def render(assigns) do
     ~H"""
-    <div id={@id} class="page">
-      <.page_header id={@id} title="Overview" nodes={@nodes} selected={@selected} target={@myself} />
-      <.async_result :let={memory} assign={@memory}>
-        <:loading>
-          <p>Loading…</p>
-        </:loading>
-        <:failed>
-          <p role="alert">Couldn't read the runtime.</p>
-        </:failed>
-        <p :for={error <- memory.errors} role="alert">{error.node}: {error.error}</p>
-        <p :if={memory.truncated}>Showing {length(memory.rows)} of {memory.total} nodes.</p>
+    <div>
+      <.page
+        :let={memory}
+        id={@id}
+        title="Overview"
+        nodes={@nodes}
+        selected={@selected}
+        picker_target={@picker_target}
+        myself={@myself}
+        result={@memory}
+      >
+        <:meta>
+          <span :if={@versions.ok? && @versions.result.rows != []}>{versions(@versions.result.rows)}</span>
+        </:meta>
+        <:controls>
+          <form id={"#{@id}-allocators"} phx-change="allocators" phx-target={@myself}>
+            <label>
+              <input type="checkbox" name="allocators" value="true" checked={@allocators} />
+              Allocators
+            </label>
+          </form>
+        </:controls>
         <section :for={row <- memory.rows}>
           <h2>{row.node}</h2>
           <dl>
@@ -65,10 +101,51 @@ defmodule Phantom.Dashboard.Overview do
             <dd>{row.cpu_run_queue}</dd>
             <dt>Run queue, I/O</dt>
             <dd>{row.io_run_queue}</dd>
+            <dt :if={@change}>Memory change over {format_duration(@change_ms)}</dt>
+            <dd :if={@change}>{change(@change, row.node)}</dd>
           </dl>
+          <div :if={row[:allocators]} class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Allocator</th>
+                  <th class="num">In use</th>
+                  <th class="num">Allocated</th>
+                  <th class="num">Highest since start</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :for={allocator <- row.allocators}>
+                  <td><code>{allocator.name}</code></td>
+                  <td class="num">{format_bytes(allocator.used_bytes)}</td>
+                  <td class="num">{format_bytes(allocator.allocated_bytes)}</td>
+                  <td class="num">{format_bytes(allocator.max_allocated_bytes)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </section>
-      </.async_result>
+      </.page>
     </div>
     """
   end
+
+  # The versions the nodes run, which differ during an upgrade.
+  defp versions(rows) do
+    rows
+    |> Enum.map(&"OTP #{&1.otp_release}, Elixir #{&1.elixir_version}")
+    |> Enum.uniq()
+    |> Enum.join("; ")
+  end
+
+  defp change(%{loading: loading}, _node) when loading != nil, do: "Measuring…"
+
+  defp change(%{ok?: true, result: %{rows: rows}}, node) do
+    case Enum.find(rows, &(&1.node == node)) do
+      %{delta: %{memory: %{total: bytes}}} -> format_bytes_change(bytes)
+      nil -> "not read"
+    end
+  end
+
+  defp change(_failed, _node), do: "not read"
 end

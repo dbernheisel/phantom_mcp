@@ -3,8 +3,10 @@ defmodule Phantom.DashboardTest.Router do
 
   import Phantom.Dashboard.Router
   import Phoenix.Controller
-  import Phoenix.LiveView.Router
   import Plug.Conn
+
+  # LiveViewTest waits for what a page still measures when its test ends.
+  @quick [max_window_ms: 20]
 
   pipeline :browser do
     plug :accepts, ["html"]
@@ -23,14 +25,18 @@ defmodule Phantom.DashboardTest.Router do
   scope "/", host: "runtime." do
     pipe_through :browser
 
-    runtime_dashboard "/", live_session_name: :root_runtime_dashboard
+    runtime_dashboard "/", live_session_name: :root_runtime_dashboard, runtime_opts: @quick
   end
 
   scope "/" do
     pipe_through :browser
 
-    runtime_dashboard "/runtime"
-    live "/admin", Phantom.DashboardTest.HostLive
+    runtime_dashboard "/runtime", runtime_opts: [env_keys: ["DASHBOARD_TEST"]] ++ @quick
+
+    # Long enough for this node to answer, for a test with one that never does.
+    runtime_dashboard "/hurried",
+      live_session_name: :hurried_runtime_dashboard,
+      runtime_opts: [timeout: 1_000] ++ @quick
   end
 
   scope "/orgs/:org" do
@@ -38,13 +44,16 @@ defmodule Phantom.DashboardTest.Router do
 
     runtime_dashboard "/runtime",
       live_session_name: :org_runtime_dashboard,
-      live_socket_path: "/other/live"
+      live_socket_path: "/other/live",
+      runtime_opts: @quick
   end
 
   scope "/teams/:page/:hash" do
     pipe_through :browser
 
-    runtime_dashboard "/runtime", live_session_name: :team_runtime_dashboard
+    runtime_dashboard "/runtime",
+      live_session_name: :team_runtime_dashboard,
+      runtime_opts: @quick
   end
 
   scope "/nonce" do
@@ -64,7 +73,8 @@ defmodule Phantom.DashboardTest.Router do
 
     runtime_dashboard "/runtime",
       live_session_name: :staff_runtime_dashboard,
-      on_mount: Phantom.DashboardTest.StaffAuth
+      on_mount: Phantom.DashboardTest.StaffAuth,
+      runtime_opts: @quick
   end
 
   defp put_nonces(conn, _opts),
