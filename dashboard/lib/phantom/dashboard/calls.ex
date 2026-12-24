@@ -384,5 +384,5 @@ defmodule Phantom.Dashboard.Calls do
   defp trace_id(%{path: nil} = assigns), do: ~H"<code>{@id}</code>"
 
   defp trace_id(assigns),
-    do: ~H"<.link patch={find_path(@path, @id)}><code>{@id}</code></.link>"
+    do: ~H"<.link patch={trace_path(@path, trace: @id)}><code>{@id}</code></.link>"
 end

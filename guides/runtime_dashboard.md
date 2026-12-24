@@ -407,14 +407,18 @@ event too: see `m:Phantom.Plug#module-rejected-requests`.
 
 ## Session trace
 
-Session trace takes one of these, and shows its requests in the order they were received, the
-latest 20 first:
+Session trace takes one of these, and shows its latest 20 requests, in the order they were
+received. **Show earlier calls** has the 20 before those:
 
 - **A session's ID**, or its last 8 characters, as Sessions, Calls and Tasks show it. Whoever
-  has a whole one can act as that client, so the page shows only its end, and never puts more
-  in its address.
+  has a whole one can act as that client, so the page shows only its end. When several
+  sessions' IDs end the same, it asks for a whole one.
 - **A trace ID**. A client on protocol `2026-07-28` gets a new session ID for each request, so
   only a trace ID ties its calls together, when it sends one.
+
+A client can choose a session ID that looks like a trace's. An ID that's both is taken as the
+session's, with a button for the trace. What you enter isn't in the page's address, so a reload
+asks for it again. A link from another page has a trace's ID, or the end of a session's.
 
 Each request has its outcome, how long it took, the node that answered it, and the start of its
 trace ID and span ID, which find the same call in your tracing tool. Phantom makes a trace ID
@@ -427,8 +431,8 @@ the outcome and size of a response, never its text, since `redact: true` marks w
 sends and nothing marks what a tool answers. Requests other than tool, prompt and resource
 calls, such as `tools/list`, are stored without their params.
 
-**Diagram** draws the latest 50 of those shown, from the client to each node, with a red cross
-for a failed one.
+**Diagram** draws the ones shown, from the client to each node, with a red cross for a failed
+one.
 
 The requests are from the [call history](#call-history). A session that Phantom knows now also
 has the node its stream is open on, and a link to trace its process live. That opens
@@ -692,6 +696,11 @@ and say where the script is:
   map_script={~p"/assets/pele.min.js"}
 />
 ```
+
+LiveView logs what a form was sent with at the debug level, and Session trace's can be sent
+with a whole session ID. The dashboard turns that log off for itself. For a LiveView of yours,
+use `use Phoenix.LiveView, log: false`, or add `"session_or_trace_id"` to Phoenix's
+`:filter_parameters`.
 
 ## Reading from code
 

@@ -61,12 +61,19 @@ defmodule Phantom.Dashboard.History.Capture do
 
   def handle_event(event, measurements, meta, recorder) do
     with write when is_function(write) <- capture(event, measurements, meta),
-         do: Recorder.write(recorder, event, write)
+         do: Recorder.write(recorder, event, kind(event, meta), write)
 
     :ok
   catch
     kind, reason -> Recorder.log_failure(event, error_class(kind, reason, __STACKTRACE__))
   end
+
+  defp kind(@rejected, _meta), do: :auth_failure
+
+  defp kind([:phantom, :dispatch, _last], %{method: method}) when method not in @calls,
+    do: :request
+
+  defp kind(_event, _meta), do: :call
 
   defp capture([:phantom, :dispatch, _last], %{duration: duration}, %{method: method} = meta)
        when method in @calls do

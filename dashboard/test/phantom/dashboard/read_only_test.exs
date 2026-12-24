@@ -40,7 +40,7 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
 
   # Every event a page's markup can send. Each reads, or changes only what's shown.
   @events ~w[allocators change_target close_process find_calls open_process refresh runtime_open_page
-             select_application select_node select_query show show_kind show_more sort start_trace
+             select_application select_node select_query show show_earlier show_kind show_later show_more sort start_trace
              toggle_call toggle_failure turn_page]
 
   test "no page handles an event that kills a process" do
@@ -60,7 +60,7 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
     paths =
       ~w[worth-a-look calls sessions clients registry tasks a2a auth-failures session-trace overview system os processes supervisors ets ports errors telemetry
          call-latency metrics trace phoenix db-pool db-stats oban] ++
-        ["processes?process=Phantom.Dashboard.Supervisor", "session-trace?find=18ec759d"]
+        ["processes?process=Phantom.Dashboard.Supervisor", "session-trace?session=18ec759d"]
 
     for path <- paths do
       {:ok, view, _html} = live(build_conn(), "/runtime/#{path}")
@@ -68,8 +68,15 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
       page = view |> render() |> LazyHTML.from_fragment()
 
       for attribute <- ~w[phx-click phx-change phx-submit],
-          event <- page |> LazyHTML.query("[#{attribute}]") |> LazyHTML.attribute(attribute),
+          sent <- page |> LazyHTML.query("[#{attribute}]") |> LazyHTML.attribute(attribute),
+          event <- events(sent),
           do: assert(event in @events)
     end
   end
+
+  # An event's name, or the commands of a Phoenix.LiveView.JS.
+  defp events("[" <> _ = commands),
+    do: for(["push", %{"event" => event}] <- JSON.decode!(commands), do: event)
+
+  defp events(name), do: [name]
 end

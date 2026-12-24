@@ -16,6 +16,11 @@ defmodule Phantom.Dashboard.SessionTrace do
   [Runtime Dashboard guide](https://hexdocs.pm/phantom_mcp/runtime_dashboard.html) shows. It
   opens on all nodes, as any of them can take a session's calls. Give it `runtime_opts` to
   wait longer or less for each, such as `runtime_opts={[timeout: 2_000]}`.
+
+  A session's ID lets whoever has it act as that client, and LiveView logs what a form was
+  sent with at the debug level. So turn that off for your LiveView, with
+  `use Phoenix.LiveView, log: false`, or add `"session_or_trace_id"` to Phoenix's
+  `:filter_parameters`.
   """
   use Phoenix.LiveComponent
 
@@ -27,17 +32,14 @@ defmodule Phantom.Dashboard.SessionTrace do
   alias Phantom.Dashboard.Page
   alias Phantom.Dashboard.SequenceDiagram
   alias Phantom.Dashboard.SessionTraceReader
-
-  @shown_first 20
-  @shown_more 20
-  @drawn 50
+  alias Phoenix.LiveView.JS
 
   @impl true
   def mount(socket) do
     {:ok,
      assign(socket,
        find: nil,
-       limit: @shown_first,
+       before: [],
        opened: MapSet.new(),
        view: "table",
        map_script: nil,
@@ -53,10 +55,10 @@ defmodule Phantom.Dashboard.SessionTrace do
     {:ok, Page.update(assigns, socket, &read/1, "all")}
   end
 
-  defp from_the_start(socket), do: assign(socket, limit: @shown_first, opened: MapSet.new())
+  defp from_the_start(socket), do: assign(socket, before: [], opened: MapSet.new())
 
-  # Alone in a host's LiveView. The dashboard gets this itself, to keep the ID in its
-  # address.
+  # Alone in a host's LiveView. The dashboard gets this itself, to keep the ID from page to
+  # page.
   @impl true
   def handle_event("find_calls", params, socket) do
     {:ok, socket} = update(%{find: sent(params, socket.assigns.find)}, socket)
@@ -66,8 +68,17 @@ defmodule Phantom.Dashboard.SessionTrace do
   def handle_event("show", %{"view" => view}, socket) when view in ~w[table map],
     do: {:noreply, assign(socket, view: view)}
 
-  def handle_event("show_more", _params, socket),
-    do: {:noreply, socket |> update(:limit, &(&1 + @shown_more)) |> read()}
+  # From the first call shown, so that a page starts where the last one ended, whatever
+  # came in since.
+  def handle_event("show_earlier", _params, %{assigns: assigns} = socket) do
+    case assigns.trace.result do
+      %{calls: [%{key: key} | _]} -> {:noreply, turn(socket, Enum.uniq([key | assigns.before]))}
+      _nothing_shown -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("show_later", _params, socket),
+    do: {:noreply, turn(socket, Enum.drop(socket.assigns.before, 1))}
 
   def handle_event("toggle_call", %{"call" => id}, socket) do
     {:noreply,
@@ -79,8 +90,10 @@ defmodule Phantom.Dashboard.SessionTrace do
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp read(%{assigns: %{find: find, limit: limit}} = socket) do
-    args = %{"find" => find, "limit" => limit}
+  defp turn(socket, before), do: socket |> assign(before: before, opened: MapSet.new()) |> read()
+
+  defp read(%{assigns: %{find: find, before: before}} = socket) do
+    args = %{"find" => find, "before" => List.first(before)}
     Page.read(socket, :trace, &SessionTraceReader.read/2, args, keep: same?(socket, find))
   end
 
@@ -89,54 +102,77 @@ defmodule Phantom.Dashboard.SessionTrace do
 
   ## The ID that's looked for
 
-  @doc """
-  The ID that the page's form was sent with, or nil without one. The end of the one that's
-  looked for now, as the page shows it, stands for all of it.
-  """
-  def sent(%{"find" => text}, current) when is_binary(text) do
-    text = String.trim(text)
+  # What an ID is can't be told from its form: a client can choose a session's, also one that
+  # looks like a trace's. So `SessionTraceReader` finds out, and until then none of it shows.
 
-    cond do
-      text == "" -> nil
-      text == shown(current) -> current
-      true -> text |> String.trim_leading("…") |> HistoryReader.given()
+  @doc """
+  What to look for once the page's form was sent, or nil. What the page shows of the ID that
+  is looked for now stands for all of it. With a `scope`, that one goes first.
+  """
+  def sent(%{"scope" => scope}, %{scopes: scopes} = current) do
+    {first, others} = Enum.split_with(scopes, &(to_string(&1) == scope))
+    %{current | scopes: first ++ others}
+  end
+
+  def sent(%{"session_or_trace_id" => text}, current) when is_binary(text) do
+    case String.trim(text) do
+      "" -> nil
+      "…" <> ending -> if ending == end_of(current), do: current, else: ending(ending)
+      id -> %{id: id, scopes: scopes(id)}
     end
   end
 
   def sent(_params, _current), do: nil
 
+  defp scopes(id) do
+    [:session] ++
+      if(trace_id?(id), do: [:trace], else: []) ++ if(byte_size(id) == 8, do: [:ending], else: [])
+  end
+
+  defp ending(""), do: nil
+  defp ending(ending), do: %{id: ending, scopes: [:ending]}
+
+  defp end_of(nil), do: nil
+  defp end_of(%{id: id, scopes: [:ending]}), do: id
+  defp end_of(%{id: id}), do: HistoryReader.end_of_id(id)
+
+  defp trace_id?(id), do: id =~ ~r/\A[0-9a-fA-F]{32}\z/
+
   @doc """
-  What the page's address may have of an ID, or nil: a trace's, or the last 8 characters of
-  a session's. Whoever has a whole one of those can use it.
+  What a link to the page has, for its address to keep: a trace's ID, or the last 8
+  characters of a session's, whose whole ID lets anyone act as that client.
 
-      iex> Phantom.Dashboard.SessionTrace.address("0af7651916cd43dd8448eb211c80319c")
-      "0af7651916cd43dd8448eb211c80319c"
+      iex> Phantom.Dashboard.SessionTrace.linked(%{"session" => "019b4c1e-7a10-7000-8000-000018ec759d"})
+      {:session, "18ec759d"}
 
-      iex> Phantom.Dashboard.SessionTrace.address("019b4c1e-7a10-7000-8000-000018ec759d")
-      "18ec759d"
+      iex> Phantom.Dashboard.SessionTrace.linked(%{"trace" => "0af7651916cd43dd8448eb211c80319c"})
+      {:trace, "0af7651916cd43dd8448eb211c80319c"}
 
-  One that a client made up can be as short as those characters:
-
-      iex> Enum.map(["18ec759d", "short-id", "s1", nil], &Phantom.Dashboard.SessionTrace.address/1)
-      ["18ec759d", nil, nil, nil]
+      iex> Phantom.Dashboard.SessionTrace.linked(%{"session" => "s1"})
+      nil
   """
-  def address(nil), do: nil
+  def linked(%{"trace" => id}), do: if(trace_id?(id), do: {:trace, String.downcase(id)})
+  def linked(%{"session" => id}) when byte_size(id) == 8, do: {:session, id}
 
-  def address(find) do
-    cond do
-      trace_id?(find) -> String.downcase(find)
-      find =~ ~r/\A[0-9a-f]{8}\z/ -> find
-      true -> find |> HistoryReader.end_of_id() |> HistoryReader.given()
-    end
+  def linked(%{"session" => id}),
+    do: if(ending = HistoryReader.given(HistoryReader.end_of_id(id)), do: {:session, ending})
+
+  def linked(_neither), do: nil
+
+  @doc "What to look for from what `linked/1` has."
+  def find(nil), do: nil
+  def find({:trace, id}), do: %{id: id, scopes: [:trace]}
+  def find({:session, ending}), do: ending(ending)
+
+  # What the page shows of the ID. A trace's that's a session's too is a session's.
+  defp shown(%{find: nil}), do: nil
+
+  defp shown(%{find: find, scope: :trace, others: others}) do
+    if :session in others, do: "…#{end_of(find)}", else: String.downcase(find.id)
   end
 
-  defp shown(nil), do: nil
-
-  defp shown(find) do
-    if trace_id?(find), do: String.downcase(find), else: "…#{address(find)}"
-  end
-
-  defp trace_id?(find), do: find =~ ~r/\A[0-9a-fA-F]{32}\z/
+  defp shown(%{find: find, scope: :ending}), do: "…#{find.id}"
+  defp shown(%{find: find}), do: "…#{end_of(find)}"
 
   @impl true
   def render(assigns) do
@@ -161,7 +197,7 @@ defmodule Phantom.Dashboard.SessionTrace do
           <% recording_off?(trace.histories) -> %>
             <.recording_off />
           <% true -> %>
-            <.find id={@id} find={trace.find} target={@picker_target} />
+            <.id_form id={@id} trace={trace} target={@picker_target} />
             <.found
               id={@id}
               trace={trace}
@@ -171,6 +207,7 @@ defmodule Phantom.Dashboard.SessionTrace do
               sessions_path={@sessions_path}
               base_path={@base_path}
               others?={length(@nodes) > 1}
+              target={@picker_target}
               myself={@myself}
             />
         <% end %>
@@ -180,28 +217,40 @@ defmodule Phantom.Dashboard.SessionTrace do
     """
   end
 
-  defp how_many(%{calls: calls, total: total}) when length(calls) < total,
+  defp how_many(%{calls: calls, total: total}) when calls == [] or length(calls) == total,
+    do: count(total, "call", "calls")
+
+  defp how_many(%{calls: calls, total: total, later: 0}),
     do: "Last #{length(calls)} of #{count(total, "call", "calls")}"
 
-  defp how_many(%{total: total}), do: count(total, "call", "calls")
+  defp how_many(%{total: total, later: later} = trace) do
+    first = format_number(earlier(trace) + 1)
+    "Calls #{first}–#{format_number(total - later)} of #{format_number(total)}"
+  end
 
-  defp find(assigns) do
+  defp earlier(%{calls: calls, total: total, later: later}), do: total - later - length(calls)
+
+  defp id_form(assigns) do
     ~H"""
-    <form id={"#{@id}-find"} class="find" phx-submit="find_calls" phx-target={@target}>
+    <form id={"#{@id}-find"} class="find" phx-submit={show(@id, @target)}>
       <label for={"#{@id}-find-id"}>Session or trace ID</label>
       <input
         id={"#{@id}-find-id"}
         type="text"
-        name="find"
-        value={shown(@find)}
+        name="session_or_trace_id"
+        value={shown(@trace)}
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
       />
-      <button type="submit">Show</button>
+      <button id={"#{@id}-find-show"} type="submit">Show</button>
     </form>
     """
   end
+
+  # LiveView leaves what's typed in a focused input, and here that can be a whole ID.
+  defp show(id, target),
+    do: JS.push("find_calls", target: target) |> JS.focus(to: "##{id}-find-show")
 
   ## What was found
 
@@ -214,7 +263,7 @@ defmodule Phantom.Dashboard.SessionTrace do
     """
   end
 
-  defp found(%{trace: %{total: 0, session: nil}} = assigns) do
+  defp found(%{trace: %{scope: nil}} = assigns) do
     ~H"""
     <p>No calls with this ID{on_nodes_read(@trace)}.</p>
     <p class="fine">The ID may be wrong, or the history has dropped its calls.</p>
@@ -225,20 +274,34 @@ defmodule Phantom.Dashboard.SessionTrace do
     assigns =
       assign(assigns,
         # With one trace, each row would say the same.
-        traces?: trace.sessions > 0,
+        traces?: trace.scope != :trace,
         all_nodes?: trace.picked == "all"
       )
 
     ~H"""
     <.session :if={@trace.session} id={@id} trace={@trace} />
-    <p :if={@trace.sessions > 1}>
-      {@trace.sessions} sessions have an ID that ends in this. Enter a whole ID to see one of them.
+    <p :for={scope <- @trace.others}>
+      <button
+        type="button"
+        class="link"
+        phx-click="find_calls"
+        phx-value-scope={scope}
+        phx-target={@target}
+      >
+        {another(scope)}
+      </button>
     </p>
     <%= cond do %>
+      <% @trace.sessions > 1 -> %>
+        <p>
+          {@trace.sessions} sessions have an ID that ends in this. Enter a whole ID to see one of them.
+        </p>
       <% @trace.total == 0 -> %>
         <p>
           The history has no calls of this session{on_nodes_read(@trace)}. A call shows here after it finishes.
         </p>
+      <% @trace.calls == [] -> %>
+        <p>The history has dropped these calls.</p>
       <% @view == "map" and @script != nil -> %>
         <.diagram id={@id} trace={@trace} script={@script} />
       <% true -> %>
@@ -252,8 +315,23 @@ defmodule Phantom.Dashboard.SessionTrace do
         />
     <% end %>
     <p :if={length(@trace.calls) < @trace.total}>
-      <button type="button" class="link" phx-click="show_more" phx-target={@myself}>
+      <button
+        :if={earlier(@trace) > 0}
+        type="button"
+        class="link"
+        phx-click="show_earlier"
+        phx-target={@myself}
+      >
         Show earlier calls
+      </button>
+      <button
+        :if={@trace.later > 0}
+        type="button"
+        class="link"
+        phx-click="show_later"
+        phx-target={@myself}
+      >
+        Show later calls
       </button>
     </p>
     <.live_trace session={@trace.session} base_path={@base_path} />
@@ -269,6 +347,10 @@ defmodule Phantom.Dashboard.SessionTrace do
     </p>
     """
   end
+
+  defp another(:session), do: "Show the session with this ID"
+  defp another(:trace), do: "Show the trace with this ID"
+  defp another(:ending), do: "Show the session whose ID ends in this"
 
   defp sessions(%{path: nil} = assigns), do: ~H"Sessions"
   defp sessions(assigns), do: ~H"<.link patch={@path}>Sessions</.link>"
@@ -412,20 +494,15 @@ defmodule Phantom.Dashboard.SessionTrace do
   ## The diagram
 
   defp diagram(%{trace: %{calls: calls} = trace} = assigns) do
-    drawn = Enum.take(calls, -@drawn)
     caller = (trace.session && trace.session.client) || same_client(calls) || "Client"
 
     assigns =
       assign(assigns,
-        drawn: length(drawn),
-        source: SequenceDiagram.source(caller, Enum.map(drawn, &drawn_call/1)),
-        label: label(drawn)
+        source: SequenceDiagram.source(caller, Enum.map(calls, &drawn_call/1)),
+        label: label(calls)
       )
 
     ~H"""
-    <p :if={@drawn < length(@trace.calls)} class="fine">
-      The diagram has the latest {@drawn} of these {length(@trace.calls)} calls. The table has them all.
-    </p>
     <.flowchart id={"#{@id}-diagram"} source={@source} label={@label} script={@script} />
     <p class="fine">Red with a cross: the call failed.</p>
     """

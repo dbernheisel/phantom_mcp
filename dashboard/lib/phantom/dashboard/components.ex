@@ -91,21 +91,22 @@ defmodule Phantom.Dashboard.Components do
 
   @doc """
   Where a page is, for the node picked. Without one, for the node that serves
-  it. On Processes, it can have the process opened too, and on Session trace the ID to
-  find.
+  it. On Processes, it can have the process opened too, and on Session trace the
+  session or trace to show, as `SessionTrace.linked/1` has it.
   """
-  def page_path(base_path, page, node, process \\ nil, find \\ nil)
+  def page_path(base_path, page, node, process \\ nil, linked \\ nil)
 
   # Where PageBuilder's own links lead. Only one node can be picked there.
-  def page_path(base_path, %{hosted: path}, node, _process, _find) do
+  def page_path(base_path, %{hosted: path}, node, _process, _linked) do
     if node in [nil, "all", to_string(node())],
       do: "#{base_path}/pages/#{path}",
       else: "#{base_path}/pages/#{URI.encode_www_form(node)}/#{path}"
   end
 
-  def page_path(base_path, page, node, process, find) do
+  def page_path(base_path, page, node, process, linked) do
     query =
-      for {_key, "" <> _} = kept <- [node: node, process: process, find: find], do: kept
+      for {_key, "" <> _} = kept <- [{:node, node}, {:process, process} | List.wrap(linked)],
+          do: kept
 
     path = "#{base_path}/#{page.path}"
     if query == [], do: path, else: "#{path}?#{URI.encode_query(query)}"
@@ -504,16 +505,16 @@ defmodule Phantom.Dashboard.Components do
     do: ~H"<code>…{@ending}</code>"
 
   def session_id(assigns),
-    do: ~H"<.link patch={find_path(@path, @ending)}><code>…{@ending}</code></.link>"
+    do: ~H"<.link patch={trace_path(@path, session: @ending)}><code>…{@ending}</code></.link>"
 
   @doc """
-  Where Session trace has the calls with an ID, from where that page is.
+  Where Session trace has the calls of a session or a trace, from where that page is.
 
-      iex> Phantom.Dashboard.Components.find_path("/runtime/session-trace?node=all", "18ec759d")
-      "/runtime/session-trace?node=all&find=18ec759d"
+      iex> Phantom.Dashboard.Components.trace_path("/runtime/session-trace?node=all", session: "18ec759d")
+      "/runtime/session-trace?node=all&session=18ec759d"
   """
-  def find_path(path, id),
-    do: path |> URI.parse() |> URI.append_query(URI.encode_query(find: id)) |> URI.to_string()
+  def trace_path(path, linked),
+    do: path |> URI.parse() |> URI.append_query(URI.encode_query(linked)) |> URI.to_string()
 
   @doc "A cell's text, or a dash without one."
   attr :text, :any, required: true

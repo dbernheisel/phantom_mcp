@@ -1282,6 +1282,29 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       assert length(History.list()) == 900
     end
 
+    test "or is slow drops the other requests long before any call" do
+      break_store({:wait, self()})
+
+      stop = fn method ->
+        :telemetry.execute([:phantom, :dispatch, :stop], %{duration: 1}, event(%{method: method}))
+      end
+
+      log = capture_log(fn -> for _request <- 1..2_000, do: stop.("tools/list") end)
+      assert log =~ "isn't recording some requests that aren't calls"
+      assert log =~ "100 are waiting for it"
+
+      log = capture_log(fn -> for _call <- 1..900, do: stop.("tools/call") end)
+      refute log =~ "isn't recording"
+
+      assert_receive {:store_waits, recorder}, @wait
+      mend_store()
+      send(recorder, :go)
+      sync()
+      # The first was given to the store that broke.
+      assert length(History.list(kind: :request)) == 99
+      assert length(History.list()) == 900
+    end
+
     test "neither does an event capture can't read" do
       log = capture_log(fn -> stop(%{method: "tools/call", request_id: 1}) end)
       assert log =~ "couldn't record [:phantom, :dispatch, :stop]"

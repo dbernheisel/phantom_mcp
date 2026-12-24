@@ -71,7 +71,7 @@ defmodule Phantom.Dashboard.SessionTraceTest do
   defp open_id(id), do: find(open(), id)
 
   defp find(view, id) do
-    view |> element("#session-trace-find") |> render_submit(%{"find" => id})
+    view |> element("#session-trace-find") |> render_submit(%{"session_or_trace_id" => id})
     render_async(view, @timeout)
     view
   end
@@ -84,6 +84,18 @@ defmodule Phantom.Dashboard.SessionTraceTest do
 
   defp open_call(view, time), do: click(view, "#session-trace-calls button.row", time)
 
+  defp open_call(view, time, name) do
+    [id] =
+      for row <- view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("tbody"),
+          text = LazyHTML.text(row),
+          text =~ time and text =~ name,
+          id <- row |> LazyHTML.query("button.row") |> LazyHTML.attribute("phx-value-call"),
+          do: id
+
+    view |> element("button.row[phx-value-call='#{id}']") |> render_click()
+    view
+  end
+
   defp texts(view, selector) do
     for node <- view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(selector),
         do: node |> LazyHTML.to_tree() |> words() |> Enum.join(" ")
@@ -95,6 +107,7 @@ defmodule Phantom.Dashboard.SessionTraceTest do
   defp words({:comment, _comment}), do: []
   defp words(text), do: String.split(text)
 
+  defp names(rows), do: Enum.map(rows, &(&1 |> String.split() |> Enum.at(2)))
   defp rows(view), do: texts(view, "#session-trace-calls tbody tr:not(.more)")
   defp facts(view), do: texts(view, "#session-trace-session > div")
 
@@ -168,38 +181,65 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       assert [_call] = rows(open_id("short-id"))
     end
 
-    test "say when several sessions' IDs end the same" do
+    test "aren't mixed when several sessions' IDs end the same" do
       record(0, session_id: "one-18ec759d")
       record(1, session_id: "two-18ec759d")
 
       view = open_id("18ec759d")
-      assert length(rows(view)) == 2
       assert has_element?(view, "#session-trace", "2 sessions have an ID that ends in this.")
-      assert facts(view) == []
+      assert rows(view) == [] and facts(view) == []
 
       view = open_id("one-18ec759d")
-      assert length(rows(view)) == 1
+      assert [_call] = rows(view)
       refute has_element?(view, "#session-trace", "ends in this")
     end
 
-    test "show the latest first, and earlier ones on request" do
-      for n <- 1..45, do: record(n, name: "tool-#{n}")
+    test "show the latest 20, and 20 others on request" do
+      # All received in the same microsecond, five at a time.
+      for n <- 1..45, do: record(div(n - 1, 5), name: "tool-#{n}", span_id: "span-#{n + 10}")
 
       view = open_id(@session)
       assert has_element?(view, "#session-trace header", "Last 20 of 45 calls")
-      assert [first | _] = rows(view)
-      assert first =~ "tool-26 "
+      latest = rows(view)
+      assert ["tool-26" | _] = names(latest)
+      refute has_element?(view, "#session-trace button", "Show later calls")
+      open_call(view, "14:00:00.008", "tool-45")
+      assert has_element?(view, ".more")
 
       click(view, "#session-trace button", "Show earlier calls")
-      assert has_element?(view, "#session-trace header", "Last 40 of 45 calls")
+      assert has_element?(view, "#session-trace header", "Calls 6–25 of 45")
+      earlier = rows(view)
+      refute has_element?(view, ".more")
+
+      # One that comes in meanwhile doesn't move them.
+      record(100, name: "tool-46")
+      click(view, "#session-trace button", "Refresh")
+      assert has_element?(view, "#session-trace header", "Calls 6–25 of 46")
+      assert rows(view) == earlier
+
       click(view, "#session-trace button", "Show earlier calls")
-      assert [first | _] = rows(view)
-      assert first =~ "tool-1 "
+      assert has_element?(view, "#session-trace header", "Calls 1–5 of 46")
       refute has_element?(view, "#session-trace button", "Show earlier calls")
+      earliest = rows(view)
+      assert names(earliest ++ earlier ++ latest) == for(n <- 1..45, do: "tool-#{n}")
+
+      click(view, "#session-trace button", "Show later calls")
+      assert rows(view) == earlier
 
       # Another ID starts over.
       for n <- 1..25, do: record(n, session_id: "another-session")
-      assert view |> find("another-session") |> rows() |> length() == 20
+      find(view, "another-session")
+      assert has_element?(view, "#session-trace header", "Last 20 of 25 calls")
+    end
+
+    test "say so when the history drops the ones being shown" do
+      for n <- 1..45, do: record(n)
+      view = click(open_id(@session), "#session-trace button", "Show earlier calls")
+      History.trim(10)
+      click(view, "#session-trace button", "Refresh")
+      assert has_element?(view, "#session-trace", "The history has dropped these calls.")
+      click(view, "#session-trace button", "Show later calls")
+      assert length(rows(view)) == 10
     end
   end
 
@@ -207,7 +247,7 @@ defmodule Phantom.Dashboard.SessionTraceTest do
     test "is never on the page or in its address" do
       record(0)
       view = open_id(@session)
-      assert_patch(view, "/runtime/session-trace?find=18ec759d")
+      assert_patch(view, "/runtime/session-trace")
       assert box(view) == ["…18ec759d"]
       open_call(view, "14:00:00.000")
       refute render(view) =~ @session
@@ -224,6 +264,46 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       view |> element("#session-trace-nodes") |> render_change(%{"node" => to_string(node())})
       render_async(view, @timeout)
       assert [_call] = rows(view)
+    end
+
+    test "isn't shown or in the address when it looks like a trace ID or an ending" do
+      for id <- ["deadbeef", String.duplicate("deadbeef", 4)] do
+        record(0, session_id: id)
+
+        for view <- [open_id(id), open_id("  #{id}")] do
+          assert_patch(view, "/runtime/session-trace")
+          assert [_call] = rows(view)
+          view |> element("#session-trace-nodes") |> render_change(%{"node" => "all"})
+          render_async(view, @timeout)
+          assert_patch(view, "/runtime/session-trace?node=all")
+          refute render(view) =~ id
+          refute render(find(view, box(view) |> hd())) =~ id
+        end
+      end
+
+      # Nothing says what this one is.
+      unknown = String.duplicate("cafebabe", 4)
+      view = open_id(unknown)
+      assert has_element?(view, "#session-trace", "No calls with this ID.")
+      refute render(view) =~ unknown
+    end
+
+    test "isn't in the address when a whole one was put there" do
+      record(0)
+      view = open("/runtime/session-trace?session=#{@session}")
+      assert [_call] = rows(view)
+      refute render(view) =~ @session
+      view |> element("#session-trace-nodes") |> render_change(%{"node" => "all"})
+      assert_patch(view, "/runtime/session-trace?node=all&session=18ec759d")
+    end
+
+    test "isn't logged" do
+      record(0)
+      level = Logger.level()
+      on_exit(fn -> Logger.configure(level: level) end)
+      Logger.configure(level: :debug)
+      log = ExUnit.CaptureLog.capture_log(fn -> assert [_call] = rows(open_id(@session)) end)
+      refute log =~ @session
     end
 
     test "is still what's looked for when its shown end is sent again" do
@@ -268,6 +348,48 @@ defmodule Phantom.Dashboard.SessionTraceTest do
     end
   end
 
+  describe "an ID that can be read in several ways" do
+    test "is the session's that has exactly that one, before a trace's" do
+      record(0, session_id: @trace, trace_id: @other_trace, name: "session's")
+      record(1, session_id: "another-session", trace_id: @trace, name: "trace's")
+
+      view = open_id(@trace)
+      assert [row] = rows(view)
+      assert row =~ "session's"
+      refute render(view) =~ @trace
+
+      click(view, "#session-trace button", "Show the trace with this ID")
+      assert [row] = rows(view)
+      assert row =~ "trace's"
+      refute has_element?(view, "#session-trace-session")
+      assert box(view) == ["…1c80319c"]
+    end
+
+    test "is the session's that has exactly that one, before one that ends in it" do
+      record(0, session_id: "18ec759d", name: "exact")
+      record(1, name: "ending")
+
+      view = open_id("18ec759d")
+      assert [row] = rows(view)
+      assert row =~ "exact"
+      assert box(view) == ["…"]
+
+      click(view, "#session-trace button", "Show the session whose ID ends in this")
+      assert [row] = rows(view)
+      assert row =~ "ending"
+
+      assert [row] = "…18ec759d" |> open_id() |> rows()
+      assert row =~ "ending"
+    end
+
+    test "is only a trace's in a link to one" do
+      record(0, session_id: @trace, trace_id: @other_trace)
+      record(1, trace_id: @trace, name: "trace's")
+      assert [row] = rows(open("/runtime/session-trace?trace=#{@trace}"))
+      assert row =~ "trace's"
+    end
+  end
+
   describe "calls with a trace ID" do
     test "are found over the sessions of a client that has one for each request" do
       for {ms, session} <- [{0, "session-one"}, {10, "session-two"}, {20, "session-three"}],
@@ -276,7 +398,7 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       record(30, trace_id: @other_trace)
 
       view = open_id(@trace)
-      assert_patch(view, "/runtime/session-trace?find=#{@trace}")
+      assert_patch(view, "/runtime/session-trace")
       assert box(view) == [@trace]
       assert has_element?(view, "#session-trace header", "3 calls")
 
@@ -477,20 +599,6 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       refute has_element?(view, "#session-trace-calls")
     end
 
-    test "has the latest calls when there are too many to draw" do
-      for n <- 1..70, do: record(n, name: "tool-#{n}")
-      view = open_id(@session)
-      for _more <- 1..2, do: click(view, "#session-trace button", "Show earlier calls")
-      view |> element(".seg button", "Diagram") |> render_click()
-      assert Enum.count(source(view), &(&1 =~ "->>N0")) == 50
-
-      assert has_element?(
-               view,
-               "#session-trace",
-               "The diagram has the latest 50 of these 60 calls."
-             )
-    end
-
     test "isn't offered where nothing serves the script that draws it" do
       session = %{"page" => SessionTrace}
       {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: session)
@@ -560,7 +668,11 @@ defmodule Phantom.Dashboard.SessionTraceTest do
     test "ignores a form that its page can't send" do
       start_supervised!(Recorder)
       view = open()
-      render_submit(element(view, "#session-trace-find"), %{"find" => %{"a" => "b"}})
+
+      render_submit(element(view, "#session-trace-find"), %{
+        "session_or_trace_id" => %{"a" => "b"}
+      })
+
       assert has_element?(view, "h1", "Session trace")
     end
   end
@@ -572,13 +684,13 @@ defmodule Phantom.Dashboard.SessionTraceTest do
 
       view = open("/runtime/sessions")
       click(view, "#sessions-live a", "…18ec759d")
-      assert_patch(view, "/runtime/session-trace?find=18ec759d")
+      assert_patch(view, "/runtime/session-trace?session=18ec759d")
       assert [_call] = rows(view)
 
       view = open("/runtime/calls?node=all")
       click(view, "#calls-failures button.row", ":")
       click(view, ".more dd a", "…18ec759d")
-      assert_patch(view, "/runtime/session-trace?node=all&find=18ec759d")
+      assert_patch(view, "/runtime/session-trace?node=all&session=18ec759d")
       assert [_call] = rows(view)
     end
 
@@ -587,7 +699,7 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       view = open("/runtime/calls")
       click(view, "#calls-failures button.row", ":")
       click(view, ".more dd a", @trace)
-      assert_patch(view, "/runtime/session-trace?find=#{@trace}")
+      assert_patch(view, "/runtime/session-trace?trace=#{@trace}")
       assert [_call] = rows(view)
     end
 
@@ -609,7 +721,7 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       record(0)
       view = open("/runtime/tasks")
       click(view, "#tasks-waiting a", "…18ec759d")
-      assert_patch(view, "/runtime/session-trace?find=18ec759d")
+      assert_patch(view, "/runtime/session-trace?session=18ec759d")
       assert [_call] = rows(view)
     end
 
@@ -657,10 +769,7 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       view |> element("#session-trace-nodes") |> render_change(%{"node" => to_string(other)})
       render_async(view, @timeout)
 
-      assert_patch(
-        view,
-        "/runtime/session-trace?node=#{URI.encode_www_form("#{other}")}&find=18ec759d"
-      )
+      assert_patch(view, "/runtime/session-trace?node=#{URI.encode_www_form("#{other}")}")
 
       assert [second] = rows(view)
       assert second =~ "second"
@@ -721,7 +830,7 @@ defmodule Phantom.Dashboard.SessionTraceTest do
     render_async(view, @timeout)
     assert has_element?(view, "#page-nodes option[selected][value=all]")
 
-    view |> element("#page-find") |> render_submit(%{"find" => @session})
+    view |> element("#page-find") |> render_submit(%{"session_or_trace_id" => @session})
     html = render_async(view, @timeout)
     assert [_call] = texts(view, "#page-calls tbody tr")
     refute html =~ @session

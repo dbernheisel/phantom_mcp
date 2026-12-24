@@ -13,79 +13,119 @@ defmodule Phantom.Dashboard.SessionTraceReader do
   alias Phantom.SessionMeta
   alias Phantom.Tracker
 
+  @page 20
+
   @doc """
-  The latest `limit` calls, on the node picked or on `"all"`, in the order they were
-  received. `find` is a trace ID, a session's ID or its last 8 characters, or nil for none.
+  The latest 20 calls, on the node picked or on `"all"`, in the order they were received.
+  With `before`, a call's `:key`, the latest that were received before that one.
+
+  `find` has an `:id`, and the `:scopes` it can be read in, or is nil for none. An ID can
+  match in several, so only the first that has any is read, and the rest are in `:others`:
+
+    * `:session` - the whole ID of a session.
+    * `:trace` - a trace ID.
+    * `:ending` - the last 8 characters of a session's ID.
   """
-  def read(%{"nodes" => [picked], "find" => find, "limit" => limit}, opts) do
-    {answers, errors} = HistoryReader.read(picked, __MODULE__, [find, limit], opts)
-
-    calls =
-      for({node, answer} <- answers, call <- answer.calls, do: Map.put(call, :node, node))
-      |> Enum.sort_by(& &1.received_at)
-      |> Enum.take(-limit)
-
-    total = answers |> Enum.map(fn {_node, answer} -> answer.total end) |> Enum.sum()
-    known = Enum.flat_map(answers, fn {_node, answer} -> answer.sessions end)
+  def read(%{"nodes" => [picked], "find" => find, "before" => before}, opts) do
+    {answers, errors} = HistoryReader.read(picked, __MODULE__, [find, before], opts)
+    scopes = if find, do: find.scopes, else: []
+    {scope, others} = scopes |> Enum.filter(&matches?(answers, &1)) |> List.pop_at(0)
 
     {:ok,
-     %{
+     Map.merge(found(answers, scope), %{
        picked: picked,
        notes: [],
        errors: errors,
        histories: HistoryReader.histories(answers),
        find: find,
-       limit: limit,
-       calls: calls,
-       total: total,
-       sessions: known |> Enum.uniq_by(& &1.id) |> length(),
-       session: session(known)
-     }}
+       scope: scope,
+       others: others
+     })}
+  end
+
+  defp matches?(answers, scope) do
+    Enum.any?(answers, fn {_node, %{found: %{^scope => found}}} ->
+      found.total > 0 or found.sessions != []
+    end)
+  end
+
+  defp found(_answers, nil), do: %{calls: [], total: 0, later: 0, sessions: 0, session: nil}
+
+  defp found(answers, scope) do
+    found = for {node, answer} <- answers, do: {node, answer.found[scope]}
+    known = Enum.flat_map(found, fn {_node, found} -> found.sessions end)
+    sessions = known |> Enum.uniq_by(& &1.id) |> length()
+    found = if sessions > 1, do: [], else: found
+
+    %{
+      calls:
+        for({node, %{calls: calls}} <- found, call <- calls, do: Map.put(call, :node, node))
+        |> Enum.sort_by(& &1.key)
+        |> Enum.take(-@page),
+      total: found |> Enum.map(fn {_node, found} -> found.total end) |> Enum.sum(),
+      later: found |> Enum.map(fn {_node, found} -> found.later end) |> Enum.sum(),
+      sessions: sessions,
+      session: if(sessions == 1, do: session(known))
+    }
   end
 
   # Without its ID, which gives access to it.
   defp session([%{id: id} | _] = known) do
-    if Enum.all?(known, &(&1.id == id)) do
-      last = Enum.max_by(known, & &1.last_at)
+    last = Enum.max_by(known, & &1.last_at)
 
-      %{
-        client: last.client || Enum.find_value(known, & &1.client),
-        protocol: last.protocol || Enum.find_value(known, & &1.protocol),
-        started_at: SessionReader.started_at(id),
-        stream: Enum.find_value(known, & &1.stream)
-      }
-    end
+    %{
+      client: last.client || Enum.find_value(known, & &1.client),
+      protocol: last.protocol || Enum.find_value(known, & &1.protocol),
+      started_at: SessionReader.started_at(id),
+      stream: Enum.find_value(known, & &1.stream)
+    }
   end
-
-  defp session([]), do: nil
 
   ## On each node
 
   @doc false
-  def on_node(nil, _limit) do
-    {_calls, history} = calls()
-    %{calls: [], total: 0, sessions: [], history: history}
+  def on_node(find, before) do
+    {all, history} = calls()
+
+    found =
+      if find, do: Map.new(find.scopes, &{&1, in_scope(&1, find.id, all, before)}), else: %{}
+
+    %{found: found, history: history}
   end
 
-  def on_node(find, limit) do
-    {all, history} = calls()
-    trace_id = String.downcase(find)
-    of_session = Enum.filter(all, &session?(&1[:session_id], find))
-    of_trace = Enum.filter(all, &(&1[:trace_id] == trace_id))
-    calls = Enum.uniq(of_session ++ of_trace)
+  defp in_scope(scope, id, all, before) do
+    calls = Enum.filter(all, &call?(scope, &1, id))
+    keyed = Enum.map(calls, &{key(&1), &1})
+    earlier = Enum.filter(keyed, fn {key, _call} -> before == nil or key < before end)
 
     %{
       calls:
-        calls
-        |> Enum.map(&{received_at(&1), &1})
-        |> Enum.sort_by(fn {at, _call} -> at end, :desc)
-        |> Enum.take(limit)
-        |> Enum.map(fn {at, call} -> call |> CallReader.detail() |> Map.put(:received_at, at) end),
+        earlier
+        |> Enum.sort_by(fn {key, _call} -> key end, :desc)
+        |> Enum.take(@page)
+        |> Enum.map(fn {key, call} ->
+          call |> CallReader.detail() |> Map.merge(%{key: key, received_at: received_at(call)})
+        end),
       total: length(calls),
-      sessions: called(of_session) ++ live(find) ++ streaming(find),
-      history: history
+      later: length(keyed) - length(earlier),
+      sessions: sessions(scope, id, calls)
     }
   end
+
+  defp call?(:trace, call, id), do: call[:trace_id] == String.downcase(id)
+  defp call?(scope, call, id), do: session?(scope, call[:session_id], id)
+
+  defp session?(_scope, nil, _id), do: false
+  defp session?(:session, session_id, id), do: session_id == id
+  defp session?(:ending, session_id, id), do: HistoryReader.end_of_id(session_id) == id
+
+  # Their order over all nodes, which a call that comes in later doesn't change. Only an
+  # entry that an application recorded has no span.
+  defp key(call),
+    do: {received_at(call), to_string(node()), call[:span_id] || :erlang.phash2(call)}
+
+  # The history has when a call was answered.
+  defp received_at(call), do: call.at - (call[:duration_us] || 0)
 
   # Each kind has a bound of its own, so one can be full, or go back further, alone.
   defp calls do
@@ -99,13 +139,10 @@ defmodule Phantom.Dashboard.SessionTraceReader do
     {calls ++ requests, %{history | oldest_at: oldest_at, full: full}}
   end
 
-  defp session?(nil, _find), do: false
+  defp sessions(:trace, _id, _calls), do: []
 
-  defp session?(id, find),
-    do: id == find or (byte_size(find) == 8 and HistoryReader.end_of_id(id) == find)
-
-  # The history has when a call was answered.
-  defp received_at(call), do: call.at - (call[:duration_us] || 0)
+  defp sessions(scope, id, calls),
+    do: called(calls) ++ live(&session?(scope, &1, id)) ++ streaming(&session?(scope, &1, id))
 
   defp called(calls) do
     calls
@@ -119,16 +156,16 @@ defmodule Phantom.Dashboard.SessionTraceReader do
     end)
   end
 
-  defp live(find) do
-    for {id, meta} <- SessionMeta.list(), session?(id, find) do
+  defp live(session?) do
+    for {id, meta} <- SessionMeta.list(), session?.(id) do
       %{name: name, version: version, protocol: protocol} = SessionReader.client(meta)
       known(id, %{client: HistoryReader.client(name, version), protocol: protocol})
     end
   end
 
   # Every node has the list of all of them.
-  defp streaming(find) do
-    for {id, %{pid: pid}} <- Tracker.list_sessions(), session?(id, find) do
+  defp streaming(session?) do
+    for {id, %{pid: pid}} <- Tracker.list_sessions(), session?.(id) do
       process = pid |> inspect() |> ProcessReader.local_pid()
       known(id, %{stream: %{node: to_string(node(pid)), process: process}})
     end

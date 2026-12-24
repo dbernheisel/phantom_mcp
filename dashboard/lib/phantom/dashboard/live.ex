@@ -1,6 +1,8 @@
 defmodule Phantom.Dashboard.Live do
   @moduledoc false
-  use Phoenix.LiveView
+  # Without its debug logs: a session's ID, which Session trace's form is sent with, lets
+  # whoever has it act as that client.
+  use Phoenix.LiveView, log: false
 
   import Phantom.Dashboard.Components
 
@@ -94,7 +96,7 @@ defmodule Phantom.Dashboard.Live do
        pages: own_pages(session["runtime_opts"]) ++ hosted_pages(session),
        findings: nil,
        find: nil,
-       find_kept: nil,
+       linked: nil,
        runtime_opts: session["runtime_opts"],
        base_path: session["base_path"],
        live_socket_path: session["live_socket_path"],
@@ -106,6 +108,7 @@ defmodule Phantom.Dashboard.Live do
   def handle_params(params, uri, socket) do
     page = find_page(params["runtime_dashboard_page"])
     kept = kept_in(uri)
+    linked = SessionTrace.linked(kept)
 
     {:noreply,
      assign(socket,
@@ -113,14 +116,14 @@ defmodule Phantom.Dashboard.Live do
        page_title: page.title,
        node: kept["node"],
        process: kept["process"],
-       find: found(kept["find"], socket.assigns),
-       find_kept: kept["find"]
+       find: found(linked, socket.assigns),
+       linked: linked
      )}
   end
 
-  # The address has only part of a session's ID, and this LiveView all that was sent.
-  defp found(kept, %{find: find, find_kept: kept}), do: find
-  defp found(kept, _another), do: kept
+  # What was sent by the page's form isn't in the address, so only another link replaces it.
+  defp found(linked, %{find: find, linked: linked}), do: find
+  defp found(linked, _another), do: SessionTrace.find(linked)
 
   @impl true
   def handle_event("runtime_open_page", %{"page" => path}, socket) do
@@ -134,15 +137,14 @@ defmodule Phantom.Dashboard.Live do
   end
 
   def handle_event("select_node", %{"node" => node}, socket) do
-    %{page: page, process: process, find_kept: find} = socket.assigns
-    {:noreply, open(socket, page, node, process, find)}
+    %{page: page, process: process, linked: linked} = socket.assigns
+    {:noreply, open(socket, page, node, process, linked)}
   end
 
   def handle_event("find_calls", params, socket) do
     %{page: page, node: node, find: find} = socket.assigns
     find = SessionTrace.sent(params, find)
-    kept = SessionTrace.address(find)
-    {:noreply, socket |> assign(find: find, find_kept: kept) |> open(page, node, nil, kept)}
+    {:noreply, socket |> assign(find: find, linked: nil) |> open(page, node)}
   end
 
   def handle_event("open_process", %{"process" => process, "node" => node}, socket),
@@ -151,8 +153,8 @@ defmodule Phantom.Dashboard.Live do
   def handle_event("close_process", _params, socket),
     do: {:noreply, open(socket, socket.assigns.page, socket.assigns.node)}
 
-  defp open(socket, page, node, process \\ nil, find \\ nil),
-    do: push_patch(socket, to: page_path(socket.assigns.base_path, page, node, process, find))
+  defp open(socket, page, node, process \\ nil, linked \\ nil),
+    do: push_patch(socket, to: page_path(socket.assigns.base_path, page, node, process, linked))
 
   # From Worth a look, for the sidebar. A read that was started again can end last.
   @impl true
