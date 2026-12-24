@@ -6,6 +6,7 @@ defmodule Phantom.Dashboard.CallsTest do
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
 
+  alias Phantom.Dashboard.CallReader
   alias Phantom.Dashboard.Calls
   alias Phantom.Dashboard.History
   alias Phantom.Dashboard.History.Recorder
@@ -370,6 +371,23 @@ defmodule Phantom.Dashboard.CallsTest do
       assert request =~ ~r/é…$/
       assert byte_size(request) < 11_000
     end
+  end
+
+  test "a deeply nested request is cut short while it's written, not after" do
+    nested = Enum.reduce(1..20_000, "deepest", fn _level, value -> [value] end)
+    record(outcome: :tool_error, params: %{"arguments" => nested})
+
+    # Written whole it takes 400 MB, as each level is indented further.
+    {pid, ref} =
+      :erlang.spawn_opt(
+        fn -> exit({:read, CallReader.on_node("all", 5)}) end,
+        [:monitor, max_heap_size: %{size: 5_000_000, include_shared_binaries: true}]
+      )
+
+    assert_receive {:DOWN, ^ref, :process, ^pid, reason}, @timeout
+    assert {:read, %{failures: [%{request: request}]}} = reason
+    assert byte_size(request) <= 10_003
+    assert String.ends_with?(request, "…")
   end
 
   # Phantom logs what handlers raise.

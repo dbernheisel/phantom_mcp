@@ -238,27 +238,43 @@ defmodule Phantom.Dashboard.CallReader do
     "#{app && "(#{app}) "}#{location}#{Exception.format_mfa(module, function, arity)}"
   end
 
-  defp request(params),
-    do: params |> to_json() |> IO.iodata_to_binary() |> cut(@max_request_bytes)
-
-  # On a line of its own for each value, and a call's name first.
-  defp to_json(value, indent \\ "\n")
-
-  defp to_json(%{} = map, indent) when map_size(map) > 0 and not is_struct(map) do
-    fields =
-      for {key, value} <- Enum.sort_by(map, fn {key, _value} -> {key != "name", key} end),
-          do: [JSON.encode!(key), ": ", to_json(value, indent <> "  ")]
-
-    block("{", fields, "}", indent)
+  defp request(params) do
+    {json, _bytes_left} = write({[], @max_request_bytes + 1}, params, "\n")
+    json |> IO.iodata_to_binary() |> cut(@max_request_bytes)
   end
 
-  defp to_json([_ | _] = list, indent),
-    do: block("[", Enum.map(list, &to_json(&1, indent <> "  ")), "]", indent)
+  # As JSON with each value on a line of its own, and a call's name first. It stops at
+  # the limit, not after: indented, a deeply nested request is far larger than it was.
+  defp write({_json, bytes_left} = written, _value, _indent) when bytes_left <= 0, do: written
 
-  defp to_json(value, _indent), do: JSON.encode!(value)
+  defp write(written, {key, value}, indent),
+    do: written |> put([JSON.encode!(key), ": "]) |> write(value, indent)
 
-  defp block(open, items, close, indent),
-    do: [open, indent, "  ", Enum.intersperse(items, [",", indent, "  "]), indent, close]
+  defp write(written, %{} = map, indent) when map_size(map) > 0 and not is_struct(map) do
+    fields = Enum.sort_by(map, fn {key, _value} -> {key != "name", key} end)
+    write_each(written, "{", fields, "}", indent)
+  end
+
+  defp write(written, [_ | _] = list, indent), do: write_each(written, "[", list, "]", indent)
+  defp write(written, value, _indent), do: put(written, JSON.encode!(value))
+
+  defp write_each(written, open, values, close, indent) do
+    deeper = indent <> "  "
+
+    {written, _separator} =
+      Enum.reduce_while(values, {written, open}, fn
+        _value, {{_json, bytes_left}, _separator} = full when bytes_left <= 0 ->
+          {:halt, full}
+
+        value, {written, separator} ->
+          {:cont, {written |> put([separator, deeper]) |> write(value, deeper), ","}}
+      end)
+
+    put(written, [indent, close])
+  end
+
+  defp put({_json, bytes_left} = written, _text) when bytes_left <= 0, do: written
+  defp put({json, bytes_left}, text), do: {[json, text], bytes_left - IO.iodata_length(text)}
 
   # Copied, as a part of a string keeps all of it in memory.
   defp cut(text, max_bytes) when is_binary(text) and byte_size(text) > max_bytes,
