@@ -96,11 +96,11 @@ defmodule Phantom.Router do
     task's ID acts as a bearer token, so protect the events you store.
   - `:trace_id`, `:span_id`, `:parent_span_id` and `:trace_origin` — see below.
 
-  In `[:phantom, :dispatch, :stop]`, a resource is recorded as its template, such as
-  `myapp://orders/{id}`, in both `:name` and the `"uri"` of `:params`, because the
-  parameters in a URI can't be declared with `redact: true`. For a URI that matches
-  no template, only the scheme is kept, such as `myapp://`. The other two events
-  have the URI itself in `:params`.
+  The `:name` of a resource is its template, such as `myapp://orders/{id}`, so that
+  its requests group together. When the URI matches no template, it's only the
+  scheme, such as `myapp://`. The URI itself is in `:params`, and so are the ones a
+  `subscriptions/listen` subscribes to. The parameters in a URI can't be declared
+  with `redact: true`, so protect the events you store if yours can hold a secret.
 
   The `:trace_origin` says where the trace ID comes from:
 

@@ -174,14 +174,12 @@ defmodule Phantom.Telemetry do
   end
 
   defp call_metadata(request, session) do
-    uri = recorded_uri(request, session)
-
     request.call
     |> Map.take([:trace_id, :span_id, :parent_span_id, :trace_origin])
     |> Map.merge(%{
       method: request.method,
-      name: name(request) || uri,
-      params: params(request, uri),
+      name: name(request) || resource_name(request, session),
+      params: params(request),
       request_id: request.id,
       session_id: session.id,
       client_info: client_info(request, session),
@@ -216,9 +214,9 @@ defmodule Phantom.Telemetry do
   defp name(%{spec: %ResourceTemplate{uri_template: uri_template}}), do: uri_template
   defp name(_request), do: nil
 
-  # `redact: true` can't mark a part of a URI, so its template stands in for it.
-  # The URI of an unknown resource is whatever the client sent.
-  defp recorded_uri(%{params: %{"uri" => uri}}, session) do
+  # The URI of an unknown resource is whatever the client sent, so only its scheme
+  # groups with others.
+  defp resource_name(%{params: %{"uri" => uri}}, session) do
     with true <- is_binary(uri),
          {:ok, %URI{scheme: scheme} = uri} when is_binary(scheme) <- URI.new(uri) do
       case Phantom.Router.match_resource(session.router, session, uri) do
@@ -230,18 +228,17 @@ defmodule Phantom.Telemetry do
     end
   end
 
-  defp recorded_uri(_request, _session), do: nil
+  defp resource_name(_request, _session), do: nil
 
   # Stricter than `Phantom.Request.redact_params/3`, because these are for keeping.
   # A client's response has none.
-  defp params(%{params: params}, _uri) when not is_map(params), do: nil
+  defp params(%{params: params}) when not is_map(params), do: nil
 
-  defp params(request, uri) do
+  defp params(request) do
     request.method
     |> Request.redact_params(request.params, request.router)
     |> Map.delete("_meta")
     |> Map.new(fn
-      {"uri", _uri} -> {"uri", uri}
       {"requestState", _token} -> {"requestState", JSONSchema.mask()}
       {"inputResponses", responses} -> {"inputResponses", mask_answers(responses)}
       {"delivery", delivery} -> {"delivery", mask_delivery(delivery)}

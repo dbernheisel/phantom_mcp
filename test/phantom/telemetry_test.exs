@@ -173,7 +173,7 @@ defmodule Phantom.TelemetryTest do
   import ExUnit.CaptureLog, only: [capture_log: 1]
   import Phantom.TestDispatcher, only: [call: 2]
   import Plug.Conn
-  import Plug.Test, only: [conn: 3]
+  import Plug.Test, only: [conn: 2, conn: 3]
 
   alias Phantom.TelemetryTest.PlainRouter
   alias Phantom.TelemetryTest.Router
@@ -837,7 +837,7 @@ defmodule Phantom.TelemetryTest do
   end
 
   describe "a resource's URI" do
-    test "is recorded as its template", %{ref: ref, id: id} do
+    test "is in the params, and its template is the name", %{ref: ref, id: id} do
       for {uri, template} <- [
             {"myapp://orders/order-xyz", "myapp://orders/{id}"},
             {"myapp://async/order-xyz", "myapp://async/{id}"}
@@ -845,8 +845,7 @@ defmodule Phantom.TelemetryTest do
         id = "#{template} #{id}"
         post(id, "resources/read", %{"uri" => uri})
         event = ended(ref, id)
-        assert %{name: ^template, params: %{"uri" => ^template}, outcome: :ok} = event
-        refute all(event) =~ "order-xyz"
+        assert %{name: ^template, params: %{"uri" => ^uri}, outcome: :ok} = event
       end
     end
 
@@ -855,12 +854,14 @@ defmodule Phantom.TelemetryTest do
 
       capture_log(fn ->
         post(id, "resources/read", %{"uri" => "myapp://broken/order-xyz"})
-        assert %{name: "myapp://broken/{id}", outcome: :exception} = event = ended(ref, id)
+        event = ended(ref, id)
+        assert %{name: "myapp://broken/{id}", outcome: :exception} = event
+        assert %{params: %{"uri" => "myapp://broken/order-xyz"}} = event
         assert %{kind: :error, stacktrace: [_ | _], request: %{}, session: %{}} = event
       end)
     end
 
-    test "is recorded without routing the read again", %{ref: ref, id: id} do
+    test "is named without routing the read again", %{ref: ref, id: id} do
       start = [:plug, :router_dispatch, :start]
       stop = [:plug, :router_dispatch, :stop]
       exception = [:plug, :router_dispatch, :exception]
@@ -883,14 +884,14 @@ defmodule Phantom.TelemetryTest do
       end)
     end
 
-    test "is recorded as declared when it has no parameters", %{ref: ref, id: id} do
+    test "is the name when it has no parameters", %{ref: ref, id: id} do
       post(id, "resources/read", %{"uri" => "myapp://settings"})
 
       assert %{name: "myapp://settings", params: %{"uri" => "myapp://settings"}} =
                ended(ref, id)
     end
 
-    test "is recorded as its scheme when nothing matches", %{ref: ref, id: id} do
+    test "is named by its scheme when nothing matches", %{ref: ref, id: id} do
       for {uri, expected} <- [
             {"myapp://people/ada@example.com", "myapp://"},
             {"other://people/ada@example.com", "other://"},
@@ -900,16 +901,39 @@ defmodule Phantom.TelemetryTest do
         params = %{"uri" => uri}
         post(id, "resources/read", params)
         event = ended(ref, id)
-        assert %{name: ^expected, params: %{"uri" => ^expected}} = event
-        refute all(event) =~ "ada@"
+        assert %{name: ^expected, params: ^params} = event
       end
     end
 
     test "is recorded the same way for other methods that take one", %{ref: ref, id: id} do
-      post(id, "resources/directory/read", %{"uri" => "myapp://orders/order-xyz"})
-      event = ended(ref, id)
-      assert %{name: "myapp://orders/{id}", params: %{"uri" => "myapp://orders/{id}"}} = event
-      refute all(event) =~ "order-xyz"
+      session_id = "session #{id}"
+
+      :get
+      |> conn("/mcp")
+      |> put_req_header("content-type", "event-stream/sse")
+      |> call(%{router: Router, session_id: session_id, listener: nil})
+
+      assert_receive {:plug_conn, :sent}, @wait
+      params = %{"uri" => "myapp://orders/order-xyz"}
+
+      for method <- ["resources/directory/read", "resources/subscribe", "resources/unsubscribe"] do
+        id = "#{method} #{id}"
+        post(id, method, params, session_id: session_id)
+        assert %{name: "myapp://orders/{id}", params: ^params} = ended(ref, id)
+      end
+    end
+
+    test "is in the params of a client that listens to it", %{ref: ref, id: id} do
+      uris = ["myapp://orders/order-xyz", "myapp://settings", "unknown://x/order-xyz"]
+      params = %{"notifications" => %{"resourceSubscriptions" => uris}}
+      stream = modern(id, "subscriptions/listen", params)
+
+      assert_receive {:response, nil, "message",
+                      %{method: "notifications/subscriptions/acknowledged"}},
+                     @wait
+
+      Phantom.Session.finish(stream)
+      assert %{outcome: :cancelled, name: nil, params: ^params} = ended(ref, id)
     end
   end
 
