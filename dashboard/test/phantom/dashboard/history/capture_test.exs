@@ -748,6 +748,8 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       end)
 
       modern("3 #{id}", "tools/call", tool("reenter_badly"))
+      # A call is recorded after its answer is sent, so the follow-up could be first.
+      entry(name: "reenter_badly")
       follow_up("3 #{id}", "reenter_badly", accept)
       eventually(fn -> length(History.list(name: "reenter_badly")) == 2 end)
 
@@ -965,6 +967,8 @@ defmodule Phantom.Dashboard.History.CaptureTest do
     Process.exit(recorder, :kill)
     assert_receive {:DOWN, ^ref, _, _, _}, @wait
     eventually(fn -> Process.whereis(Recorder) not in [nil, recorder] end)
+    # It has its name before it attaches, but answers only after.
+    sync()
 
     stop(event())
     assert [_] = History.list()
