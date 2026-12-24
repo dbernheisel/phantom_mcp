@@ -23,6 +23,8 @@ defmodule Phantom.Dashboard.DBStats do
   """
   use Phoenix.LiveComponent
 
+  @compile {:no_warn_undefined, Lumis}
+
   import Phantom.Dashboard.Components
 
   alias Phantom.Dashboard.Page
@@ -87,11 +89,15 @@ defmodule Phantom.Dashboard.DBStats do
   defp read_stats(socket, keep),
     do: Page.read(socket, :stats, &read_highlighted/2, %{"show" => socket.assigns.query}, keep)
 
-  # While it reads and not when it renders, since the first SQL that a node
-  # highlights waits for Lumis to compile its parser.
+  # Only in an application that has Lumis. While it reads and not when it
+  # renders, since the first SQL that a node highlights waits for Lumis to
+  # compile its parser.
   defp read_highlighted(args, opts) do
-    with {:ok, result} <- Runtime.db_stats(args, opts),
-         do: {:ok, %{result | rows: Enum.map(result.rows, &highlight/1)}}
+    with {:ok, result} <- Runtime.db_stats(args, opts) do
+      if Code.ensure_loaded?(Lumis),
+        do: {:ok, %{result | rows: Enum.map(result.rows, &highlight/1)}},
+        else: {:ok, result}
+    end
   end
 
   defp highlight(row) do

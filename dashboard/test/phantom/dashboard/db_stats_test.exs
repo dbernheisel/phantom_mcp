@@ -182,6 +182,17 @@ defmodule Phantom.Dashboard.DBStatsTest do
     refute has_element?(view, "td [style]")
   end
 
+  test "shows SQL text without highlights in an application without Lumis" do
+    Library.unload(:lumis, Lumis)
+    sql = "SELECT id\n  FROM t WHERE x = '<script>alert(1)</script>'"
+    start_repo(~w[pid duration query], [[42, "00:05:00", sql]])
+    view = open(sql_text: true)
+    pick(view, "long_running_queries")
+
+    assert texts(view, "td code.sql") == [sql]
+    refute has_element?(view, "td code *")
+  end
+
   test "is dimmed without a library for statistics, and names what to add" do
     {:ok, view, _html} = live(build_conn(), "/runtime")
     assert has_element?(view, "nav a", "DB stats")

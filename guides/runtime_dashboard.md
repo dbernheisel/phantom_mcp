@@ -150,9 +150,13 @@ runtime_dashboard "/runtime",
 
 DB stats leaves out the SQL of statements, which can hold any value your
 application puts in a query, such as an email address or a token. If everyone
-who can open the dashboard may see those, show it with `sql_text: true`. The
-dashboard highlights it with [Lumis](https://lumis.sh), whose native library is
-downloaded when your application compiles.
+who can open the dashboard may see those, show it with `sql_text: true`. To
+highlight it too, add [Lumis](https://lumis.sh) and its SQL parser in `mix.exs`:
+
+```elixir
+{:lumis, "~> 0.10"},
+{:lumis_wasm_sql, "~> 0.26.0"}
+```
 
 Nodes that share a database return the same statistics and jobs, so with all of
 them picked, each is listed once for each node.
@@ -246,7 +250,7 @@ The pages are `Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`,
 `runtime_opts` too.
 
 It keeps its node picker and Refresh, and takes your application's styles. The
-LiveView it's in decides who may see it. The SQL on DB stats has Lumis's
+LiveView it's in decides who may see it. With Lumis, the SQL on DB stats has its
 classes, so the stylesheet of any [Lumis theme](https://hexdocs.pm/lumis)
 colors it.
 

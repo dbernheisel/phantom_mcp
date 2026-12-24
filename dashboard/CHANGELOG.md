@@ -29,4 +29,5 @@
 - New: the Phoenix, DB pool, DB stats and Oban pages. A page whose library the
   application doesn't have is dimmed in the sidebar and says what to add. DB
   stats leaves out the SQL of statements unless `:runtime_opts` has
-  `sql_text: true`, and highlights it with [Lumis](https://lumis.sh).
+  `sql_text: true`, and highlights it in an application that has
+  [Lumis](https://lumis.sh).
