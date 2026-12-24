@@ -18,8 +18,11 @@ defmodule Phantom.Telemetry do
   def start_call(%Request{} = request) do
     request
     |> trace()
-    |> Map.merge(%{started_at: System.monotonic_time(), failure: nil, task: nil})
+    |> Map.merge(%{started_at: System.monotonic_time(), failure: nil, task: nil, asked: false})
   end
+
+  @doc "Record that a request's handler asked the client something."
+  def put_asked(%Request{call: %{}} = request), do: put_in(request.call.asked, true)
 
   @doc "Record the task a request is about, which its response may leave out."
   def put_task(%Session{request: %Request{call: %{}}} = session, %Tasks{} = task),
@@ -98,9 +101,10 @@ defmodule Phantom.Telemetry do
   # What a handler raises can hold the parameters of a resource's URI, or the
   # client's answer to an elicitation. The arguments in a stacktrace can also hold
   # the whole session.
-  defp failure_metadata(%{call: %{failure: {kind, reason, stacktrace}}, params: params}, uri) do
+  defp failure_metadata(%{call: %{failure: {kind, reason, stacktrace}} = call} = request, uri) do
     {redacted, stacktrace} = JSONSchema.redact_failure(kind, reason, stacktrace)
-    redact? = params["uri"] != uri or is_map_key(params, "inputResponses")
+    params = request.params
+    redact? = call.asked or params["uri"] != uri or is_map_key(params, "inputResponses")
 
     %{kind: kind, reason: if(redact?, do: redacted, else: reason), stacktrace: stacktrace}
   end

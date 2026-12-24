@@ -37,6 +37,7 @@ defmodule Phantom.FinishedEventTest.Router do
   tool :ask, description: "Waits for a form"
   tool :ask_briefly, description: "Waits for a form, but not for long"
   tool :ask_badly, description: "Waits for a form, and raises with the answer"
+  tool :reenter_badly, description: "Asks, and raises with the answer when it runs again"
   tool :mismatch, description: "Has no clause for its arguments"
   tool :ask_url, description: "Waits for a URL"
   tool :reenter, description: "Asks, and runs again with the answer"
@@ -93,6 +94,11 @@ defmodule Phantom.FinishedEventTest.Router do
     {:ok, answer} = Session.elicit(session, @form, await: true)
     raise "can't use #{inspect(answer)}"
   end
+
+  def reenter_badly(params, %Session{state: :asked}), do: raise("can't use #{inspect(params)}")
+
+  def reenter_badly(_params, session),
+    do: {:noreply, Session.elicit(session, @form, state: :asked)}
 
   def mismatch(%{"never" => "sent"}, session), do: {:reply, Tool.text("ok"), session}
 
@@ -797,6 +803,27 @@ defmodule Phantom.FinishedEventTest do
       answer_elicitation(session_id, elicitation_id, %{"result" => %{"action" => "accept"}})
       refute_receive {@resolved, ^ref, _, %{elicitation_id: ^elicitation_id}}
       assert %{outcome: :ok} = finished(ref, id)
+    end
+
+    test "an exception after the answer doesn't hold it", %{ref: ref, id: id} do
+      session_id = initialize(id)
+
+      capture_log(fn ->
+        for name <- ["ask_badly", "reenter_badly"] do
+          id = "#{name} #{id}"
+          post(id, "tools/call", tool(name), session_id: session_id)
+          %{elicitation_id: elicitation_id} = requested(ref, id)
+
+          answer_elicitation(session_id, elicitation_id, %{
+            "result" => %{"action" => "accept", "content" => %{"color" => "answer_s3cret"}}
+          })
+
+          event = finished(ref, id)
+          assert %{outcome: :exception, reason: %RuntimeError{}} = event
+          refute all(event) =~ "s3cret"
+          refute Exception.message(event.reason) =~ "can't use"
+        end
+      end)
     end
 
     test "reports only the host of a URL", %{ref: ref, id: id} do

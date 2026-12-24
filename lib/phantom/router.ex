@@ -95,8 +95,8 @@ defmodule Phantom.Router do
   `:name` and the `"uri"` of `:params`, because the parameters in a URI can't be
   declared with `redact: true`. For a URI that matches no template, only the
   scheme is kept, such as `myapp://`. The message in `:reason` is masked when
-  reading a resource with parameters raises, or a request that answers an
-  elicitation does.
+  reading a resource with parameters raises, or a handler that asked the client
+  something does.
 
   A notification, a cancelled request, and a `subscriptions/listen` have no
   response, so they have no event.

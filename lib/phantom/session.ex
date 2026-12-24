@@ -785,6 +785,11 @@ defmodule Phantom.Session do
       |> Map.update(:pending_elicit_ids, %{request.id => ref}, &Map.put(&1, request.id, ref))
       |> state.stream_fun.(request.id, "message", Request.to_json(request))
 
+    state =
+      if is_map_key(state.session.requests, tool_call_id),
+        do: update_in(state.session.requests[tool_call_id], &Telemetry.put_asked/1),
+        else: state
+
     Telemetry.elicitation_requested(telemetry, request.id)
     # The caller says how it ends, as only it knows when it stops waiting.
     send(pid, {:phantom_elicitation_requested, telemetry.ref, request.id})
