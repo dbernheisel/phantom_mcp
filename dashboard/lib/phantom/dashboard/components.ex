@@ -5,7 +5,7 @@ defmodule Phantom.Dashboard.Components do
 
   @doc """
   The dashboard's pages, by group. On a narrow screen they're a picker, which
-  sends the LiveView `open_page` with the `page` picked: its path.
+  sends the LiveView `runtime_open_page` with the `page` picked: its path.
   """
   attr :pages, :list,
     required: true,
@@ -16,11 +16,13 @@ defmodule Phantom.Dashboard.Components do
   attr :base_path, :string, required: true
   attr :node, :string, default: nil, doc: "the node picked, for the pages' links to keep"
 
+  attr :hosted, :boolean, default: false, doc: "whether the page shown is a LiveDashboard page"
+
   def sidebar(assigns) do
     ~H"""
     <nav class="sidebar" aria-label="Runtime pages">
       <b><span aria-hidden="true">👻</span> Runtime Dashboard</b>
-      <form id="page-picker" phx-change="open_page">
+      <form id="page-picker" phx-change="runtime_open_page">
         <label>
           Page
           <select name="page">
@@ -39,7 +41,13 @@ defmodule Phantom.Dashboard.Components do
         <h2>{group}</h2>
         <ul>
           <li :for={page <- pages}>
-            <.sidebar_page page={page} current={@current} base_path={@base_path} node={@node} />
+            <.sidebar_page
+              page={page}
+              current={@current}
+              base_path={@base_path}
+              node={@node}
+              hosted={@hosted}
+            />
           </li>
         </ul>
       </section>
@@ -53,23 +61,43 @@ defmodule Phantom.Dashboard.Components do
     <div id={"unavailable-#{@page.path}"} popover>
       <b>{@page.title} isn't available</b>
       <p>{@page.unavailable}</p>
+      <p :if={@page[:more_info_url]}><a href={@page.more_info_url}>More about it</a></p>
     </div>
     """
   end
 
   defp sidebar_page(assigns) do
     ~H"""
-    <.link patch={page_path(@base_path, @page, @node)} aria-current={@page.path == @current && "page"}>
-      {@page.title}
-    </.link>
+    <.link {opening(assigns)} aria-current={@page.path == @current && "page"}>{@page.title}</.link>
     """
+  end
+
+  # The dashboard's pages and LiveDashboard's have a script each, so going from
+  # one to the other loads the page anew.
+  defp opening(%{page: page, hosted: hosted?} = assigns) do
+    to = page_path(assigns.base_path, page, assigns.node)
+
+    case {hosted?, is_map_key(page, :hosted)} do
+      {false, false} -> [patch: to]
+      {true, true} -> [navigate: to]
+      _another_kind -> [href: to]
+    end
   end
 
   @doc """
   Where a page is, for the node picked. Without one, for the node that serves
   it. On Processes, it can have the process opened too.
   """
-  def page_path(base_path, page, node, process \\ nil) do
+  def page_path(base_path, page, node, process \\ nil)
+
+  # Where PageBuilder's own links lead. Only one node can be picked there.
+  def page_path(base_path, %{hosted: path}, node, _process) do
+    if node in [nil, "all", to_string(node())],
+      do: "#{base_path}/pages/#{path}",
+      else: "#{base_path}/pages/#{URI.encode_www_form(node)}/#{path}"
+  end
+
+  def page_path(base_path, page, node, process) do
     query = for {_key, "" <> _} = kept <- [node: node, process: process], do: kept
     path = "#{base_path}/#{page.path}"
     if query == [], do: path, else: "#{path}?#{URI.encode_query(query)}"
@@ -90,6 +118,7 @@ defmodule Phantom.Dashboard.Components do
   attr :myself, :any, required: true
   attr :result, Phoenix.LiveView.AsyncResult, required: true, doc: "as `Page.read/5` assigns it"
   attr :picker, :boolean, default: true, doc: "whether it has a node picker"
+  attr :verb, :string, default: "read", doc: "what Refresh did, with when"
 
   slot :meta, doc: "what was read, in a few words"
   slot :controls
@@ -103,29 +132,18 @@ defmodule Phantom.Dashboard.Components do
         <p class="meta">
           <%= if @result.ok? do %>
             {render_slot(@meta, @result.result)}
-            <span>read at {Calendar.strftime(@result.result.read_at, "%H:%M:%S")} UTC</span>
+            <span>{@verb} at {Calendar.strftime(@result.result.read_at, "%H:%M:%S")} UTC</span>
           <% end %>
         </p>
         {render_slot(@controls)}
-        <form
+        <.node_picker
           :if={@picker}
           id={"#{@id}-nodes"}
-          phx-change="select_node"
-          phx-target={@picker_target}
-        >
-          <label>
-            Node
-            <select name="node">
-              <option
-                :for={name <- node_names(@nodes, @selected)}
-                value={name}
-                selected={name == @selected}
-              >
-                {node_label(name)}
-              </option>
-            </select>
-          </label>
-        </form>
+          nodes={node_names(@nodes, @selected) ++ ["all"]}
+          selected={@selected}
+          event="select_node"
+          target={@picker_target}
+        />
         <button type="button" phx-click={!@result.loading && "refresh"} phx-target={@myself}>
           {if @result.ok? && @result.loading, do: "Refreshing…", else: "Refresh"}
         </button>
@@ -144,6 +162,28 @@ defmodule Phantom.Dashboard.Components do
         {render_slot(@inner_block, @result.result)}
       <% end %>
     </div>
+    """
+  end
+
+  @doc "The picker in a page's header, which sends `event` with the `node` picked."
+  attr :id, :string, required: true
+  attr :nodes, :list, required: true
+  attr :selected, :string, required: true
+  attr :event, :string, required: true
+  attr :target, :any, default: nil
+
+  def node_picker(assigns) do
+    ~H"""
+    <form id={@id} phx-change={@event} phx-target={@target}>
+      <label>
+        Node
+        <select name="node">
+          <option :for={name <- @nodes} value={name} selected={name == @selected}>
+            {node_label(name)}
+          </option>
+        </select>
+      </label>
+    </form>
     """
   end
 
@@ -166,7 +206,7 @@ defmodule Phantom.Dashboard.Components do
   defp asked(_result, _nodes, _name), do: 1
 
   # The node picked stays in the list after it disconnects.
-  defp node_names(nodes, selected), do: Enum.uniq((nodes ++ [selected]) -- ["all"]) ++ ["all"]
+  defp node_names(nodes, selected), do: Enum.uniq(nodes ++ [selected]) -- ["all"]
 
   defp node_label("all"), do: "All nodes"
   defp node_label(name), do: if(name == to_string(node()), do: "#{name} (this node)", else: name)
@@ -288,8 +328,15 @@ defmodule Phantom.Dashboard.Components do
 
       iex> Enum.map([340, 1_000, 319_600, 999_600, 1_940_000], &Phantom.Dashboard.Components.format_microseconds/1)
       ["340 µs", "1 ms", "320 ms", "1.0 s", "1.9 s"]
+
+      iex> Enum.map([7.4, 4_541], &Phantom.Dashboard.Components.format_microseconds/1)
+      ["7 µs", "4.5 ms"]
   """
-  def format_microseconds(us) when us < 1_000, do: "#{us} µs"
+  def format_microseconds(us) when us < 1_000, do: "#{round(us)} µs"
+
+  def format_microseconds(us) when us < 9_950,
+    do: "#{String.trim_trailing(one_decimal(us / 1_000), ".0")} ms"
+
   def format_microseconds(us) when us < 999_500, do: "#{round(us / 1_000)} ms"
   def format_microseconds(us), do: "#{one_decimal(us / 1_000_000)} s"
 

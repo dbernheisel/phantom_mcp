@@ -3,10 +3,22 @@ defmodule Phantom.DashboardTest.Router do
 
   import Phantom.Dashboard.Router
   import Phoenix.Controller
+  import Phoenix.LiveDashboard.Router
   import Plug.Conn
 
   # LiveViewTest waits for what a page still measures when its test ends.
   @quick [max_window_ms: 20]
+
+  # As in LiveDashboard's own option.
+  @additional_pages [
+    sample: {Phantom.DashboardTest.HostedPage, title: "Sample"},
+    plain: {Phantom.DashboardTest.DisabledPage, {:ok, "Plain"}},
+    off: {Phantom.DashboardTest.DisabledPage, {:disabled, "Off"}},
+    unset:
+      {Phantom.DashboardTest.DisabledPage, {:disabled, "Unset", "https://example.com/setup"}},
+    skipped: {Phantom.DashboardTest.DisabledPage, :skip},
+    ets: Phoenix.LiveDashboard.EtsPage
+  ]
 
   pipeline :browser do
     plug :accepts, ["html"]
@@ -37,6 +49,13 @@ defmodule Phantom.DashboardTest.Router do
     runtime_dashboard "/hurried",
       live_session_name: :hurried_runtime_dashboard,
       runtime_opts: [timeout: 1_000] ++ @quick
+
+    live_dashboard "/dashboard"
+
+    runtime_dashboard "/hosting",
+      live_session_name: :hosting_runtime_dashboard,
+      runtime_opts: [timeout: 1_000, metrics: Phantom.DashboardTest.Metrics] ++ @quick,
+      additional_pages: @additional_pages
   end
 
   scope "/orgs/:org" do
@@ -46,6 +65,10 @@ defmodule Phantom.DashboardTest.Router do
       live_session_name: :org_runtime_dashboard,
       live_socket_path: "/other/live",
       runtime_opts: @quick
+
+    runtime_dashboard "/hosting",
+      live_session_name: :org_hosting_runtime_dashboard,
+      additional_pages: @additional_pages
   end
 
   scope "/teams/:page/:hash" do
@@ -66,6 +89,12 @@ defmodule Phantom.DashboardTest.Router do
     runtime_dashboard "/each",
       live_session_name: :each_nonce_runtime_dashboard,
       csp_nonce_assign_key: %{style: :style_nonce, script: :script_nonce}
+
+    runtime_dashboard "/hosting",
+      live_session_name: :nonce_hosting_runtime_dashboard,
+      csp_nonce_assign_key: %{style: :style_nonce, script: :script_nonce},
+      on_mount: Phantom.DashboardTest.CustomHooks,
+      additional_pages: @additional_pages
   end
 
   scope "/staff" do
@@ -74,6 +103,7 @@ defmodule Phantom.DashboardTest.Router do
     runtime_dashboard "/runtime",
       live_session_name: :staff_runtime_dashboard,
       on_mount: Phantom.DashboardTest.StaffAuth,
+      additional_pages: @additional_pages,
       runtime_opts: @quick
   end
 

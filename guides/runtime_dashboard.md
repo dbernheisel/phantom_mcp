@@ -92,6 +92,10 @@ shows.
 | ETS | The ETS tables that take the most memory, with their owners, never what's in them |
 | Ports | Ports and sockets, with their addresses and how many bytes wait to be sent |
 | Errors | The errors logged, grouped by who failed, where and why |
+| Telemetry | How often requests, LiveView callbacks, channel messages, queries, jobs and HTTP calls ran over 5 seconds, how many failed and how long they took |
+| Call latency | How long one GenServer's messages wait and take to handle, how busy it is, and who's blocked on it, when you ask |
+| Metrics | Your application's own `Telemetry.Metrics`, measured for 10 seconds |
+| Trace | The calls to a module's functions, who sends messages to a process, or what a process starts, links to and how it exits, when you ask |
 | Phoenix | Channels and LiveViews with how many processes run each, and the endpoints |
 | DB pool | Each database connection pool: its size, the connections checked out, and who waits for one |
 | DB stats | One of the statistics your database keeps at a time, such as cache hits, index use, table sizes or locks |
@@ -112,6 +116,8 @@ add when picked:
   end
   ```
 
+- **Metrics** needs the module that lists yours. See
+  [Telemetry and metrics](#telemetry-and-metrics).
 - **DB pool** needs `DBConnection`, which `ecto_sql` brings.
 - **DB stats** needs `ecto_psql_extras`, `ecto_mysql_extras` or
   `ecto_sqlite3_extras`, whichever is for your database.
@@ -177,6 +183,48 @@ with a number in place of the children where a supervisor has more than 10. The
 dashboard serves the script that draws them, [Pele](https://pele.run),
 itself, and loads it with the first map you open.
 
+## Telemetry and metrics
+
+Telemetry and Metrics listen while they load, so each takes as long as it
+listens for: 5 and 10 seconds, or less with `:max_window_ms` in `:runtime_opts`.
+A node listens for one reader of each at a time, and tells a second one so.
+
+Metrics takes the list that you give LiveDashboard or a reporter. Name its
+module, whose `metrics/0` it calls, or `{module, function}`:
+
+```elixir
+runtime_dashboard "/runtime",
+  runtime_opts: [metrics: MyAppWeb.Telemetry]
+```
+
+Each metric shows the values of its kind: a sum, a last value, or a mean and
+p95. If your application keeps their history for LiveDashboard, pass the same
+`:metrics_history` to have it summed up too.
+
+Metrics shows your tags as they are. When one can hold something sensitive,
+such as an email address, leave it out of the metric or mask it in
+`:tag_values`.
+
+## Call latency and Trace
+
+These two trace a running node, which costs it some work, so nothing starts
+until you pick the page's button. Opening the page, **Refresh** and picking a
+node only check whether a trace is running. A trace takes 5 seconds, or less
+with `:max_window_ms`, and stops early after `:max_events` events. A node runs
+one at a time, whoever starts it, an agent's `runtime_trace` included.
+
+- **Call latency** takes a GenServer, by its registered name or pid. It times
+  each kind of message: how long it waited in the mailbox and how long the
+  callback took.
+- **Trace** takes a module, to count and time the calls to each of its
+  functions, or a process.
+
+With all nodes picked, each traces on its own. A pid means something on its own
+node only, so pick that node, or use a name.
+
+Neither shows a message, an argument or a state: of a message you see its kind,
+such as `call :charge`.
+
 ## Database and Oban
 
 Each time DB stats reads, it takes one connection of your repo's pool for a
@@ -209,6 +257,41 @@ process has a column for each. The dashboard keeps the node picked from page to
 page, in the address. A node that doesn't answer in time is named on the page,
 beside what the others returned. A node must run `phantom_mcp` to be read, and
 `phantom_mcp_dashboard` too for Calls.
+
+## LiveDashboard pages
+
+A page made for [LiveDashboard](https://hexdocs.pm/phoenix_live_dashboard), a
+module that uses `Phoenix.LiveDashboard.PageBuilder`, can sit beside the
+dashboard's own. List it as you do for `live_dashboard`:
+
+```elixir
+runtime_dashboard "/runtime",
+  additional_pages: [checkouts: MyAppWeb.CheckoutsPage]
+```
+
+Your application must depend on `phoenix_live_dashboard`, 0.8.5 or later,
+though its router doesn't have to mount it:
+
+```elixir
+{:phoenix_live_dashboard, "~> 0.8.5"}
+```
+
+The page runs as it does in LiveDashboard and keeps its look, which is for light
+screens only. A few things differ:
+
+- It refreshes only when you pick **Refresh**.
+- `allow_destructive_actions` is always false, so LiveDashboard's own details of
+  a process never offer to kill it. The rest is up to the page: the dashboard
+  can't keep one that changes something from doing so.
+- It shows one node at a time. As LiveDashboard does, it loads LiveDashboard's
+  `Phoenix.LiveDashboard.SystemInfo` module on a node that doesn't have it.
+- Hooks that the page adds to LiveDashboard's JavaScript work, registered from
+  the `:on_mount` of `runtime_dashboard`.
+
+The page's options and what its `init/1` returns are kept in the page's signed
+session, which its viewer can decode, so never put a secret in them.
+LiveDashboard's stylesheet has its font and icons inside it, so a content
+security policy must allow `data:` in `font-src` and `img-src` to show them.
 
 ## Options for reading
 
@@ -286,6 +369,8 @@ The pages are `Phantom.Dashboard.Calls`, `Phantom.Dashboard.Overview`,
 `Phantom.Dashboard.System`, `Phantom.Dashboard.OS`, `Phantom.Dashboard.Processes`,
 `Phantom.Dashboard.Supervisors`, `Phantom.Dashboard.ETS`,
 `Phantom.Dashboard.Ports`, `Phantom.Dashboard.Errors`,
+`Phantom.Dashboard.Telemetry`, `Phantom.Dashboard.CallLatency`,
+`Phantom.Dashboard.Metrics`, `Phantom.Dashboard.Trace`,
 `Phantom.Dashboard.Phoenix`, `Phantom.Dashboard.DBPool`,
 `Phantom.Dashboard.DBStats` and `Phantom.Dashboard.Oban`. Each takes
 `runtime_opts` too.

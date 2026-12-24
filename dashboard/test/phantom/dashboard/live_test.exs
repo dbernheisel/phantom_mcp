@@ -52,6 +52,10 @@ defmodule Phantom.Dashboard.LiveTest do
           ets: "ETS",
           ports: "Ports",
           errors: "Errors",
+          telemetry: "Telemetry",
+          "call-latency": "Call latency",
+          metrics: "Metrics",
+          trace: "Trace",
           phoenix: "Phoenix",
           "db-pool": "DB pool",
           "db-stats": "DB stats",
@@ -64,7 +68,9 @@ defmodule Phantom.Dashboard.LiveTest do
   end
 
   test "only the pages with a map say where the script is that draws one" do
-    for path <- ~w[calls overview system os ets ports errors phoenix db-pool db-stats oban] do
+    for path <-
+          ~w[calls overview system os ets ports errors telemetry call-latency metrics trace
+             phoenix db-pool db-stats oban] do
       refute has_element?(open("/runtime/#{path}"), "[data-script]")
     end
 

@@ -42,6 +42,11 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  height: auto;
+}
+
 body {
   margin: 0;
   background: var(--panel);
@@ -113,7 +118,7 @@ code {
   list-style: none;
 }
 
-.sidebar a,
+.sidebar li > a,
 .sidebar button {
   display: block;
   width: 100%;
@@ -132,7 +137,7 @@ code {
   color: var(--mute);
 }
 
-.sidebar :is(a, button):hover,
+.sidebar :is(li > a, button):hover,
 .sidebar a[aria-current] {
   background: var(--sel);
 }
@@ -166,6 +171,10 @@ code {
   margin: 4px 0 0;
 }
 
+.sidebar [popover] a {
+  color: var(--accent);
+}
+
 .dashboard > main {
   min-width: 0;
   max-width: 1060px;
@@ -178,11 +187,15 @@ code {
   align-items: center;
   gap: 6px 14px;
   margin-bottom: 18px;
+  background: none;
 }
 
 .page h1 {
   margin: 0;
+  color: inherit;
   font-size: 1.125rem;
+  font-weight: 700;
+  text-shadow: none;
 }
 
 .page .meta {
@@ -535,6 +548,56 @@ code {
   margin-top: 8px;
 }
 
+/* What to trace. Nothing starts until its button is picked. */
+.page .start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px 14px;
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--side);
+}
+
+.page .start label {
+  max-width: 100%;
+}
+
+.page .start :is(input, select) {
+  display: block;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.page .start input {
+  width: 260px;
+}
+
+.page .start button {
+  padding: 5px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--panel);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.page .start button:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
 /* One process, with a column for each node. */
 .page .matrix :is(th, td) {
   padding-left: 10px;
@@ -682,6 +745,32 @@ code {
   clip-path: inset(50%);
 }
 
+/* A page made for LiveDashboard keeps LiveDashboard's look, which is for light
+   screens only. Its stylesheet is in the layer `livedashboard`, so the rules
+   above win over it. In the page, those for bare elements give way again. */
+.hosted {
+  color-scheme: light;
+  padding: 16px;
+  border-radius: 8px;
+  background: #ebeff6;
+  color: #555b68;
+  font-family: LiveDashboardFont, system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+:where(.hosted) :is(select, label, input, code),
+.hosted :focus-visible {
+  all: revert-layer;
+}
+
+/* An earlier layer's !important wins over LiveDashboard's. */
+@layer before-livedashboard {
+  body {
+    min-width: 0 !important;
+  }
+}
+
 @media (max-width: 720px) {
   /* What a row opens to stays in view while its table scrolls. */
   .page .detail {
@@ -707,7 +796,7 @@ code {
 
   /* The picker opens the pages. An unavailable one keeps its button, to say why. */
   .sidebar h2,
-  .sidebar li:has(a) {
+  .sidebar li:has(> a) {
     display: none;
   }
 
