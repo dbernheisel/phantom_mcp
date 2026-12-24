@@ -286,6 +286,12 @@ code {
   overflow-wrap: anywhere;
 }
 
+.page .trend {
+  display: block;
+  margin-top: 2px;
+  fill: var(--accent);
+}
+
 /* Lumis's classes: l-keyword, l-keyword-operator and so on. */
 .page .sql {
   white-space: pre-wrap;

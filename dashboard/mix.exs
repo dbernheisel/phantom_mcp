@@ -34,6 +34,7 @@ defmodule Phantom.Dashboard.MixProject do
       {:ex_doc, "~> 0.31", only: :dev, runtime: false},
       {:lazy_html, "~> 0.1", only: :test},
       {:oban, "~> 2.20", only: :test},
+      {:oban_met, "~> 1.0", only: :test},
       {:ecto_sqlite3, "~> 0.22", only: :test},
       {:ecto_psql_extras, "~> 0.8", only: :test},
       {:ecto_sqlite3_extras, "~> 1.2", only: :test}

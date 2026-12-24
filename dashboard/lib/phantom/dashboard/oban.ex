@@ -1,7 +1,10 @@
 defmodule Phantom.Dashboard.Oban do
   @moduledoc """
   The dashboard's Oban page: each queue with how many of its jobs are
-  available, executing and retryable. It never shows a job's args.
+  available, executing and retryable, how much of its limit it uses, and how
+  long its oldest job has waited. With [Oban Met](https://hexdocs.pm/oban_met)
+  also its last ten minutes: the jobs available, how many finished and failed,
+  and how long they ran and waited. It never shows a job's args.
 
   Show it in a LiveView of your own with only an `id`. That LiveView decides
   who may see it:
@@ -22,6 +25,8 @@ defmodule Phantom.Dashboard.Oban do
   @doc false
   # Whether this node can show the page. Another node may differ.
   def available?, do: Code.ensure_loaded?(Oban)
+
+  defp met_available?, do: Code.ensure_loaded?(Oban.Met)
 
   @doc false
   def how_to_add do
@@ -108,6 +113,15 @@ defmodule Phantom.Dashboard.Oban do
                 <th class="num">Available</th>
                 <th class="num">Executing</th>
                 <th class="num">Retryable</th>
+                <th class="num">Limit used</th>
+                <th class="num">Oldest wait</th>
+                <%= if met?(queues) do %>
+                  <th>Available, 10 min</th>
+                  <th class="num">Finished/min</th>
+                  <th class="num">Failed/min</th>
+                  <th class="num">Run p95</th>
+                  <th class="num">Wait p95</th>
+                <% end %>
               </tr>
             </thead>
             <tbody>
@@ -119,10 +133,30 @@ defmodule Phantom.Dashboard.Oban do
                 <td class="num">
                   <span class={queue.retryable not in [nil, 0] && "warn"}>{jobs(queue.retryable)}</span>
                 </td>
+                <td class="num">
+                  {limit_used(queue)}
+                  <span :if={queue.paused_count > 0} class="warn">{paused(queue)}</span>
+                </td>
+                <td class="num">{age(queue.oldest_available_s)}</td>
+                <%= if met?(queues) do %>
+                  <td><.trend counts={queue.available_by_minute} /></td>
+                  <td class="num">{queue.finished_per_min || "–"}</td>
+                  <td class="num">
+                    <span class={queue.failed_per_min not in [nil, 0.0] && "warn"}>
+                      {queue.failed_per_min || "–"}
+                    </span>
+                  </td>
+                  <td class="num">{duration(queue.run_p95_ms)}</td>
+                  <td class="num">{duration(queue.wait_p95_ms)}</td>
+                <% end %>
               </tr>
             </tbody>
           </table>
         </div>
+        <p :if={queues.rows != [] and not met?(queues) and not met_available?()} class="mute">
+          Add :oban_met to the deps in mix.exs to see each queue's last ten minutes: how many
+          jobs finish and fail, and how long they run and wait.
+        </p>
       </.page>
     </div>
     """
@@ -131,4 +165,51 @@ defmodule Phantom.Dashboard.Oban do
   # A queue with a producer is listed even when its jobs couldn't be counted.
   defp jobs(nil), do: "not read"
   defp jobs(count), do: format_number(count)
+
+  # Whether any node's queues came from Oban Met.
+  defp met?(queues), do: Enum.any?(queues.rows, & &1.available_by_minute)
+
+  defp limit_used(%{producer_count: 0}), do: "none"
+  defp limit_used(%{limit: nil}), do: "no answer"
+  defp limit_used(queue), do: "#{format_number(queue.running)} of #{format_number(queue.limit)}"
+
+  defp paused(%{paused_count: count, producer_count: count}), do: "paused"
+  defp paused(queue), do: "#{queue.paused_count} of #{queue.producer_count} paused"
+
+  defp age(nil), do: "–"
+  defp age(seconds) when seconds < 120, do: "#{seconds} s"
+  defp age(seconds) when seconds < 7_200, do: "#{div(seconds, 60)} min"
+  defp age(seconds) when seconds < 172_800, do: "#{div(seconds, 3_600)} h"
+  defp age(seconds), do: "#{div(seconds, 86_400)} days"
+
+  defp duration(nil), do: "–"
+  defp duration(ms), do: format_duration(ms)
+
+  attr :counts, :list, required: true, doc: "a count for each minute, nil where there's none"
+
+  # Each queue on a scale of its own: its shape matters here, and the title has
+  # the numbers.
+  defp trend(%{counts: nil} = assigns), do: ~H"–"
+
+  defp trend(assigns) do
+    most = assigns.counts |> Enum.map(&(&1 || 0)) |> Enum.max() |> max(1)
+
+    bars =
+      for {count, minute} <- Enum.with_index(assigns.counts), count do
+        height = max(round(count / most * 16), 1)
+        %{x: minute * 7, y: 16 - height, height: height}
+      end
+
+    assigns = assign(assigns, :bars, bars)
+
+    ~H"""
+    <svg class="trend" width="69" height="16" role="img">
+      <title>
+        {"Available in each of the last ten minutes: " <>
+          Enum.map_join(@counts, ", ", &(&1 || "no count"))}
+      </title>
+      <rect :for={bar <- @bars} x={bar.x} y={bar.y} width="6" height={bar.height} />
+    </svg>
+    """
+  end
 end

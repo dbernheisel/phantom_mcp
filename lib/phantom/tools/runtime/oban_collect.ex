@@ -275,13 +275,14 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
       nil ->
         query_counts(conf, opts)
 
-      {queues, trend} ->
+      {queues, trend, activity} ->
         {oldest, notes} = oldest_available(conf, queues, opts)
 
         %{
           queues: queues,
           oldest: oldest,
           trend: trend,
+          activity: activity,
           notes: ["Counts on #{node()} come from Oban Met." | notes],
           errors: [],
           capped?: false
@@ -300,7 +301,10 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
             queues -> put_count(queues, queue, state, count)
           end
 
-        {queues, met_trend(conf)}
+        # `:since` is exclusive, and the newest count can be this second's.
+        since = System.system_time(:second) + 1
+        {trend, minutes} = met_trend(conf, since)
+        {queues, trend, met_activity(conf, since, minutes)}
       end
     end)
   end
@@ -311,12 +315,16 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
     do: Oban.Met.latest(conf.name, :full_count, group: "queue", filters: filters)
 
   # The most jobs available in each of the last minutes, oldest first. nil for
-  # a minute Met recorded nothing in, such as before it started.
-  defp met_trend(conf) do
-    # `:since` is exclusive, and the newest count can be this second's.
-    since = System.system_time(:second) + 1
+  # a minute Met recorded nothing in, such as before it started. And how many
+  # minutes it recorded.
+  defp met_trend(conf, since) do
     opts = [by: 60, lookback: @trend_minutes * 60, operation: :max, since: since]
-    recorded = for {minute, _, _} <- Oban.Met.timeslice(conf.name, :full_count, opts), do: minute
+
+    recorded =
+      for {minute, _, _} <- Oban.Met.timeslice(conf.name, :full_count, opts),
+          minute in 0..(@trend_minutes - 1),
+          do: minute
+
     available = [group: "queue", filters: [state: "available"]] ++ opts
 
     counts =
@@ -324,10 +332,56 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
           into: %{},
           do: {{queue, minute}, count}
 
-    fn queue ->
+    trend = fn queue ->
       for minute <- (@trend_minutes - 1)..0//-1,
           do: if(minute in recorded, do: Map.get(counts, {queue, minute}, 0))
     end
+
+    {trend, length(recorded)}
+  end
+
+  # What each queue's jobs did in those minutes. A job counts each time it ran.
+  defp met_activity(conf, since, minutes) do
+    finished = met_summary(conf, since, :exec_count, :sum)
+    failed = met_summary(conf, since, :exec_count, :sum, state: ~w[retryable discarded])
+    run = met_summary(conf, since, :exec_time, {:pct, 0.95})
+    wait = met_summary(conf, since, :wait_time, {:pct, 0.95})
+
+    fn queue ->
+      %{
+        finished_per_min: per_minute(finished[queue], minutes),
+        failed_per_min: per_minute(failed[queue], minutes),
+        run_p95_ms: met_ms(run[queue]),
+        wait_p95_ms: met_ms(wait[queue])
+      }
+    end
+  end
+
+  # All those minutes are one slice, the first.
+  defp met_summary(conf, since, series, operation, filters \\ []) do
+    seconds = @trend_minutes * 60
+
+    opts = [
+      by: seconds,
+      lookback: seconds,
+      since: since,
+      group: "queue",
+      operation: operation,
+      filters: filters
+    ]
+
+    for {0, value, queue} <- Oban.Met.timeslice(conf.name, series, opts),
+        into: %{},
+        do: {queue, value}
+  end
+
+  defp per_minute(count, minutes), do: Float.round((count || 0) / max(minutes, 1), 1)
+
+  defp met_ms(nil), do: nil
+
+  defp met_ms(time) do
+    unit = Application.get_env(:oban_met, :sketch_time_unit, :native)
+    time |> round() |> System.convert_time_unit(unit, :millisecond)
   end
 
   # Met doesn't know how long jobs have waited.
@@ -373,13 +427,22 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
           queues: queues,
           oldest: oldest(conf, available),
           trend: nil,
+          activity: nil,
           notes: [note | capped],
           errors: [],
           capped?: capped != []
         }
 
       {:error, message} ->
-        %{queues: nil, oldest: %{}, trend: nil, notes: [], errors: [message], capped?: false}
+        %{
+          queues: nil,
+          oldest: %{},
+          trend: nil,
+          activity: nil,
+          notes: [],
+          errors: [message],
+          capped?: false
+        }
     end
   end
 
@@ -409,6 +472,8 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
   defp put_count(queues, queue, state, count),
     do: Map.update(queues, queue, %{state => count}, &Map.put(&1, state, count))
 
+  @no_activity %{finished_per_min: nil, failed_per_min: nil, run_p95_ms: nil, wait_p95_ms: nil}
+
   defp queue_row(queue, counts, producers, now) do
     states = counts.queues && Map.get(counts.queues, queue, %{})
     count = fn state -> states && Map.get(states, state, 0) end
@@ -424,9 +489,21 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
       discarded: count.("discarded"),
       oldest_available_s: age(oldest, now),
       available_by_minute: counts.trend && counts.trend.(queue),
+      running: add_up(producers, &(&1.running && length(&1.running))),
+      limit: add_up(producers, & &1.limit),
       producer_count: length(producers),
+      paused_count: Enum.count(producers, & &1.paused),
       producers: producers |> Enum.take(@producers_shown) |> Enum.map(&producer_row/1)
     }
+    |> Map.merge(if counts.activity, do: counts.activity.(queue), else: @no_activity)
+  end
+
+  # nil when none of them said, such as a producer that doesn't answer.
+  defp add_up(producers, number) do
+    case for producer <- producers, n = number.(producer), do: n do
+      [] -> nil
+      numbers -> Enum.sum(numbers)
+    end
   end
 
   ## Unique jobs

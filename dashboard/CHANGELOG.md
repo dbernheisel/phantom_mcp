@@ -30,4 +30,6 @@
   application doesn't have is dimmed in the sidebar and says what to add. DB
   stats leaves out the SQL of statements unless `:runtime_opts` has
   `sql_text: true`, and highlights it in an application that has
-  [Lumis](https://lumis.sh).
+  [Lumis](https://lumis.sh). Oban shows each queue's throughput, failures, and
+  run and wait times in an application that has
+  [Oban Met](https://hexdocs.pm/oban_met).

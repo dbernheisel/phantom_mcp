@@ -94,7 +94,7 @@ shows.
 | Phoenix | Channels and LiveViews with how many processes run each, and the endpoints |
 | DB pool | Each database connection pool: its size, the connections checked out, and who waits for one |
 | DB stats | One of the statistics your database keeps at a time, such as cache hits, index use, table sizes or locks |
-| Oban | Each queue with its available, executing and retryable jobs, never their args |
+| Oban | Each queue with its available, executing and retryable jobs, how much of its limit it uses, and its oldest job's wait, never a job's args. With Oban Met, also its last ten minutes |
 
 A page reads when it opens, when you pick a node and when you pick **Refresh**.
 It never refreshes on its own, and its header says when it was read.
@@ -114,7 +114,9 @@ add when picked:
 - **DB pool** needs `DBConnection`, which `ecto_sql` brings.
 - **DB stats** needs `ecto_psql_extras`, `ecto_mysql_extras` or
   `ecto_sqlite3_extras`, whichever is for your database.
-- **Oban** needs `oban`.
+- **Oban** needs `oban`. Add `oban_met` too for how many jobs finish and fail
+  per minute, how long they run and wait, and the jobs available over the last
+  ten minutes.
 
 **Errors** is never dimmed, but needs a `Phantom.Tools.Runtime.ErrorBuffer` in
 your supervision tree, which keeps the latest 500 errors. Without one, the page

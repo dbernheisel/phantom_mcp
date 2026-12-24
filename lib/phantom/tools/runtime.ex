@@ -1165,7 +1165,8 @@ defmodule Phantom.Tools.Runtime do
             Oban's queues and jobs, one view at a time, to find why jobs are stuck, \
             retrying, discarded or backed up. Show queues for each queue's jobs by \
             state, how long its oldest available job has waited, and its producers \
-            (paused, limit, running). Show stuck for jobs executing longer than \
+            (paused, limit, running). With Oban Met, also how many finish and fail per \
+            minute, and their p95 run and wait times. Show stuck for jobs executing longer than \
             older_than_s, and whether a producer still runs them (holder). Show \
             retrying, discarded or scheduled for those jobs, with the exceptions they \
             failed with. Show unique for the unfinished jobs a worker's new unique \

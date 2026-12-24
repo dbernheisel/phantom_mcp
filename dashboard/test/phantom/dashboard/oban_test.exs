@@ -17,8 +17,8 @@ defmodule Phantom.Dashboard.ObanTest do
 
   @endpoint Phantom.DashboardTest.Endpoint
   @timeout to_timeout(second: 5)
-  # Bytes. A row has about 200.
-  @two_rows 500
+  # Bytes. A row has about 320.
+  @two_rows 800
 
   defp open(path \\ "/runtime/oban") do
     {:ok, view, _html} = live(build_conn(), path)
@@ -41,6 +41,34 @@ defmodule Phantom.Dashboard.ObanTest do
     |> LazyHTML.query("tbody td:first-child")
     |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
   end
+
+  defp start_met do
+    start_supervised!({Oban.Met, conf: Oban.config()})
+    eventually(fn -> Oban.Met.latest(Oban, :full_count) != %{} end)
+  end
+
+  defp eventually(fun, tries \\ 300) do
+    cond do
+      fun.() -> :ok
+      tries > 0 -> receive after: (10 -> eventually(fun, tries - 1))
+      true -> flunk("condition never held")
+    end
+  end
+
+  defp store_metric(series, value, state) do
+    labels = %{
+      "node" => "worker1",
+      "queue" => "mailers",
+      "state" => state,
+      "worker" => "MyApp.Worker"
+    }
+
+    Oban.Met.Recorder.store(Oban.Registry.via(Oban, Oban.Met.Recorder), series, value, labels,
+      time: System.system_time(:second)
+    )
+  end
+
+  defp native(ms), do: System.convert_time_unit(ms, :millisecond, :native)
 
   defp start_oban(%{tmp_dir: tmp_dir}) do
     database = Path.join(tmp_dir, "oban.db")
@@ -74,6 +102,48 @@ defmodule Phantom.Dashboard.ObanTest do
       assert has_element?(view, "tbody tr:last-child", ~r/mailers\s+0\s+0\s+3/)
       assert has_element?(view, "td .warn", "3")
       refute has_element?(view, "td .warn", "0")
+    end
+
+    test "says how much of its limit a queue uses, whether it's paused, and its oldest wait" do
+      hours_ago = DateTime.add(DateTime.utc_now(), -3, :hour)
+      [job] = insert_jobs("default", "available", 1)
+      job |> Ecto.Changeset.change(scheduled_at: hours_ago) |> ObanRepo.update!()
+
+      view = open()
+      assert has_element?(view, "tbody tr:first-child", ~r/default\s+1\s+0\s+0\s+none\s+3 h/)
+      assert has_element?(view, "tbody tr:last-child", ~r/mailers\s+0\s+0\s+0\s+0 of 1\s+paused/)
+      assert has_element?(view, "td .warn", "paused")
+    end
+
+    test "leaves out what only Oban Met knows until that runs" do
+      insert_jobs("default", "available", 1)
+      view = open()
+      refute has_element?(view, "th", "Finished/min")
+      refute has_element?(view, "svg.trend")
+      refute has_element?(view, "#oban p", "Add :oban_met")
+
+      Library.unload(:oban_met, Oban.Met)
+      assert has_element?(open(), "#oban p", "Add :oban_met to the deps in mix.exs")
+    end
+
+    test "shows each queue's throughput, failures, times and last ten minutes with Oban Met" do
+      insert_jobs("mailers", "available", 3)
+      start_met()
+
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(8), "completed")
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(2), "retryable")
+      run = Oban.Met.Values.Sketch.new([native(50)])
+      store_metric(:exec_time, run, "completed")
+      wait = Oban.Met.Values.Sketch.new([native(4_000)])
+      store_metric(:wait_time, wait, "completed")
+
+      view = open()
+      assert has_element?(view, "th", "Finished/min")
+      assert has_element?(view, "tbody tr", ~r/10\.0\s+2\.0\s+\d\d ms\s+4 s\s*$/)
+      assert has_element?(view, "td .warn", "2.0")
+      assert has_element?(view, "svg.trend title", ~r/last ten minutes: .*no count, 3$/)
+      assert has_element?(view, "svg.trend rect")
+      refute has_element?(view, "#oban p", "Add :oban_met")
     end
 
     test "names each queue's node while it shows all of them" do

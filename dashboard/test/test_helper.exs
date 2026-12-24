@@ -16,6 +16,9 @@ Application.put_env(:phantom_mcp_dashboard, PrefixedEndpoint, [url: [path: "/app
 
 Application.put_env(:ecto_sqlite3, :json_library, JSON)
 
+# Tests that need Oban Met start it.
+Application.put_env(:oban_met, :auto_start, false)
+
 Logger.configure(level: :warning)
 
 {:ok, _} =
