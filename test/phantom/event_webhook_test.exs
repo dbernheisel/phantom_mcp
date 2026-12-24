@@ -563,6 +563,18 @@ defmodule Phantom.EventWebhookTest do
       assert mode(path) == 0o600
     end
 
+    @tag :capture_log
+    test "names the folder it can't create", context do
+      GenServer.stop(DETSStore)
+      Process.flag(:trap_exit, true)
+      folder = Path.join(context.path, "folder")
+
+      assert {:error, {%File.Error{path: ^folder}, _stacktrace}} =
+               DETSStore.start_link(path: Path.join(folder, "webhooks.dets"))
+
+      start_dets_store(context.path)
+    end
+
     test "warns about a folder that others can enter, and keeps its mode", context do
       GenServer.stop(DETSStore)
       folder = Path.join(context.tmp_dir, "shared")
