@@ -107,6 +107,14 @@ defmodule Phantom.Dashboard.SessionTraceTest do
   defp words({:comment, _comment}), do: []
   defp words(text), do: String.split(text)
 
+  defp ids(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#session-trace-calls button.row")
+    |> LazyHTML.attribute("phx-value-call")
+  end
+
   defp names(rows), do: Enum.map(rows, &(&1 |> String.split() |> Enum.at(2)))
   defp rows(view), do: texts(view, "#session-trace-calls tbody tr:not(.more)")
   defp facts(view), do: texts(view, "#session-trace-session > div")
@@ -230,6 +238,30 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       for n <- 1..25, do: record(n, session_id: "another-session")
       find(view, "another-session")
       assert has_element?(view, "#session-trace header", "Last 20 of 25 calls")
+    end
+
+    test "that tie are each shown once" do
+      # Requests that share OpenTelemetry's span, and calls that nothing tells apart.
+      for n <- 1..15, do: record(0, name: "tool-#{n}")
+      for _n <- 1..15, do: record(0, name: "same")
+      for _n <- 1..15, do: record(0, name: nil, method: "tools/list", kind: :request)
+
+      view = open_id(@session)
+      latest = rows(view)
+      ids = ids(view)
+      click(view, "#session-trace button", "Show earlier calls")
+      earlier = rows(view)
+      ids = ids ++ ids(view)
+      click(view, "#session-trace button", "Show earlier calls")
+      earliest = rows(view)
+      ids = ids ++ ids(view)
+
+      assert Enum.map([latest, earlier, earliest], &length/1) == [20, 20, 5]
+      assert length(Enum.uniq(ids)) == 45
+      all = earliest ++ earlier ++ latest
+      assert Enum.count(all, &(&1 =~ " same ")) == 15
+      assert Enum.count(all, &(&1 =~ " tools/list ")) == 15
+      for n <- 1..15, do: assert(Enum.count(all, &(&1 =~ " tool-#{n} ")) == 1)
     end
 
     test "say so when the history drops the ones being shown" do
@@ -385,8 +417,55 @@ defmodule Phantom.Dashboard.SessionTraceTest do
     test "is only a trace's in a link to one" do
       record(0, session_id: @trace, trace_id: @other_trace)
       record(1, trace_id: @trace, name: "trace's")
-      assert [row] = rows(open("/runtime/session-trace?trace=#{@trace}"))
-      assert row =~ "trace's"
+
+      for id <- [@trace, "1c80319c"] do
+        view = open("/runtime/session-trace?trace=#{id}")
+        assert [row] = rows(view)
+        assert row =~ "trace's"
+        assert box(view) == ["…1c80319c"]
+        refute render(view) =~ @trace
+
+        view |> element("#session-trace-nodes") |> render_change(%{"node" => "all"})
+        assert_patch(view, "/runtime/session-trace?node=all&trace=1c80319c")
+      end
+    end
+
+    test "is shown only by its end where it's a trace's or a span's" do
+      span = "00f067aa0ba902b7"
+      for id <- [@trace, String.upcase(span)], do: record(0, session_id: id, trace_id: "another")
+      record(1, trace_id: @trace, span_id: span, parent_span_id: span)
+
+      view = open_id(@session)
+      assert [row] = rows(view)
+      assert row =~ "…1c80319c …0ba902b7"
+      open_call(view, "14:00:00.001")
+      assert [ids] = texts(view, ".more dl")
+      assert ids =~ "Trace …1c80319c sent by the client"
+      assert ids =~ "Client's span …0ba902b7 This call's span …0ba902b7"
+      refute render(view) =~ @trace
+      refute render(view) =~ span
+
+      view |> element(".seg button", "Diagram") |> render_click()
+      assert Enum.any?(source(view), &(&1 =~ "Trace #8230;1c80319c"))
+      refute render(view) =~ @trace
+    end
+
+    test "is shown only by its end when it's a live session's" do
+      id = Sessions.start(Sessions.id(60, "18ec759d"))
+      record(0, session_id: "another-session", trace_id: id)
+      view = open_id("another-session")
+      open_call(view, "14:00:00.000")
+      assert [ids] = texts(view, ".more dl")
+      assert ids =~ "Trace …18ec759d"
+      refute render(view) =~ id
+    end
+
+    test "is several traces' in a link when their IDs end the same" do
+      record(0, trace_id: "11111111" <> "0000000000000000" <> "1c80319c")
+      record(1, trace_id: @trace)
+      view = open("/runtime/session-trace?trace=1c80319c")
+      assert has_element?(view, "#session-trace", "2 traces have an ID that ends in this.")
+      assert rows(view) == []
     end
   end
 
@@ -712,13 +791,28 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       assert [_call] = rows(view)
     end
 
+    test "open a trace's calls when its ID is a session's too, without showing it" do
+      record(0, session_id: @trace, trace_id: @other_trace)
+      record(1, outcome: :tool_error, name: "trace's")
+
+      view = open("/runtime/calls")
+      click(view, "#calls-failures button.row", ":")
+      refute render(view) =~ @trace
+      click(view, ".more dd a", "…1c80319c")
+      assert_patch(view, "/runtime/session-trace?trace=1c80319c")
+      assert [row] = rows(view)
+      assert row =~ "trace's"
+      refute render(view) =~ @trace
+    end
+
     test "open a trace's calls, as a client can keep no session" do
       record(0, outcome: :tool_error, protocol_version: "2026-07-28")
       view = open("/runtime/calls")
       click(view, "#calls-failures button.row", ":")
       click(view, ".more dd a", @trace)
-      assert_patch(view, "/runtime/session-trace?trace=#{@trace}")
+      assert_patch(view, "/runtime/session-trace?trace=1c80319c")
       assert [_call] = rows(view)
+      assert box(view) == [@trace]
     end
 
     test "open the session that a question was asked in" do
@@ -797,6 +891,22 @@ defmodule Phantom.Dashboard.SessionTraceTest do
                "#session-trace",
                "These are only the calls that #{other} took. Pick all nodes to see any others."
              )
+    end
+
+    test "hides a session's ID that another has, also when only one is picked", %{other: other} do
+      start_history(other)
+      record(0)
+
+      :ok =
+        :erpc.call(other, History, :record, [
+          call(1, session_id: @trace, trace_id: @other_trace)
+        ])
+
+      view = open("/runtime/session-trace?node=#{node()}&session=18ec759d")
+      assert [_call] = rows(view)
+      open_call(view, "14:00:00.000")
+      assert has_element?(view, ".more dl", "…1c80319c")
+      refute render(view) =~ @trace
     end
 
     test "names one that doesn't answer, beside what the others have", %{other: other} do

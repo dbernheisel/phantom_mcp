@@ -418,7 +418,11 @@ received. **Show earlier calls** has the 20 before those:
 
 A client can choose a session ID that looks like a trace's. An ID that's both is taken as the
 session's, with a button for the trace. What you enter isn't in the page's address, so a reload
-asks for it again. A link from another page has a trace's ID, or the end of a session's.
+asks for it again. A link from another page has only the end of an ID.
+
+Where a trace's or a span's ID is a session's too, Calls and Session trace show only its end.
+They know the sessions that are live or in the history, on the nodes that answer within a
+second.
 
 Each request has its outcome, how long it took, the node that answered it, and the start of its
 trace ID and span ID, which find the same call in your tracing tool. Phantom makes a trace ID

@@ -987,7 +987,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       assert [%{at: at} = rejection] = History.list(kind: :auth_failure)
       assert at >= before
 
-      assert Map.delete(rejection, :at) == %{
+      assert Map.drop(rejection, [:at, :seq]) == %{
                kind: :auth_failure,
                reason: :origin_not_allowed,
                status: 403,
@@ -1258,7 +1258,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       # Every one of these still has a place, though the store hasn't caught up.
       log =
         capture_log(fn ->
-          for _call <- 1..900,
+          for _call <- 1..1_000,
               do: :telemetry.execute([:phantom, :dispatch, :stop], %{duration: 1}, event())
         end)
 
@@ -1279,7 +1279,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       sync()
       # The first was given to the store that broke.
       assert length(History.list(kind: :auth_failure)) == 99
-      assert length(History.list()) == 900
+      assert length(History.list()) == 1_000
     end
 
     test "or is slow drops the other requests long before any call" do
@@ -1293,8 +1293,9 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       assert log =~ "isn't recording some requests that aren't calls"
       assert log =~ "100 are waiting for it"
 
-      log = capture_log(fn -> for _call <- 1..900, do: stop.("tools/call") end)
+      log = capture_log(fn -> for _call <- 1..1_000, do: stop.("tools/call") end)
       refute log =~ "isn't recording"
+      assert capture_log(fn -> stop.("tools/call") end) =~ "isn't recording some calls"
 
       assert_receive {:store_waits, recorder}, @wait
       mend_store()
@@ -1302,7 +1303,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       sync()
       # The first was given to the store that broke.
       assert length(History.list(kind: :request)) == 99
-      assert length(History.list()) == 900
+      assert length(History.list()) == 1_000
     end
 
     test "neither does an event capture can't read" do

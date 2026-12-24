@@ -141,44 +141,42 @@ defmodule Phantom.Dashboard.SessionTrace do
   defp ending(ending), do: %{id: ending, scopes: [:ending]}
 
   defp end_of(nil), do: nil
-  defp end_of(%{id: id, scopes: [:ending]}), do: id
+  defp end_of(%{id: id, scopes: [scope]}) when scope in [:ending, :trace_ending], do: id
   defp end_of(%{id: id}), do: HistoryReader.end_of_id(id)
 
   defp trace_id?(id), do: id =~ ~r/\A[0-9a-fA-F]{32}\z/
 
   @doc """
-  What a link to the page has, for its address to keep: a trace's ID, or the last 8
-  characters of a session's, whose whole ID lets anyone act as that client.
+  What a link to the page has, for its address to keep: the last 8 characters of a session's
+  ID, which lets whoever has all of it act as that client, or of a trace's, which can be a
+  session's too.
 
       iex> Phantom.Dashboard.SessionTrace.linked(%{"session" => "019b4c1e-7a10-7000-8000-000018ec759d"})
       {:session, "18ec759d"}
 
       iex> Phantom.Dashboard.SessionTrace.linked(%{"trace" => "0af7651916cd43dd8448eb211c80319c"})
-      {:trace, "0af7651916cd43dd8448eb211c80319c"}
+      {:trace, "1c80319c"}
 
       iex> Phantom.Dashboard.SessionTrace.linked(%{"session" => "s1"})
       nil
   """
-  def linked(%{"trace" => id}), do: if(trace_id?(id), do: {:trace, String.downcase(id)})
-  def linked(%{"session" => id}) when byte_size(id) == 8, do: {:session, id}
-
-  def linked(%{"session" => id}),
-    do: if(ending = HistoryReader.given(HistoryReader.end_of_id(id)), do: {:session, ending})
-
+  def linked(%{"trace" => id}), do: linked(:trace, id)
+  def linked(%{"session" => id}), do: linked(:session, id)
   def linked(_neither), do: nil
+
+  defp linked(kind, id) when byte_size(id) == 8, do: {kind, id}
+
+  defp linked(kind, id),
+    do: if(ending = HistoryReader.given(HistoryReader.end_of_id(id)), do: {kind, ending})
 
   @doc "What to look for from what `linked/1` has."
   def find(nil), do: nil
-  def find({:trace, id}), do: %{id: id, scopes: [:trace]}
+  def find({:trace, ending}), do: %{id: ending, scopes: [:trace_ending]}
   def find({:session, ending}), do: ending(ending)
 
-  # What the page shows of the ID. A trace's that's a session's too is a session's.
+  # What the page shows of the ID. Only a trace's can be whole.
   defp shown(%{find: nil}), do: nil
-
-  defp shown(%{find: find, scope: :trace, others: others}) do
-    if :session in others, do: "…#{end_of(find)}", else: String.downcase(find.id)
-  end
-
+  defp shown(%{trace_id: "" <> id}), do: id
   defp shown(%{find: find, scope: :ending}), do: "…#{find.id}"
   defp shown(%{find: find}), do: "…#{end_of(find)}"
 
@@ -281,7 +279,7 @@ defmodule Phantom.Dashboard.SessionTrace do
     assigns =
       assign(assigns,
         # With one trace, each row would say the same.
-        traces?: trace.scope != :trace,
+        traces?: trace.scope not in [:trace, :trace_ending],
         all_nodes?: trace.picked == "all"
       )
 
@@ -299,9 +297,9 @@ defmodule Phantom.Dashboard.SessionTrace do
       </button>
     </p>
     <%= cond do %>
-      <% @trace.sessions > 1 -> %>
+      <% @trace.several -> %>
         <p>
-          {@trace.sessions} sessions have an ID that ends in this. Enter a whole ID to see one of them.
+          {@trace.several} {if @trace.scope == :ending, do: "sessions", else: "traces"} have an ID that ends in this. Enter a whole ID to see one of them.
         </p>
       <% @trace.total == 0 -> %>
         <p>
@@ -466,7 +464,11 @@ defmodule Phantom.Dashboard.SessionTrace do
   end
 
   defp start_of(%{id: nil} = assigns), do: ~H"<.value text={nil} />"
-  defp start_of(assigns), do: ~H"<code>{String.slice(@id, 0, 8)}</code>"
+  defp start_of(assigns), do: ~H"<code>{start_of_id(@id)}</code>"
+
+  # Of one that's a session's too there's only its end.
+  defp start_of_id("…" <> _ending = id), do: id
+  defp start_of_id(id), do: String.slice(id, 0, 8)
 
   defp call(assigns) do
     ~H"""
@@ -535,9 +537,9 @@ defmodule Phantom.Dashboard.SessionTrace do
   end
 
   defp trace_note(%{trace_id: id, trace_origin: :generated}),
-    do: "Trace #{String.slice(id, 0, 8)}, made by Phantom"
+    do: "Trace #{start_of_id(id)}, made by Phantom"
 
-  defp trace_note(%{trace_id: id}), do: "Trace #{String.slice(id, 0, 8)}"
+  defp trace_note(%{trace_id: id}), do: "Trace #{start_of_id(id)}"
 
   defp in_words(call) do
     if failed?(call), do: CallDetail.in_short(call), else: outcome(call) || "Not recorded"

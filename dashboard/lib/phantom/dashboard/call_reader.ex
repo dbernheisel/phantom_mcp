@@ -10,6 +10,7 @@ defmodule Phantom.Dashboard.CallReader do
 
   alias Phantom.Dashboard.History
   alias Phantom.Dashboard.HistoryReader
+  alias Phantom.Dashboard.SessionIds
 
   # A client can send any name, and a request as large as the host's parser allows.
   @max_text_bytes 200
@@ -24,7 +25,9 @@ defmodule Phantom.Dashboard.CallReader do
   """
   def read(%{"nodes" => [picked], "kind" => kind, "limit" => limit}, opts) do
     {answers, errors} = HistoryReader.read(picked, __MODULE__, [kind, limit], opts)
-    {:ok, answers |> add_up(limit, errors) |> Map.merge(%{kind: kind, limit: limit})}
+    read = add_up(answers, limit, errors)
+    failures = SessionIds.hide(read.failures, opts)
+    {:ok, Map.merge(read, %{kind: kind, limit: limit, failures: failures})}
   end
 
   defp add_up(answers, limit, errors) do

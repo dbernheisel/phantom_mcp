@@ -128,12 +128,13 @@ defmodule Phantom.Dashboard.History do
   A call never waits for the store. One process per node records what happened, in
   order and shortly after, so an entry can show up a moment after its answer. When the
   store raises or returns an error, that entry is lost and the error is logged. When
-  1,000 are waiting for a slow store, further ones are dropped until it catches up, and
-  that's logged too. A request that was turned away, or that isn't a call, is dropped once 100
-  are waiting, which leaves the rest of that room to the calls.
+  1,000 calls are waiting for a slow store, further ones are dropped until it catches up, and
+  that's logged too. Requests that were turned away, and those that aren't calls, are each
+  dropped once 100 of them are waiting, and take no room from the calls.
 
   You can also record entries of your own with `record/1`. They're stored as they are,
-  so leave out or mask sensitive values first.
+  with a `:seq` that puts those with the same time in order, so leave out or mask sensitive
+  values first.
   """
 
   alias Phantom.Dashboard.History.DETSStore
@@ -164,7 +165,10 @@ defmodule Phantom.Dashboard.History do
         duration_us: 12_000
       })
   """
-  def record(entry), do: store().record(__MODULE__, entry)
+  def record(entry) do
+    entry = Map.put(entry, :seq, System.unique_integer([:monotonic, :positive]))
+    store().record(__MODULE__, entry)
+  end
 
   @doc """
   The entries that match every filter, newest first.

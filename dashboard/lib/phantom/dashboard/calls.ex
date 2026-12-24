@@ -21,6 +21,7 @@ defmodule Phantom.Dashboard.Calls do
   import Phantom.Dashboard.Components
 
   alias Phantom.Dashboard.CallReader
+  alias Phantom.Dashboard.HistoryReader
   alias Phantom.Dashboard.Page
 
   # A kind of failure is the outcome of its calls.
@@ -381,8 +382,12 @@ defmodule Phantom.Dashboard.Calls do
   defp session(%{ending: :none} = assigns), do: ~H"None: this client doesn't keep one"
   defp session(assigns), do: ~H"<.session_id ending={@ending} path={@path} />"
 
-  defp trace_id(%{path: nil} = assigns), do: ~H"<code>{@id}</code>"
+  defp trace_id(assigns) do
+    assigns = assign(assigns, ending: HistoryReader.given(HistoryReader.end_of_id(assigns.id)))
 
-  defp trace_id(assigns),
-    do: ~H"<.link patch={trace_path(@path, trace: @id)}><code>{@id}</code></.link>"
+    ~H"""
+    <.link :if={@path && @ending} patch={trace_path(@path, trace: @ending)}><code>{@id}</code></.link>
+    <code :if={!@path || !@ending}>{@id}</code>
+    """
+  end
 end
