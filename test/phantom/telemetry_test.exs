@@ -862,6 +862,8 @@ defmodule Phantom.TelemetryTest do
     end
 
     test "is named without routing the read again", %{ref: ref, id: id} do
+      Process.flag(:trap_exit, true)
+
       start = [:plug, :router_dispatch, :start]
       stop = [:plug, :router_dispatch, :stop]
       exception = [:plug, :router_dispatch, :exception]
