@@ -30,7 +30,8 @@ defmodule Phantom.Dashboard.AuthFailuresTest do
 
   defp configure(config), do: Application.put_env(:phantom_mcp_dashboard, :history, config)
 
-  defp ago(seconds), do: System.system_time(:microsecond) - seconds * 1_000_000
+  # Half a second past each time, so that a small difference doesn't show another one.
+  defp ago(seconds), do: System.system_time(:microsecond) - seconds * 1_000_000 - 500_000
 
   defp rejection(reason, status, seconds_ago, attrs \\ []) do
     Map.merge(
