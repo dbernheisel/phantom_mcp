@@ -107,10 +107,11 @@ defmodule Phantom.Dashboard.TraceTest do
 
   test "ignores a form that its page can't send" do
     view = open()
+    view |> element("form.start") |> render_change(%{"target" => "Phantom.DashboardTest.Billing"})
 
     for params <- [
-          %{"mode" => "bogus", "target" => "Enum"},
-          %{"mode" => ["calls"], "target" => "Enum"},
+          %{"mode" => "bogus", "target" => "Phantom.DashboardTest.Billing"},
+          %{"mode" => ["calls"], "target" => "Phantom.DashboardTest.Billing"},
           %{"mode" => "calls", "target" => %{"a" => "b"}}
         ],
         event <- ~w[change_target start_trace] do
@@ -124,7 +125,10 @@ defmodule Phantom.Dashboard.TraceTest do
       assert has_element?(view, "#trace-start")
     end
 
-    view |> element("form.start") |> render_submit(%{"mode" => "bogus", "target" => "Enum"})
+    view
+    |> element("form.start")
+    |> render_submit(%{"mode" => "bogus", "target" => "Phantom.DashboardTest.Billing"})
+
     assert has_element?(view, "[role=alert]", "Pick what to trace.")
   end
 
@@ -174,7 +178,7 @@ defmodule Phantom.Dashboard.TraceTest do
 
     start.("Phantom.DashboardTest.Billing")
     assert has_element?(view, "form button[disabled]", "Tracing…")
-    start.("Enum")
+    start.("Agent")
     render_async(view, @timeout)
     assert has_element?(view, "h2", "Calls to Phantom.DashboardTest.Billing")
     refute has_element?(view, "[role=alert]")

@@ -246,6 +246,21 @@ defmodule Phantom.Dashboard.HostedTest do
              )
     end
 
+    test "takes a node that isn't text as none picked" do
+      view = open("/hosting/pages/sample?runtime_dashboard_node[a]=b")
+      assert has_element?(view, "#session", "Sample on #{node()}")
+      assert has_element?(view, "#mounted", ~r/^\s*sample\s*$/)
+
+      assert render_hook(view, "runtime_select_node", %{"node" => %{"a" => "b"}}) =~ "Sample on"
+    end
+
+    test "leaves the host's own node param to the page" do
+      view = open("/hosting/pages/sample?node=theirs")
+      assert has_element?(view, "#session", "Sample on #{node()}")
+      assert has_element?(view, "#mounted", "sample theirs")
+      assert has_element?(view, "nav a[href='/hosting/overview']")
+    end
+
     test "says when the node isn't connected any more" do
       view = open("/hosting/pages/gone%40127.0.0.1/sample")
       assert has_element?(view, "[role=alert]", "gone@127.0.0.1: not connected")

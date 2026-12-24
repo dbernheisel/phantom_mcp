@@ -24,7 +24,9 @@ defmodule Phantom.Dashboard.HostedLive do
     page = Enum.find(session["additional_pages"], &(to_string(&1.path) == path))
     if page == nil, do: raise(PageNotFound, page: path)
 
-    picked = params["runtime_dashboard_node"] || to_string(node())
+    asked = asked_node(params)
+    params = page_params(params)
+    picked = asked || to_string(node())
     connected = [node() | Node.list()]
     node = Enum.find(connected, &(to_string(&1) == picked))
     {menu, problem} = menu(node, picked, session)
@@ -36,7 +38,7 @@ defmodule Phantom.Dashboard.HostedLive do
       base_path: session["base_path"],
       live_socket_path: session["live_socket_path"],
       nodes: connected |> Enum.map(&to_string/1) |> Kernel.++([picked]) |> Enum.uniq(),
-      node: params["runtime_dashboard_node"],
+      node: asked,
       picked: picked,
       current: "pages/#{path}",
       title: title,
@@ -53,7 +55,7 @@ defmodule Phantom.Dashboard.HostedLive do
             module: page.module,
             route: page.path,
             node: node,
-            params: page_params(params),
+            params: params,
             info: params["info"]
           )
       )
@@ -63,7 +65,7 @@ defmodule Phantom.Dashboard.HostedLive do
       else:
         socket
         |> HostedRouter.put(prefix(socket, dashboard.base_path))
-        |> apply_page(:mount, [page_params(params), page.session], &{:ok, &1})
+        |> apply_page(:mount, [params, page.session], &{:ok, &1})
   end
 
   # Without the node's own answer, the sidebar has the pages as they are here.
@@ -88,10 +90,15 @@ defmodule Phantom.Dashboard.HostedLive do
 
   defp unavailable(_entry, _title, _picked), do: nil
 
-  # As LiveDashboard names them. The router's own names keep clear of the host's.
+  defp asked_node(%{"runtime_dashboard_node" => "" <> _ = node}), do: node
+  defp asked_node(_params), do: nil
+
+  # As LiveDashboard names them. The router's own names keep clear of the host's,
+  # and a query can give one a value that isn't text.
   defp page_params(params) do
     {own, params} = Map.split(params, ["runtime_dashboard_page", "runtime_dashboard_node"])
-    Map.merge(params, Map.new(own, fn {"runtime_dashboard_" <> name, value} -> {name, value} end))
+
+    for {"runtime_dashboard_" <> name, "" <> _ = value} <- own, into: params, do: {name, value}
   end
 
   # PageBuilder adds the endpoint's own path itself.
@@ -124,11 +131,13 @@ defmodule Phantom.Dashboard.HostedLive do
     end
   end
 
-  def handle_event("runtime_select_node", %{"node" => node}, socket) do
+  def handle_event("runtime_select_node", %{"node" => "" <> _ = node}, socket) do
     %{runtime_dashboard: dashboard, page: page} = socket.assigns
     to = page_path(dashboard.base_path, %{hosted: page.route}, node)
     {:noreply, redirect(socket, to: to)}
   end
+
+  def handle_event("runtime_select_node", _params, socket), do: {:noreply, socket}
 
   # The page never mounted, so none of the rest is for it.
   def handle_event(
