@@ -7,13 +7,25 @@ alias Phantom.DashboardTest.{Endpoint, PrefixedEndpoint}
 config = [
   secret_key_base: String.duplicate("dashboard", 8),
   live_view: [signing_salt: "dashboard"],
+  pubsub_server: Phantom.DashboardTest.PubSub,
   render_errors: [formats: [html: Phantom.DashboardTest.ErrorHTML]]
 ]
 
 Application.put_env(:phantom_mcp_dashboard, Endpoint, config)
 Application.put_env(:phantom_mcp_dashboard, PrefixedEndpoint, [url: [path: "/app"]] ++ config)
 
+Application.put_env(:ecto_sqlite3, :json_library, JSON)
+
+# Tests that need Oban Met start it.
+Application.put_env(:oban_met, :auto_start, false)
+
 Logger.configure(level: :warning)
+
+{:ok, _} =
+  Supervisor.start_link([{Phoenix.PubSub, name: Phantom.DashboardTest.PubSub}],
+    strategy: :one_for_one
+  )
+
 {:ok, _} = Endpoint.start_link()
 {:ok, _} = PrefixedEndpoint.start_link()
 ExUnit.start()

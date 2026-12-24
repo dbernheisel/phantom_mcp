@@ -50,7 +50,11 @@ defmodule Phantom.Dashboard.LiveTest do
           supervisors: "Supervisors",
           ets: "ETS",
           ports: "Ports",
-          errors: "Errors"
+          errors: "Errors",
+          phoenix: "Phoenix",
+          "db-pool": "DB pool",
+          "db-stats": "DB stats",
+          oban: "Oban"
         ] do
       {:ok, view, _html} = live(build_conn(), "/runtime/#{path}")
       assert has_element?(view, "##{path} h1", title)
@@ -59,7 +63,7 @@ defmodule Phantom.Dashboard.LiveTest do
   end
 
   test "only the pages with a map say where the script is that draws one" do
-    for path <- ~w[overview system os ets ports errors] do
+    for path <- ~w[overview system os ets ports errors phoenix db-pool db-stats oban] do
       refute has_element?(open("/runtime/#{path}"), "[data-script]")
     end
 
@@ -155,15 +159,22 @@ defmodule Phantom.Dashboard.LiveTest do
     on_exit(fn -> Peer.kill(os_pid, stuck) end)
 
     # Opened before any is waited for, so they wait together.
-    [overview, system, os, errors, alone] =
+    # Phoenix reads three things, which wait together too.
+    [overview, system, os, errors, phoenix, alone] =
       for page <-
             ["overview?node=all", "system?node=all", "os?node=all", "errors?node=all"] ++
-              ["system?node=#{stuck}"] do
+              ["phoenix?node=all", "system?node=#{stuck}"] do
         {:ok, view, _html} = live(build_conn(), "/hurried/#{page}")
         view
       end
 
-    for {page, view} <- [overview: overview, system: system, os: os, errors: errors] do
+    for {page, view} <- [
+          overview: overview,
+          system: system,
+          os: os,
+          errors: errors,
+          phoenix: phoenix
+        ] do
       render_async(view, @timeout)
       assert has_element?(view, "##{page} [role=alert]", "Partial: #{stuck} timed out after 1 s")
       refute has_element?(view, "##{page} [role=alert]", to_string(node()))

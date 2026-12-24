@@ -525,7 +525,9 @@ your application depends on Oban, 2.19 or later, even if `:only` names it.
 - `queues`: each queue's jobs by state, how long its oldest available job has
   waited, and its producers: their node, whether they're paused or shutting
   down, their limit and how many jobs they run. A producer that doesn't answer
-  has `responding: false`. A queue with jobs and no producers is one nothing
+  has `responding: false`. `running` and `limit` add up those of every
+  producer, and `paused_count` counts the paused ones, also past the ten
+  producers listed. A queue with jobs and no producers is one nothing
   works on, at least on the nodes the tool can see.
 - `stuck`: jobs that have been executing for `older_than_s`, ten minutes by
   default. `holder` says whether a producer still runs each: `running`;
@@ -547,15 +549,22 @@ your application depends on Oban, 2.19 or later, even if `:only` names it.
   with, if its unique fields match too. Finished jobs aren't counted.
 
 When [Oban Met](https://hexdocs.pm/oban_met) runs, `queues` takes its counts,
-which cover the cluster's producers and don't query the table, and adds
-`available_by_minute`, the most jobs available in each of the last ten
-minutes. Past 50,000 jobs in a state, Met estimates that state's counts on
-Postgres, so even a small queue's can be off. The oldest available job's age
-still comes from a query. Without Met, a query counts at most `:max_collect`
-jobs of each state, shared between the queues that have any, and a note says
-when a count stopped there; the producers are those of the node asked. A note
-says which source it was. Jobs `completed`, `cancelled` or `suspended` aren't
-counted.
+which cover the cluster's producers and don't query the table, and adds what
+each queue did in the last ten minutes: `available_by_minute`, the most jobs
+available in each, or null when Met counted none, such as while the table is
+empty; `finished_per_min` and `failed_per_min`, over those ten minutes or since
+the node started, if that's later; and `run_p95_ms` and `wait_p95_ms`, how long
+95% of the jobs ran and waited at most, within 2%. A job counts each time it
+ran, and as failed when it's then retried or discarded. For up to ten minutes
+the rates can read too low after Met restarts without its node, and too high on
+a node that just started, when another node's Met hands over what ran before.
+Met keeps these in memory, so they start over when it does. Past 50,000 jobs in
+a state, Met estimates that state's counts on Postgres, so even a small queue's
+can be off. The oldest available job's age still comes from a query. Without
+Met, a query counts at most `:max_collect` jobs of each state, shared between
+the queues that have any, and a note says when a count stopped there; the
+producers are those of the node asked. A note says which source it was. Jobs
+`completed`, `cancelled` or `suspended` aren't counted.
 
 A job's `args` and `meta` are never read from the database, and of its errors
 only the exception's name, attempt and time are returned: a message can quote

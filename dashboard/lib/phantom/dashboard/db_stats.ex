@@ -1,0 +1,294 @@
+defmodule Phantom.Dashboard.DBStats do
+  @moduledoc """
+  The dashboard's DB stats page: one of the statistics your database keeps at a
+  time, such as cache hits, index use, table sizes or locks. They come from
+  `ecto_psql_extras`, `ecto_mysql_extras` or `ecto_sqlite3_extras`, whichever
+  your application has.
+
+  Show it in a LiveView of your own with only an `id`. That LiveView decides
+  who may see it:
+
+      <.live_component module={Phantom.Dashboard.DBStats} id="db-stats" />
+
+  It leaves out the SQL of statements, which can hold any value, until you
+  allow it. When several Ecto repos run, name the one to ask:
+
+      <.live_component
+        module={Phantom.Dashboard.DBStats}
+        id="db-stats"
+        runtime_opts={[repo: MyApp.Repo, sql_text: true]}
+      />
+
+  `runtime_opts` takes the other options of `Phantom.Tools.Runtime` too.
+  """
+  use Phoenix.LiveComponent
+
+  @compile {:no_warn_undefined, Lumis}
+
+  import Phantom.Dashboard.Components
+
+  alias Phantom.Dashboard.Page
+  alias Phantom.Tools.Runtime
+
+  @libraries [
+    {EctoPSQLExtras, Ecto.Adapters.Postgres, "PostgreSQL via ecto_psql_extras"},
+    {EctoMySQLExtras, Ecto.Adapters.MyXQL, "MySQL via ecto_mysql_extras"},
+    {EctoSQLite3Extras, Ecto.Adapters.SQLite3, "SQLite via ecto_sqlite3_extras"}
+  ]
+
+  # The queries that a library lists only for a database with the extension they
+  # need. The runtime says which one that is.
+  @with_extensions %{
+    EctoPSQLExtras => %{
+      calls: EctoPSQLExtras.Calls,
+      outliers: EctoPSQLExtras.Outliers,
+      ssl_used: EctoPSQLExtras.SSLUsed
+    }
+  }
+
+  # The runtime refuses both.
+  @not_offered [:kill_all, :mandelbrot]
+
+  @opens_on ~w[cache_hit table_size]
+
+  # The columns that the runtime returns only with `sql_text: true`.
+  @sql_columns ~w[query query_snippet blocking_statement blocked_statement info column_default]
+
+  @doc false
+  # Whether this node can show the page. Another node may differ.
+  def available?, do: loaded() != []
+
+  @doc false
+  def how_to_add do
+    "The DB stats page shows statistics your database keeps, through a library this " <>
+      "application doesn't have. Add :ecto_psql_extras for PostgreSQL, :ecto_mysql_extras for " <>
+      "MySQL or :ecto_sqlite3_extras for SQLite to the deps in mix.exs."
+  end
+
+  @impl true
+  def mount(socket) do
+    queries = queries()
+    names = queries |> Map.keys() |> Enum.sort()
+    query = Enum.find(@opens_on, hd(names ++ @opens_on), &(&1 in names))
+    {:ok, assign(socket, queries: queries, names: names, query: query)}
+  end
+
+  @impl true
+  def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
+
+  @impl true
+  def handle_event("select_query", %{"query" => query}, socket)
+      when is_map_key(socket.assigns.queries, query),
+      do: {:noreply, socket |> assign(query: query) |> read_stats(keep: false)}
+
+  def handle_event(event, params, socket),
+    do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
+
+  defp read(socket), do: read_stats(socket, [])
+
+  defp read_stats(socket, keep),
+    do: Page.read(socket, :stats, &read_highlighted/2, %{"show" => socket.assigns.query}, keep)
+
+  # Only in an application that has Lumis. While it reads and not when it
+  # renders, since the first SQL that a node highlights waits for Lumis to
+  # compile its parser.
+  defp read_highlighted(args, opts) do
+    with {:ok, result} <- Runtime.db_stats(args, opts) do
+      if Code.ensure_loaded?(Lumis),
+        do: {:ok, %{result | rows: Enum.map(result.rows, &highlight/1)}},
+        else: {:ok, result}
+    end
+  end
+
+  defp highlight(row) do
+    Map.new(row, fn {column, value} ->
+      if sql?(column) and is_binary(value),
+        do: {column, highlight_sql(value)},
+        else: {column, value}
+    end)
+  end
+
+  defp highlight_sql(sql) do
+    case Lumis.highlight(sql, formatter: {:html_linked, language: "sql", structure: :inline}) do
+      {:ok, html} -> {:safe, html}
+      {:error, _error} -> sql
+    end
+  end
+
+  defp sql?(column), do: is_binary(column) and String.downcase(column) in @sql_columns
+
+  defp loaded,
+    do: for({library, _, _} <- @libraries, Code.ensure_loaded?(library), do: library)
+
+  # Each query's name, with the module that says what its columns are for each
+  # library that has it.
+  defp queries do
+    for library <- loaded(),
+        {name, module} <- offered(library),
+        name not in @not_offered,
+        reduce: %{},
+        do: (queries -> put_in(queries, [Access.key(to_string(name), %{}), library], module))
+  end
+
+  defp offered(library),
+    do: Map.merge(library.queries(), Map.get(@with_extensions, library, %{}))
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <div>
+      <.page
+        :let={stats}
+        id={@id}
+        title="DB stats"
+        nodes={@nodes}
+        selected={@selected}
+        picker_target={@picker_target}
+        myself={@myself}
+        result={@stats}
+      >
+        <:meta :let={stats}>
+          <span :if={sources(stats.rows) != ""}>{sources(stats.rows)}</span>
+        </:meta>
+        <:controls>
+          <form :if={@names != []} id={"#{@id}-query"} phx-change="select_query" phx-target={@myself}>
+            <label>
+              Query
+              <select name="query">
+                <option :for={name <- @names} value={name} selected={name == @query}>{name}</option>
+              </select>
+            </label>
+          </form>
+        </:controls>
+        <p :if={stats.rows == [] and @names == []}>{how_to_add()}</p>
+        <p :if={stats.rows == [] and stats.errors == [] and stats.notes == []}>
+          {@query} has no rows.
+        </p>
+        <.rows
+          :if={stats.rows != []}
+          rows={stats.rows}
+          columns={columns(stats.rows, @queries[@query])}
+          node?={@selected == "all"}
+        />
+        <p :if={@runtime_opts[:sql_text] != true} class="mute">
+          SQL text is hidden unless the host enables it.
+        </p>
+      </.page>
+    </div>
+    """
+  end
+
+  defp rows(assigns) do
+    ~H"""
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th :if={@node?}>Node</th>
+            <th :for={{column, type} <- @columns} class={number?(type) && "num"}>{title(column)}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={row <- @rows}>
+            <td :if={@node?}>{row.node}</td>
+            <td
+              :for={{column, type} <- @columns}
+              class={[number?(type) && "num", (sql?(column) or long?(row[column])) && "wrap"]}
+            >
+              <%= if sql?(column) do %>
+                <code :if={row[column]} class="sql">{row[column]}</code>
+              <% else %>
+                {format(row[column], type)}
+              <% end %>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    """
+  end
+
+  defp sources(rows),
+    do: Enum.map_join(libraries(rows), ", ", fn {_library, _adapter, source} -> source end)
+
+  # The libraries that the rows come from. The runtime goes by the adapter of
+  # the repo too. Without one that only another node has.
+  defp libraries(rows) do
+    adapters =
+      for repo <- rows |> Enum.map(& &1.repo) |> Enum.uniq(),
+          module = Module.concat([repo]),
+          Code.ensure_loaded?(module),
+          function_exported?(module, :__adapter__, 0),
+          do: module.__adapter__()
+
+    Enum.filter(@libraries, fn {_library, adapter, _source} -> adapter in adapters end)
+  end
+
+  # The columns the rows have, which leave out those with SQL, in the library's
+  # order and with its type for each. The rows' other keys aren't the
+  # database's, and are atoms. When the rows' library isn't known, any loaded
+  # here that has the query says.
+  defp columns(rows, modules) do
+    modules = modules || %{}
+    known = for {library, _adapter, _source} <- libraries(rows), do: library
+
+    types =
+      for module <- Map.values(if known == [], do: modules, else: Map.take(modules, known)),
+          Code.ensure_loaded?(module),
+          %{name: name, type: type} <- module.info().columns,
+          do: {to_string(name), type}
+
+    rows
+    |> Enum.flat_map(&Map.keys/1)
+    |> Enum.uniq()
+    |> Enum.filter(&is_binary/1)
+    |> Enum.map(fn column ->
+      name = String.downcase(column)
+      place = Enum.find_index(types, &match?({^name, _type}, &1)) || length(types)
+      {place, column, type(name, List.keyfind(types, name, 0), Enum.map(rows, & &1[column]))}
+    end)
+    |> Enum.sort()
+    |> Enum.map(fn {_place, column, type} -> {column, type} end)
+  end
+
+  # A process's or thread's number isn't an amount. The library can name a
+  # column differently than its query does, which leaves the values to tell.
+  defp type("thread", _type, _values), do: :id
+
+  defp type(name, {name, type}, _values),
+    do: if(String.ends_with?(name, "id"), do: :id, else: type)
+
+  defp type(_name, nil, values),
+    do: if(Enum.all?(values, &(is_number(&1) or is_nil(&1))), do: :numeric, else: :string)
+
+  defp title(column), do: column |> String.replace("_", " ") |> String.capitalize()
+
+  defp number?(type), do: type in [:bytes, :id, :int, :integer, :numeric, :percent]
+
+  defp long?(value), do: is_binary(value) and String.length(value) > 40
+
+  defp format(nil, _type), do: nil
+  defp format(value, _type) when is_boolean(value), do: if(value, do: "yes", else: "no")
+  defp format(value, :id) when is_integer(value), do: value
+
+  defp format(value, type) when type in [:bytes, :numeric, :percent] do
+    case parse(value) do
+      {number, ""} -> format_amount(number, type)
+      _text -> value
+    end
+  end
+
+  defp format(value, _type) when is_integer(value), do: format_number(value)
+  defp format(value, _type) when is_binary(value) or is_number(value), do: value
+  defp format(value, _type), do: inspect(value)
+
+  # The runtime returns a Decimal as text.
+  defp parse(value) when is_number(value), do: {value, ""}
+  defp parse(value) when is_binary(value), do: Float.parse(value)
+  defp parse(_value), do: :error
+
+  defp format_amount(number, :bytes), do: number |> round() |> format_bytes()
+  defp format_amount(number, :percent), do: "#{Float.round(number * 100.0, 1)}%"
+  defp format_amount(number, :numeric) when is_integer(number), do: format_number(number)
+  defp format_amount(number, :numeric), do: Float.round(number, 4)
+end

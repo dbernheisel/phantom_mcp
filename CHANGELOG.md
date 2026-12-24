@@ -7,6 +7,9 @@
   throws or exits emits it too.
 - Fix: a tool or prompt called in an HTTP batch is answered when another request
   follows it. The next request made Phantom forget it, and its response never came.
+- New: `runtime_oban`'s `queues` says how much of its limit each queue uses and
+  how many of its producers are paused. With Oban Met, it also says how many
+  jobs finish and fail per minute, and the p95 of how long they run and wait.
 - **Breaking**: `[:phantom, :dispatch, :stop]` no longer has the `result` metadata,
   which was `{:noreply, session}` for every tool and prompt. `Phantom.Router`'s docs
   listed other metadata that it didn't have.

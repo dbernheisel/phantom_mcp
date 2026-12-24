@@ -5,12 +5,16 @@ defmodule Phantom.Dashboard.Live do
   import Phantom.Dashboard.Components
 
   alias Phantom.Dashboard.Assets
+  alias Phantom.Dashboard.DBPool
+  alias Phantom.Dashboard.DBStats
   alias Phantom.Dashboard.Errors
   alias Phantom.Dashboard.ETS
+  alias Phantom.Dashboard.Oban
   alias Phantom.Dashboard.OS
   alias Phantom.Dashboard.Overview
   alias Phantom.Dashboard.Page
   alias Phantom.Dashboard.PageNotFound
+  alias Phantom.Dashboard.Phoenix
   alias Phantom.Dashboard.Ports
   alias Phantom.Dashboard.Processes
   alias Phantom.Dashboard.Supervisors
@@ -26,8 +30,16 @@ defmodule Phantom.Dashboard.Live do
     %{path: "supervisors", title: "Supervisors", group: "Processes", component: Supervisors},
     %{path: "ets", title: "ETS", group: "Processes", component: ETS},
     %{path: "ports", title: "Ports", group: "Processes", component: Ports},
-    %{path: "errors", title: "Errors", group: "Activity", component: Errors}
+    %{path: "errors", title: "Errors", group: "Activity", component: Errors},
+    %{path: "phoenix", title: "Phoenix", group: "Libraries", component: Phoenix},
+    %{path: "db-pool", title: "DB pool", group: "Libraries", component: DBPool},
+    %{path: "db-stats", title: "DB stats", group: "Libraries", component: DBStats},
+    %{path: "oban", title: "Oban", group: "Libraries", component: Oban}
   ]
+
+  # The pages that need something an application may not have. Phoenix isn't one:
+  # the dashboard itself runs on it.
+  @optional [OS, DBPool, DBStats, Oban]
 
   @impl true
   def mount(_params, session, socket) do
@@ -92,8 +104,10 @@ defmodule Phantom.Dashboard.Live do
   # From the query alone: in the params, a host's scope can have a `:node` too.
   defp kept_in(uri), do: URI.decode_query(URI.parse(uri).query || "")
 
-  defp check_available(%{component: OS} = page) do
-    if OS.running?(), do: page, else: Map.put(page, :unavailable, OS.how_to_add())
+  defp check_available(%{component: component} = page) when component in @optional do
+    if component.available?(),
+      do: page,
+      else: Map.put(page, :unavailable, component.how_to_add())
   end
 
   defp check_available(page), do: page

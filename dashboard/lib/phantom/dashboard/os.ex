@@ -23,7 +23,7 @@ defmodule Phantom.Dashboard.OS do
 
   @doc false
   # Whether this node can show the page. Another node may differ.
-  def running?, do: is_pid(Process.whereis(:os_mon_sup))
+  def available?, do: is_pid(Process.whereis(:os_mon_sup))
 
   @doc false
   def how_to_add do

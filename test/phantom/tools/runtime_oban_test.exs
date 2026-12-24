@@ -4,6 +4,7 @@ defmodule Phantom.Tools.RuntimeObanTest do
 
   alias Phantom.Test.ObanRepo
   alias Phantom.Test.ObanWorkers
+  alias Phantom.Tools.Runtime.ObanCollect
 
   @moduletag :tmp_dir
 
@@ -155,6 +156,23 @@ defmodule Phantom.Tools.RuntimeObanTest do
     })
   end
 
+  defp store_metric(series, value, queue, state, seconds_ago \\ 0) do
+    labels = %{
+      "node" => "worker1",
+      "queue" => queue,
+      "state" => state,
+      "worker" => "MyApp.Worker"
+    }
+
+    Oban.Met.Recorder.store(Oban.Registry.via(@oban, Oban.Met.Recorder), series, value, labels,
+      time: System.system_time(:second) - seconds_ago
+    )
+  end
+
+  defp uptime_s, do: (:erlang.statistics(:wall_clock) |> elem(0)) / 1_000
+
+  defp native(ms), do: System.convert_time_unit(ms, :millisecond, :native)
+
   defp start_met do
     start_supervised!({Oban.Met, conf: Oban.config(@oban)})
   end
@@ -185,6 +203,14 @@ defmodule Phantom.Tools.RuntimeObanTest do
                discarded: 1,
                oldest_available_s: age,
                available_by_minute: nil,
+               finished_per_min: nil,
+               failed_per_min: nil,
+               run_p95_ms: nil,
+               wait_p95_ms: nil,
+               running: 0,
+               limit: 4,
+               producer_count: 1,
+               paused_count: 1,
                producers: [
                  %{node: @oban_node, paused: true, limit: 4, running: 0, responding: true}
                ]
@@ -192,7 +218,7 @@ defmodule Phantom.Tools.RuntimeObanTest do
 
       assert node == to_string(node())
       assert age in 90..100
-      assert %{queue: "orphan", available: 1, producers: []} = orphan
+      assert %{queue: "orphan", available: 1, producers: [], producer_count: 0} = orphan
 
       assert %{
                queue: "busy",
@@ -265,6 +291,111 @@ defmodule Phantom.Tools.RuntimeObanTest do
       assert [nil | _] = row.available_by_minute
       assert 3 in row.available_by_minute
       refute Enum.any?(notes, &(&1 =~ "query of oban_jobs"))
+    end
+
+    test "says how many of a queue's jobs finish and fail, and how long they run and wait",
+         %{session: session} do
+      insert_job(queue: "idle", state: "available")
+      start_met()
+      eventually(fn -> Oban.Met.latest(@oban, :full_count) != %{} end)
+
+      # The only count of the table is this minute's, but Met has recorded for ten.
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(97), "idle", "completed", 590)
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(2), "idle", "retryable")
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(1), "idle", "discarded")
+
+      run = Oban.Met.Values.Sketch.new(for _ <- 1..20, do: native(200))
+      wait = Oban.Met.Values.Sketch.new([native(10) | for(_ <- 1..19, do: native(3_000))])
+      store_metric(:exec_time, run, "idle", "completed")
+      store_metric(:wait_time, wait, "idle", "completed")
+
+      assert %{rows: rows} = oban(session, "queues")
+
+      assert %{finished_per_min: 10.0, failed_per_min: 0.3} =
+               idle = Enum.find(rows, &(&1.queue == "idle"))
+
+      # Within the 2% that Met's sketches are off.
+      assert idle.run_p95_ms in 196..204
+      assert idle.wait_p95_ms in 2_940..3_060
+
+      assert %{finished_per_min: +0.0, failed_per_min: +0.0, run_p95_ms: nil, wait_p95_ms: nil} =
+               Enum.find(rows, &(&1.queue == "busy"))
+    end
+
+    test "still says what ran once the jobs are pruned", %{session: session} do
+      start_met()
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(50), "idle", "completed", 590)
+      store_metric(:exec_time, Oban.Met.Values.Sketch.new([native(200)]), "idle", "completed")
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(20), "stopped", "completed")
+
+      assert %{rows: rows, notes: [note], errors: []} = oban(session, "queues")
+      assert note =~ "query of oban_jobs"
+
+      assert %{available: 0, finished_per_min: 5.0, run_p95_ms: run} =
+               Enum.find(rows, &(&1.queue == "idle"))
+
+      assert run in 196..204
+
+      # Also of a queue that nothing works on any more.
+      assert %{producer_count: 0, finished_per_min: 2.0} =
+               Enum.find(rows, &(&1.queue == "stopped"))
+    end
+
+    test "divides by the minutes since the node started, of the last ten", %{session: session} do
+      start_met()
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(1_000), "idle", "completed")
+
+      most = 1_000 / ObanCollect.rate_minutes(1, uptime_s())
+      %{rows: rows} = oban(session, "queues")
+      least = 1_000 / ObanCollect.rate_minutes(1, uptime_s())
+
+      # Rounded to one decimal.
+      assert %{finished_per_min: rate} = Enum.find(rows, &(&1.queue == "idle"))
+      assert rate >= least - 0.1 and rate <= most + 0.1
+
+      # A node's uptime can't be set, so these are the ones a test run can't have.
+      assert ObanCollect.rate_minutes(1, 5) == 1
+      assert ObanCollect.rate_minutes(1, 240) == 4.0
+      assert ObanCollect.rate_minutes(1, 86_400) == 10
+
+      # Runs from before the node started, handed over by another.
+      assert ObanCollect.rate_minutes(7, 240) == 7
+    end
+
+    test "counts the jobs that Oban ran", %{session: session} do
+      insert_job(queue: "idle", state: "available")
+      start_met()
+      eventually(fn -> Oban.Met.latest(@oban, :full_count) != %{} end)
+      {:ok, _job} = Oban.insert(@oban, ObanWorkers.Unique.new(%{}, queue: :busy))
+
+      assert %{failed_per_min: +0.0, run_p95_ms: run, wait_p95_ms: wait} =
+               eventually(fn ->
+                 Oban.Notifier.notify(@oban, :insert, %{queue: "busy"})
+                 %{rows: [row]} = oban(session, "queues", %{queue: "busy"})
+                 if row.finished_per_min not in [nil, 0.0], do: row
+               end)
+
+      assert is_integer(run) and is_integer(wait)
+    end
+
+    test "adds up every producer's jobs, also of those it doesn't list", %{session: session} do
+      start_met()
+
+      for n <- 1..12 do
+        Oban.Met.Examiner.store(Oban.Registry.via(@oban, Oban.Met.Examiner), %{
+          "node" => "worker#{n}",
+          "name" => inspect(@oban),
+          "queue" => "mail",
+          "uuid" => "worker#{n}",
+          "local_limit" => 5,
+          "paused" => n <= 2,
+          "running" => [n]
+        })
+      end
+
+      assert %{rows: [row]} = oban(session, "queues", %{queue: "mail"})
+      assert %{producer_count: 12, paused_count: 2, running: 12, limit: 60} = row
+      assert length(row.producers) == 10
     end
 
     test "still answers from Met when the database doesn't, and says what's missing" do
