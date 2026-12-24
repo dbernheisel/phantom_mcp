@@ -6,6 +6,7 @@ defmodule Phantom.Dashboard.Live do
 
   alias Phantom.Dashboard.A2A
   alias Phantom.Dashboard.Assets
+  alias Phantom.Dashboard.AuthFailures
   alias Phantom.Dashboard.CallLatency
   alias Phantom.Dashboard.Calls
   alias Phantom.Dashboard.Clients
@@ -49,6 +50,13 @@ defmodule Phantom.Dashboard.Live do
     %{path: "registry", title: "Registry", group: "MCP", component: Registry},
     %{path: "tasks", title: "Tasks", group: "MCP", component: Tasks, opens_on: "all"},
     %{path: "a2a", title: "A2A", group: "MCP", component: A2A},
+    %{
+      path: "auth-failures",
+      title: "Auth failures",
+      group: "MCP",
+      component: AuthFailures,
+      unavailable_title: "Auth failures is off"
+    },
     %{path: "overview", title: "Overview", group: "Node", component: Overview},
     %{path: "system", title: "System", group: "Node", component: System},
     %{path: "os", title: "OS", group: "Node", component: OS},
@@ -67,9 +75,9 @@ defmodule Phantom.Dashboard.Live do
     %{path: "oban", title: "Oban", group: "Libraries", component: Oban}
   ]
 
-  # The pages that need something an application may not have or name. Phoenix
+  # The pages that need something an application may not have, name or turn on. Phoenix
   # isn't one: the dashboard itself runs on it.
-  @optional [OS, Metrics, DBPool, DBStats, Oban]
+  @optional [AuthFailures, OS, Metrics, DBPool, DBStats, Oban]
 
   @impl true
   def mount(_params, session, socket) do

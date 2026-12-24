@@ -219,9 +219,61 @@ defmodule Phantom.Dashboard.History.StoreTest do
     assert store.tasks(name) == []
   end
 
+  defp fail_auth(%{store: store, name: name}, range),
+    do: for(at <- range, do: :ok = store.record(name, auth_failure(at)))
+
+  defp auth_failure(at), do: %{kind: :auth_failure, at: at, reason: :forbidden}
+
+  test "keeps auth failures, newest first, apart from the calls",
+       %{store: store, name: name} = ctx do
+    assert store.list(name, kind: :auth_failure) == []
+    fail_auth(ctx, 1..2)
+    record_all(ctx, [entry(1)])
+
+    assert store.list(name, kind: :auth_failure) == [
+             auth_failure(2),
+             auth_failure(1)
+           ]
+
+    assert store.list(name, kind: :auth_failure, since: 2) == [auth_failure(2)]
+    assert store.counts(name, kind: :auth_failure) == %{{nil, nil} => 2}
+
+    assert recorded_at(store.list(name, [])) == [1]
+    assert store.counts(name, []) == %{{"tools/call", "greet"} => 1}
+    assert store.tasks(name) == []
+    assert store.elicitations(name) == []
+  end
+
+  test "past the bound, auth failures drop the oldest of their own and nothing else",
+       %{store: store, name: name} = ctx do
+    record_all(ctx, Enum.map(1..@max_entries, &entry/1))
+    put_task(ctx, "t1", 1)
+    fail_auth(ctx, 1..(@max_entries * 3))
+
+    assert recorded_at(store.list(name, kind: :auth_failure)) ==
+             Enum.to_list((@max_entries * 3)..(@max_entries * 2 + 1)//-1)
+
+    assert recorded_at(store.list(name, [])) == Enum.to_list(@max_entries..1//-1)
+    assert ids(store.tasks(name)) == ["t1"]
+
+    record_all(ctx, Enum.map(1..(@max_entries * 2), &entry/1))
+    assert length(store.list(name, kind: :auth_failure)) == @max_entries
+  end
+
+  test "trims auth failures too", %{store: store, name: name} = ctx do
+    fail_auth(ctx, 1..3)
+    :ok = store.trim(name, 1)
+    assert recorded_at(store.list(name, kind: :auth_failure)) == [3]
+    :ok = store.trim(name, 0)
+    assert store.list(name, kind: :auth_failure) == []
+    fail_auth(ctx, 4..4)
+    assert recorded_at(store.list(name, kind: :auth_failure)) == [4]
+  end
+
   test "refuses a filter it doesn't know", %{store: store, name: name} do
     assert_raise ArgumentError, ~r/:sesion/, fn -> store.list(name, sesion: "s1") end
     assert_raise ArgumentError, ~r/:sesion/, fn -> store.counts(name, sesion: "s1") end
+    assert_raise ArgumentError, ~r/:call/, fn -> store.list(name, kind: :call) end
   end
 
   test "counts entries by method and name", %{store: store, name: name} = ctx do

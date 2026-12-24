@@ -30,6 +30,13 @@
 - New: the A2A page, with what other agents ask of yours, how often each method fails and
   how long it takes, the updates pushed to each webhook that were delivered, given up on
   or dropped, and the latest pushes that failed.
+- New: the Auth failures page, with the requests that were turned away, by reason, and the
+  origins that were refused. It's off, and nothing is recorded for it, until you configure
+  `auth_failures: true` beside `capture: true`. A token or another header is never stored.
+- New: `Phantom.Dashboard.History.list(kind: :auth_failure)` has the requests that were turned
+  away. A `Phantom.Dashboard.History.Store` gets them in `record/2`, marked with that `:kind`.
+  Keep them to a bound of their own, so they never push a call out, and leave them out of
+  `list/2` and `counts/2` unless the filters ask for them.
 - New: `Phantom.Dashboard.History.tasks/0` and `record_task/1`. The history has one record
   for each task, updated each time Phantom sends its state, also when a client polls it.
   A `Phantom.Dashboard.History.Store` implements `update_task/3` and `tasks/1` for it.

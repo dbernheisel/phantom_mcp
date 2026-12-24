@@ -90,6 +90,7 @@ shows.
 | Registry | The tools, prompts and resources each MCP router has now, who added each, how often it was called and when last, and the names clients called that no router has |
 | Tasks | The tasks that tools started, by the state a client was last told, and the questions waiting on a client or no longer waiting, with how each ended |
 | A2A | What other agents ask of yours, how often each method fails and how long it takes, and whether the updates pushed to their webhooks arrive, with the latest that failed |
+| Auth failures | The requests that were turned away, counted by reason, with the latest ones and the origins that were refused. Off until you turn it on |
 | Overview | Memory by kind and its change over 5 seconds, I/O, run queues, and on request the allocators |
 | System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
@@ -114,6 +115,7 @@ Some pages need something in your application. While the node that serves the
 dashboard doesn't have it, the page is dimmed in the sidebar and says what to
 add when picked:
 
+- **Auth failures** is off until you [turn it on](#auth-failures).
 - **OS** needs `os_mon`. Add it in `mix.exs`:
 
   ```elixir
@@ -302,7 +304,7 @@ A2A shows the traffic of your [A2A agents](a2a.md), from the [call history](#cal
 **Requests** has each agent and method that other agents asked for. One failed when it was
 answered with a protocol error, or raised. It counts neither a task that your agent answers as
 failed nor an error after a stream started, and a request turned away before it reached an
-agent, such as one without authorization, isn't here. A streamed request takes as long as its
+agent, such as one without authorization, isn't here or under Auth failures. A streamed request takes as long as its
 stream stays open. Without requests, the page names your routers when none of them has an
 agent. It finds the ones that are loaded: all of them in a release, and in development those
 that were used.
@@ -327,6 +329,78 @@ A job can be tried again on another node: pick all nodes to see its tries as one
 What a message or an update says is never stored. A webhook shows as its host only, since the
 rest of its URL can hold a secret, and a task's ID as its first 8 characters, since the whole
 one can give access to the task.
+
+## Auth failures
+
+Auth failures shows the requests that Phantom turned away before they reached a tool. That
+says who was turned away, so it's off, and nothing is recorded for it, until you turn it on
+beside [`:capture`](#call-history):
+
+```elixir
+config :phantom_mcp_dashboard, :history, capture: true, auth_failures: true
+```
+
+Everyone who can open the dashboard can then open this page too.
+
+| Reason | Answer | Decided by |
+| --- | --- | --- |
+| Origin not allowed | 403 | Phantom, from `:origins` |
+| Host not allowed | 403 | Phantom, from `:hosts` |
+| Request too large | 413 | Phantom, from `:max_request_size` |
+| Not signed in, or token refused | 401 | Your router's `c:Phantom.Router.connect/2` |
+| Forbidden | 403 | Your router's `c:Phantom.Router.connect/2` |
+| Too many requests | As you say | Your rate limiter, [when it reports them](#your-own-refusals) |
+
+A client that signs in with OAuth is told how by a 401, so some of those are no failure.
+
+**Recent** has each request's reason, its node, and:
+
+- **Origin**: the one that was refused, so you can see which site to allow. It's what the
+  client sent, which isn't proof of where it came from. For another reason it's a dash, also
+  when the request had an origin.
+- **Path**: where your router forwards to `Phantom.Plug`, such as `/mcp`. The rest of a
+  request's path is left out, with `…` in place of a param, since it can hold a token. It's a
+  dash when nothing forwards to the plug.
+
+A token, or a header other than a refused origin, is never in the event, the history or the
+page.
+
+Each node keeps as many of these as its history keeps calls, apart from them, so a client that's
+refused over and over pushes out older refusals and never a call.
+
+These aren't here:
+
+- A request that `connect/2` answers with `{:not_found, _}` or `{:error, _}`, or that isn't a
+  valid MCP request.
+- One that's refused before it reaches Phantom, such as by your own plugs, or by `Plug.Parsers`
+  for a body over its `:length`.
+- One that `Phantom.A2A.Plug` refuses.
+
+### Your own refusals
+
+Phantom has no rate limiter. To have the requests that yours refuses on this page, emit
+Phantom's event from it:
+
+```elixir
+:telemetry.execute(
+  [:phantom, :plug, :request, :rejected],
+  %{system_time: System.system_time()},
+  %{
+    kind: :auth_failure,
+    reason: :rate_limited,
+    status: 429,
+    router: MyApp.MCP.Router,
+    path: "/mcp",
+    origin: nil
+  }
+)
+```
+
+The `:reason` must be an atom. A request with any other isn't recorded, and logs an error. One
+of your own, such as `:banned`, shows as it is, decided by your application. Give the `:path`
+as text of your own and not the request's, which can hold a token. The history keeps only the
+reason, the status and the path, whatever else you add. Your own handlers can listen for this
+event too: see `m:Phantom.Plug#module-rejected-requests`.
 
 ## Processes
 
@@ -419,7 +493,7 @@ Supervisors has a tab for each node instead, and a process has a column for
 each. The dashboard keeps the node picked from page to page, in the address. A
 node that doesn't answer in time is named on the page, beside what the others
 returned. A node must run `phantom_mcp` to be read, and `phantom_mcp_dashboard`
-too for Calls, Sessions, Clients, Registry, Tasks and A2A.
+too for Calls, Sessions, Clients, Registry, Tasks, A2A and Auth failures.
 
 ## LiveDashboard pages
 
@@ -483,8 +557,8 @@ The dashboard keeps a bounded history of MCP calls on each node that runs
 | `Phantom.Dashboard.History.ETSStore` (default) | In memory | Lost |
 | `Phantom.Dashboard.History.DETSStore` | In memory and in a file | Loaded from the file |
 
-The Calls, Sessions, Clients, Registry, Tasks and A2A pages show it. Recording is off until
-you turn on `:capture`:
+The Calls, Sessions, Clients, Registry, Tasks, A2A and Auth failures pages show it. Recording
+is off until you turn on `:capture`:
 
 ```elixir
 config :phantom_mcp_dashboard, :history,
@@ -517,9 +591,12 @@ A client can poll a task every few seconds, so those requests aren't entries. Th
 has one record for each task instead, with the last 30 states that were sent and when. Of
 many polls that were told the same, it keeps only some.
 
+The requests that Phantom turned away are recorded only with
+[`:auth_failures`](#auth-failures) too.
+
 Past `:max_entries`, 1,000 by default, each new entry drops the oldest one, in
-memory and in the file. As many tasks and as many elicitations are kept beside the
-entries. The bound counts entries, not bytes.
+memory and in the file. As many tasks, elicitations and requests turned away are kept beside
+the entries. The bound counts entries, not bytes.
 
 The history is per node: each node keeps the calls it handled, nothing is shared
 between nodes, and each node needs its own file. Read another node's history
@@ -528,8 +605,9 @@ with `:erpc.call(node, Phantom.Dashboard.History, :list, [])`.
 `Phantom.Dashboard.History.list/1` and `Phantom.Dashboard.History.counts/1`
 filter by method, name, session, trace, client, task and time.
 `Phantom.Dashboard.History.elicitations/1` lists the questions that wait for a
-client's answer, and how the others ended, and `Phantom.Dashboard.History.tasks/0`
-the tasks. For another store, implement `Phantom.Dashboard.History.Store`.
+client's answer, and how the others ended, `Phantom.Dashboard.History.tasks/0`
+the tasks, and `Phantom.Dashboard.History.list(kind: :auth_failure)` the requests turned
+away. For another store, implement `Phantom.Dashboard.History.Store`.
 
 ## A page in your own LiveView
 
@@ -541,7 +619,7 @@ Each page is a LiveComponent that works without the rest of the dashboard:
 
 The pages are `Phantom.Dashboard.WorthALook`, `Phantom.Dashboard.Calls`,
 `Phantom.Dashboard.Sessions`, `Phantom.Dashboard.Clients`, `Phantom.Dashboard.Registry`,
-`Phantom.Dashboard.Tasks`, `Phantom.Dashboard.A2A`,
+`Phantom.Dashboard.Tasks`, `Phantom.Dashboard.A2A`, `Phantom.Dashboard.AuthFailures`,
 `Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`, `Phantom.Dashboard.OS`,
 `Phantom.Dashboard.Processes`, `Phantom.Dashboard.Supervisors`,
 `Phantom.Dashboard.ETS`, `Phantom.Dashboard.Ports`, `Phantom.Dashboard.Errors`,
