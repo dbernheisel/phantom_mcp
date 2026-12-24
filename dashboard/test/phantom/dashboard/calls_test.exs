@@ -331,6 +331,7 @@ defmodule Phantom.Dashboard.CallsTest do
       end
     end
 
+    @tag :capture_log
     test "stay, with their own kind picked, when reading another fails" do
       record(outcome: :tool_error)
       {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: %{"page" => Calls})
@@ -349,6 +350,7 @@ defmodule Phantom.Dashboard.CallsTest do
       assert has_element?(view, "#page-failures", "96 bytes")
     end
 
+    @tag :capture_log
     test "are as many as before when reading more fails, and then on Refresh" do
       for n <- 1..41, do: record(outcome: :tool_error, at: @at + n)
       {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: %{"page" => Calls})
