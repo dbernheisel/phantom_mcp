@@ -16,3 +16,7 @@
 - New: the `:runtime_opts` option of `runtime_dashboard`, and `runtime_opts` on
   each page, read with options of `Phantom.Tools.Runtime`, such as `:timeout`
   or `:env_keys`.
+- New: the Processes, Supervisors, ETS and Ports pages. A process with a
+  registered name is shown on every node side by side, with its health on each.
+- New: maps on Processes and Supervisors, drawn by Pele, which the dashboard
+  serves itself and loads with the first map.

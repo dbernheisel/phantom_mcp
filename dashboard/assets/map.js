@@ -1,0 +1,80 @@
+// The hook of a map: draws its element's data-source with Pele, which it loads
+// from data-script the first time a page shows a map.
+(() => {
+  let loading;
+
+  const loadPele = (src) =>
+    (loading ||= new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = src;
+      script.nonce = document.querySelector("script[nonce]")?.nonce ?? "";
+      script.onload = () => resolve(window.Pele);
+      script.onerror = () => {
+        loading = undefined;
+        script.remove();
+        reject(new Error(`couldn't load ${src}`));
+      };
+      document.head.append(script);
+    }));
+
+  // A content security policy with nonces blocks style attributes in markup,
+  // but not styles that a script sets.
+  const sanitize = (svg) => {
+    const template = document.createElement("template");
+    template.innerHTML = svg.replaceAll(' style="', ' data-style="');
+    const node = document.importNode(template.content, true).firstElementChild;
+
+    for (const element of [node, ...node.querySelectorAll("[data-style]")]) {
+      element.style.cssText = element.dataset.style ?? "";
+      element.removeAttribute("data-style");
+    }
+    return node;
+  };
+
+  // Pele's own zoom buttons need style attributes too, so the page has its own.
+  const options = {
+    fontSize: 14,
+    images: false,
+    links: false,
+    sanitize,
+    zoom: { always: true, controls: false },
+  };
+
+  window.RuntimeMap = {
+    mounted() {
+      this.drawing = this.el.querySelector("[role=img]");
+
+      this.el.addEventListener("click", ({ target }) => {
+        const by = target.closest("[data-zoom]")?.dataset.zoom;
+        const zoom = this.diagram?.zoom;
+        if (!by || !zoom) return;
+        by === "reset" ? zoom.reset() : zoom.zoomBy(Number(by));
+      });
+
+      this.draw();
+    },
+
+    updated() {
+      this.draw();
+    },
+
+    destroyed() {
+      this.diagram?.destroy();
+    },
+
+    async draw() {
+      this.drawing.setAttribute("aria-label", this.el.dataset.label);
+
+      try {
+        const pele = await loadPele(this.el.dataset.script);
+        const source = this.el.dataset.source;
+
+        if (!this.el.isConnected) return;
+        if (!this.diagram) this.diagram = pele.mount(this.drawing, source, options);
+        else if (this.diagram.source !== source) this.diagram.update(source);
+      } catch {
+        this.drawing.textContent = "Couldn't load the map.";
+      }
+    },
+  };
+})();

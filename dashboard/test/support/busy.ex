@@ -1,0 +1,39 @@
+defmodule Phantom.DashboardTest.Busy do
+  # A named process, on this node or another, that leaves its messages waiting.
+  def start(name, node, waiting) do
+    {:ok, pid} = :erpc.call(node, Agent, :start, [Map, :new, [], [name: name]])
+    pile_up(pid, waiting)
+  end
+
+  # Suspended, a process answers only system messages.
+  def pile_up(pid, waiting) do
+    :sys.suspend(pid)
+    for _message <- 1..waiting//1, do: send(pid, :work)
+    pid
+  end
+
+  # A process on the same node that monitors it, as one that waits for a reply does.
+  def watch(pid) do
+    watcher = Node.spawn(node(pid), __MODULE__, :monitor, [pid, self()])
+
+    receive do
+      {^watcher, :monitoring} -> watcher
+    end
+  end
+
+  def monitor(pid, test) do
+    Process.monitor(pid)
+    send(test, {self(), :monitoring})
+    Process.sleep(:infinity)
+  end
+
+  # Until it's gone, the next test's pages list it too.
+  def kill(pid) do
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+    end
+  end
+end

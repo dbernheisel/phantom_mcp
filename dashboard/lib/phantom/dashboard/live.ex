@@ -4,11 +4,16 @@ defmodule Phantom.Dashboard.Live do
 
   import Phantom.Dashboard.Components
 
+  alias Phantom.Dashboard.Assets
   alias Phantom.Dashboard.Errors
+  alias Phantom.Dashboard.ETS
   alias Phantom.Dashboard.OS
   alias Phantom.Dashboard.Overview
   alias Phantom.Dashboard.Page
   alias Phantom.Dashboard.PageNotFound
+  alias Phantom.Dashboard.Ports
+  alias Phantom.Dashboard.Processes
+  alias Phantom.Dashboard.Supervisors
   alias Phantom.Dashboard.System
 
   # In the sidebar's order, a group's pages together. `component` is the
@@ -17,6 +22,10 @@ defmodule Phantom.Dashboard.Live do
     %{path: "overview", title: "Overview", group: "Node", component: Overview},
     %{path: "system", title: "System", group: "Node", component: System},
     %{path: "os", title: "OS", group: "Node", component: OS},
+    %{path: "processes", title: "Processes", group: "Processes", component: Processes},
+    %{path: "supervisors", title: "Supervisors", group: "Processes", component: Supervisors},
+    %{path: "ets", title: "ETS", group: "Processes", component: ETS},
+    %{path: "ports", title: "Ports", group: "Processes", component: Ports},
     %{path: "errors", title: "Errors", group: "Activity", component: Errors}
   ]
 
@@ -35,7 +44,15 @@ defmodule Phantom.Dashboard.Live do
   @impl true
   def handle_params(params, uri, socket) do
     page = find_page(params["runtime_dashboard_page"])
-    {:noreply, assign(socket, page: page, page_title: page.title, node: picked_node(uri))}
+    kept = kept_in(uri)
+
+    {:noreply,
+     assign(socket,
+       page: page,
+       page_title: page.title,
+       node: kept["node"],
+       process: kept["process"]
+     )}
   end
 
   @impl true
@@ -43,10 +60,16 @@ defmodule Phantom.Dashboard.Live do
     do: {:noreply, open(socket, find_page(path), socket.assigns.node)}
 
   def handle_event("select_node", %{"node" => node}, socket),
-    do: {:noreply, open(socket, socket.assigns.page, node)}
+    do: {:noreply, open(socket, socket.assigns.page, node, socket.assigns.process)}
 
-  defp open(socket, page, node),
-    do: push_patch(socket, to: page_path(socket.assigns.base_path, page, node))
+  def handle_event("open_process", %{"process" => process, "node" => node}, socket),
+    do: {:noreply, open(socket, socket.assigns.page, node, process)}
+
+  def handle_event("close_process", _params, socket),
+    do: {:noreply, open(socket, socket.assigns.page, socket.assigns.node)}
+
+  defp open(socket, page, node, process \\ nil),
+    do: push_patch(socket, to: page_path(socket.assigns.base_path, page, node, process))
 
   @impl true
   def render(assigns) do
@@ -58,7 +81,8 @@ defmodule Phantom.Dashboard.Live do
           module={@page.component}
           id={@page.path}
           runtime_opts={@runtime_opts}
-          {Page.kept_by_parent(@node)}
+          map_script={Assets.pele_path(@base_path)}
+          {Page.kept_by_parent(@node, @process)}
         />
       </main>
     </div>
@@ -66,7 +90,7 @@ defmodule Phantom.Dashboard.Live do
   end
 
   # From the query alone: in the params, a host's scope can have a `:node` too.
-  defp picked_node(uri), do: URI.decode_query(URI.parse(uri).query || "")["node"]
+  defp kept_in(uri), do: URI.decode_query(URI.parse(uri).query || "")
 
   defp check_available(%{component: OS} = page) do
     if OS.running?(), do: page, else: Map.put(page, :unavailable, OS.how_to_add())

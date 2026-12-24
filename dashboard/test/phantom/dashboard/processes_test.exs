@@ -1,0 +1,346 @@
+defmodule Phantom.Dashboard.ProcessesTest do
+  # Not async: starts nodes, which every node picker lists.
+  use ExUnit.Case, async: false
+
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  alias Phantom.Dashboard.Processes
+  alias Phantom.DashboardTest.Busy
+  alias Phantom.DashboardTest.PageLive
+  alias Phantom.DashboardTest.Peer
+
+  @endpoint Phantom.DashboardTest.Endpoint
+  @timeout to_timeout(second: 5)
+
+  defp open(path) do
+    {:ok, view, _html} = live(build_conn(), path)
+    render_async(view, @timeout)
+    view
+  end
+
+  defp click(view, selector, text \\ nil) do
+    view |> element(selector, text) |> render_click()
+    render_async(view, @timeout)
+  end
+
+  defp busy(name, waiting, node \\ node()) do
+    pid = Busy.start(name, node, waiting)
+    on_exit(fn -> if node == node(), do: Busy.kill(pid) end)
+    pid
+  end
+
+  defp peer(name) do
+    {peer, node} = Peer.start(name)
+    on_exit(fn -> Peer.stop(peer, node) end)
+    node
+  end
+
+  defp watch(pid) do
+    watcher = Busy.watch(pid)
+    on_exit(fn -> Busy.kill(watcher) end)
+  end
+
+  # The cells of a row of the process's table, by its heading.
+  defp cells(view, heading) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(".matrix tbody tr")
+    |> Enum.find(&(&1 |> LazyHTML.query("th") |> LazyHTML.text() == heading))
+    |> LazyHTML.query("td")
+    |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+  end
+
+  defp source(view) do
+    [source] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("[phx-hook=RuntimeMap]")
+      |> LazyHTML.attribute("data-source")
+
+    source
+  end
+
+  describe "the table" do
+    test "has the processes with the most messages waiting first" do
+      busy(:dashboard_piling, 1_200)
+      busy(:dashboard_slow, 150)
+      view = open("/runtime/processes")
+
+      assert has_element?(
+               view,
+               "header .meta",
+               ~r/Top 100 of [\d,]+, most messages waiting first/
+             )
+
+      assert has_element?(view, "tbody tr:nth-child(1)", ":dashboard_piling")
+      assert has_element?(view, "tbody tr:nth-child(1) td.hot", "1,200")
+      assert has_element?(view, "tbody tr:nth-child(2) td.warn", "150")
+      assert has_element?(view, "th[aria-sort=descending]", "Messages waiting")
+      refute has_element?(view, "th", "Node")
+      refute has_element?(view, ".notes", "Showing")
+    end
+
+    test "sorts by memory or reductions" do
+      view = open("/runtime/processes")
+      click(view, "th button", "Memory")
+      assert has_element?(view, "th[aria-sort=descending]", "Memory")
+      refute has_element?(view, "th[aria-sort=descending]", "Messages waiting")
+      assert has_element?(view, "header .meta", "most memory first")
+
+      click(view, "th button", "Reductions")
+      assert has_element?(view, "header .meta", "most reductions first")
+    end
+
+    test "masks what a label holds, and says so" do
+      pid =
+        start_supervised!({Agent, fn -> Process.set_label({:import_job, "ada@example.com"}) end})
+
+      Busy.pile_up(pid, 2_000)
+      view = open("/runtime/processes")
+      assert has_element?(view, "tbody tr:nth-child(1)", "{:import_job, *}")
+      assert has_element?(view, "#processes", "Labels keep atoms and module names")
+
+      click(view, "tbody tr:nth-child(1) button")
+      assert cells(view, "Label") == ["{:import_job, *}"]
+      refute render(view) =~ "ada@example.com"
+    end
+
+    test "names each process's node while it shows all of them" do
+      other = peer(:dashboard_listed)
+      busy(:dashboard_elsewhere, 1_500, other)
+      view = open("/runtime/processes?node=all")
+
+      assert has_element?(view, "th", "Node")
+      assert has_element?(view, "tbody tr:nth-child(1)", ":dashboard_elsewhere")
+      assert has_element?(view, "tbody tr:nth-child(1)", to_string(other))
+    end
+  end
+
+  describe "one process" do
+    test "a named one has a column for each node, with its health on top" do
+      other = peer(:dashboard_column)
+      busy(:dashboard_pricing, 1_200)
+      busy(:dashboard_pricing, 0, other)
+      view = open("/runtime/processes")
+
+      click(view, "tbody tr:nth-child(1) button")
+      assert_patch(view)
+      assert has_element?(view, "h1", ":dashboard_pricing")
+      assert has_element?(view, ".matrix thead th:nth-child(2)", to_string(node()))
+      assert has_element?(view, ".matrix thead th:nth-child(3)", to_string(other))
+      assert has_element?(view, ".matrix tbody tr:first-child th", "Health")
+      assert cells(view, "Health") == ["Act now: messages are piling up", "Fine"]
+      assert cells(view, "Messages waiting") == ["1,200", "0"]
+      assert has_element?(view, "h2", "Around it on #{node()}")
+    end
+
+    test "has what the mockup's detail has" do
+      busy(:dashboard_detail, 0)
+      view = open("/runtime/processes?process=:dashboard_detail")
+
+      assert cells(view, "Running") == [":gen_server.loop/5"] or
+               cells(view, "Running") == [":sys.suspend_loop_hib/6"] or
+               match?([":sys." <> _], cells(view, "Running"))
+
+      assert [_, _] = cells(view, "Group leader") |> hd() |> String.split("#PID<")
+      assert cells(view, "Stack size") |> hd() =~ ~r/^[\d,]+ words$/
+
+      assert cells(view, "Garbage collection") |> hd() =~
+               ~r/^minor [\d,]+, full sweep after 65,535$/
+
+      assert cells(view, "Error handler") == ["error_handler"]
+      assert cells(view, "Suspending") == ["0 processes"]
+    end
+
+    test "says where a named one isn't running" do
+      other = peer(:dashboard_without)
+      busy(:dashboard_only_here, 150)
+      view = open("/runtime/processes?process=:dashboard_only_here&node=#{other}")
+
+      assert cells(view, "Health") == ["Soon: messages are waiting", "Not running here"]
+      assert has_element?(view, "#processes", ":dashboard_only_here isn't running on #{other}")
+    end
+
+    test "picking a column draws what's around the process on that node" do
+      other = peer(:dashboard_around)
+      busy(:dashboard_shared, 0)
+      other |> then(&busy(:dashboard_shared, 0, &1)) |> watch()
+
+      view = open("/runtime/processes?process=:dashboard_shared")
+      assert has_element?(view, "th[aria-current]", to_string(node()))
+      refute source(view) =~ "monitors"
+
+      click(view, ".matrix thead button", to_string(other))
+      assert_patch(view)
+      assert has_element?(view, "th[aria-current]", to_string(other))
+      assert has_element?(view, "h2", "Around it on #{other}")
+      assert source(view) =~ "-. monitors .->"
+      assert cells(view, "Monitored by") == ["0 processes", "1 process"]
+    end
+
+    test "draws the node where the most messages wait while all are picked" do
+      other = peer(:dashboard_busiest)
+      busy(:dashboard_worst, 5)
+      busy(:dashboard_worst, 200, other)
+      view = open("/runtime/processes?process=:dashboard_worst&node=all")
+      assert has_element?(view, "h2", "Around it on #{other}")
+    end
+
+    test "draws who supervises it and what it supervises" do
+      name = :dashboard_supervisor
+
+      agent = %{
+        id: :agent,
+        start: {Agent, :start_link, [Map, :new, [], [name: :dashboard_child]]}
+      }
+
+      start_supervised!(%{
+        id: name,
+        start: {Supervisor, :start_link, [[agent], [strategy: :one_for_one, name: name]]},
+        type: :supervisor
+      })
+
+      view = open("/runtime/processes?process=:dashboard_child")
+      assert source(view) =~ ~r/p0_0\["#58;dashboard_supervisor"\]/
+      assert source(view) =~ "p0_0 --> p0\n"
+      refute source(view) =~ "---"
+      assert has_element?(view, "[data-label*='Supervised by :dashboard_supervisor.']")
+
+      view = open("/runtime/processes?process=:dashboard_supervisor")
+      assert has_element?(view, "[data-label*='Supervises :dashboard_child.']")
+    end
+
+    test "draws a process related in two ways once" do
+      # Task.async/1 both links and monitors.
+      start_supervised!(
+        {Agent, fn -> Task.async(Process, :sleep, [:infinity]) end}
+        |> Supervisor.child_spec(
+          start:
+            {Agent, :start_link,
+             [Task, :async, [Process, :sleep, [:infinity]], [name: :dashboard_async]]}
+        )
+      )
+
+      source = source(open("/runtime/processes?process=:dashboard_async"))
+      assert [_once] = Regex.scan(~r/Process.sleep/, source)
+      assert [_, task] = Regex.run(~r/(p0_\d+)\["Process.sleep/, source)
+      assert source =~ "p0 --- #{task}\n"
+      assert source =~ "p0 -. monitors .-> #{task}\n"
+    end
+
+    test "counts the many that wait on one by what they run" do
+      pid = busy(:dashboard_awaited, 0)
+      for _watcher <- 1..60, do: watch(pid)
+      view = open("/runtime/processes?process=:dashboard_awaited")
+      assert cells(view, "Monitored by") == ["60 processes"]
+      assert source(view) =~ "50 processes"
+      assert source(view) =~ "10 more processes"
+      refute source(view) =~ "subgraph"
+    end
+
+    test "an unnamed one has a single column, on its own node" do
+      other = peer(:dashboard_unnamed)
+      {:ok, pid} = :erpc.call(other, Agent, :start, [Map, :new, []])
+      Busy.pile_up(pid, 3_000)
+
+      view = open("/runtime/processes?node=all")
+      click(view, "tbody tr:nth-child(1) button")
+      local = :erpc.call(other, Kernel, :inspect, [pid])
+      assert has_element?(view, "h1", local)
+      assert cells(view, "Process") == [local]
+      assert cells(view, "Messages waiting") == ["3,000"]
+      assert has_element?(view, ".matrix thead th:nth-child(2)", to_string(other))
+      refute has_element?(view, ".matrix thead th:nth-child(3)")
+      refute has_element?(view, "#processes-nodes")
+    end
+
+    test "says when it's gone, and goes back to the list" do
+      view = open("/runtime/processes?process=%23PID<0.999999.0>")
+      assert has_element?(view, "#processes", "isn't running")
+
+      click(view, "header button", "All processes")
+      assert_patch(view, "/runtime/processes")
+      assert has_element?(view, "h1", "Processes")
+      assert has_element?(view, "tbody tr")
+    end
+
+    test "a node that times out is named beside the others' columns" do
+      {os_pid, stuck} = Peer.start_stuck(:dashboard_stuck_process)
+      on_exit(fn -> Peer.kill(os_pid, stuck) end)
+      busy(:dashboard_partial, 0)
+      view = open("/hurried/processes?process=:dashboard_partial")
+
+      assert has_element?(view, "[role=alert]", "Partial: #{stuck} timed out after 1 s")
+      assert cells(view, "Health") == ["Fine", "Didn't answer"]
+    end
+
+    test "opens and closes alone in the host's own LiveView" do
+      busy(:dashboard_embedded, 1_000)
+
+      {:ok, view, _html} =
+        live_isolated(build_conn(), PageLive, session: %{"page" => Processes})
+
+      render_async(view, @timeout)
+      click(view, "tbody tr:nth-child(1) button")
+      assert has_element?(view, "h1", ":dashboard_embedded")
+
+      # In words, since the host hasn't said where the script is that draws maps.
+      refute has_element?(view, "[phx-hook]")
+      assert has_element?(view, "#page", "Nothing is linked to it")
+
+      click(view, "header button", "All processes")
+      assert has_element?(view, "h1", "Processes")
+    end
+  end
+
+  describe "the map" do
+    test "draws the few with messages waiting, and who monitors them, inside their node" do
+      pid = busy(:dashboard_mapped, 900)
+      watch(pid)
+      for number <- 1..6, do: busy(:"dashboard_mapped_#{number}", 10 + number)
+
+      view = open("/runtime/processes")
+      click(view, ".seg button", "Map")
+      assert has_element?(view, ".seg button[aria-pressed=true]", "Map")
+
+      assert has_element?(
+               view,
+               "header .meta",
+               "The 5 with the most messages waiting, and who monitors them"
+             )
+
+      refute has_element?(view, "table")
+
+      source = source(view)
+      assert source =~ "subgraph"
+      assert source =~ ~r/warn_\w+\["#58;dashboard_mapped<br\/>900 messages waiting"\]/
+      assert source =~ "-. monitors .->"
+      assert length(Regex.scan(~r/messages waiting/, source)) == 5
+    end
+
+    test "says so when no messages are waiting" do
+      other = peer(:dashboard_idle)
+      view = open("/runtime/processes?node=#{other}")
+      click(view, ".seg button", "Map")
+      assert has_element?(view, "#processes", "No messages are waiting")
+      refute has_element?(view, "[phx-hook]")
+    end
+
+    test "draws the largest when the table is sorted by memory" do
+      view = open("/runtime/processes")
+      click(view, "th button", "Memory")
+      click(view, ".seg button", "Map")
+
+      assert has_element?(
+               view,
+               "header .meta",
+               "The 5 with the most memory, and who monitors them"
+             )
+
+      assert source(view) =~ "MB"
+    end
+  end
+end

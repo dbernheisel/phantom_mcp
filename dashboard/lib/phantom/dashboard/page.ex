@@ -17,18 +17,22 @@ defmodule Phantom.Dashboard.Page do
   def update(assigns, socket, read) do
     socket = assign(socket, Map.merge(defaults(socket), assigns))
 
-    if socket.assigns.selected == socket.assigns[:read_node],
+    if shown(socket.assigns) == socket.assigns[:read],
       do: socket,
       else: read_all(socket, read)
   end
+
+  # What the page is about: the node picked, and on Processes the one opened.
+  defp shown(assigns), do: {assigns.selected, assigns[:process]}
 
   defp defaults(%{assigns: %{selected: _node}}), do: %{}
 
   defp defaults(socket),
     do: %{selected: this_node(), picker_target: socket.assigns.myself, runtime_opts: []}
 
-  @doc "The assigns of a page whose parent keeps the node picked."
-  def kept_by_parent(node), do: %{selected: node || this_node(), picker_target: nil}
+  @doc "The assigns of a page whose parent keeps the node picked, and the process opened."
+  def kept_by_parent(node, process),
+    do: %{selected: node || this_node(), process: process, picker_target: nil}
 
   def handle_event("select_node", %{"node" => node}, socket, read),
     do: socket |> assign(selected: node) |> read_all(read)
@@ -38,14 +42,17 @@ defmodule Phantom.Dashboard.Page do
   @doc """
   Reads the node picked with one of `Phantom.Tools.Runtime`'s functions, and
   assigns its result to `key` with when it was read and how long that took.
-  What was read before stays until then, unless it's another node's.
+  What was read before stays until then, unless it's another node's. A page that
+  still wants that says `keep: true`, and one that doesn't want any of it,
+  `keep: false`.
   """
-  def read(socket, key, runtime_function, args \\ %{}) do
-    %{selected: node, runtime_opts: opts, read_node: read_node} = socket.assigns
+  def read(socket, key, runtime_function, args \\ %{}, opts \\ []) do
+    %{selected: node, runtime_opts: runtime_opts, read: read} = socket.assigns
     args = Map.put(args, "nodes", [node])
+    keep? = Keyword.get(opts, :keep, shown(socket.assigns) == read)
 
-    assign_async(socket, key, fn -> read_runtime(key, runtime_function, args, opts) end,
-      reset: node != read_node
+    assign_async(socket, key, fn -> read_runtime(key, runtime_function, args, runtime_opts) end,
+      reset: not keep?
     )
   end
 
@@ -59,9 +66,31 @@ defmodule Phantom.Dashboard.Page do
 
   defp read_all(socket, read) do
     socket
-    |> assign(nodes: connected_nodes(), read_node: socket.assigns[:read_node])
+    |> assign(nodes: connected_nodes(), read: socket.assigns[:read])
     |> read.()
-    |> assign(read_node: socket.assigns.selected)
+    |> assign(read: shown(socket.assigns))
+  end
+
+  @doc "The nodes of a page that reads every one, whichever is picked: that one too, if it's gone."
+  def every_node(picked), do: Enum.uniq(connected_nodes() ++ [picked]) -- ["all"]
+
+  @doc """
+  Calls one of `Phantom.Tools.Runtime`'s functions for each node apart, since
+  its caps are for all the nodes of a call together.
+  """
+  def read_each(nodes, runtime_function, args, opts) do
+    nodes
+    |> Task.async_stream(&runtime_function.(Map.put(args, "nodes", [&1]), opts),
+      max_concurrency: length(nodes),
+      timeout: :infinity
+    )
+    |> Enum.zip_with(nodes, fn {:ok, {:ok, result}}, node -> {node, result} end)
+  end
+
+  @doc "A result without the runtime's note of how many rows it has, for a page whose header says so."
+  def without_count_note({:ok, result}) do
+    note = "Showing #{length(result.rows)} of #{result.total} rows."
+    {:ok, %{result | notes: result.notes -- [note]}}
   end
 
   @doc "How long to measure for: `wanted_ms`, or the host's `:max_window_ms` when that's less."

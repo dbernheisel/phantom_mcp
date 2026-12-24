@@ -65,11 +65,15 @@ defmodule Phantom.Dashboard.Components do
     """
   end
 
-  @doc "Where a page is, for the node picked. Without one, for the node that serves it."
-  def page_path(base_path, page, nil), do: "#{base_path}/#{page.path}"
-
-  def page_path(base_path, page, node),
-    do: "#{base_path}/#{page.path}?#{URI.encode_query(node: node)}"
+  @doc """
+  Where a page is, for the node picked. Without one, for the node that serves
+  it. On Processes, it can have the process opened too.
+  """
+  def page_path(base_path, page, node, process \\ nil) do
+    query = for {_key, "" <> _} = kept <- [node: node, process: process], do: kept
+    path = "#{base_path}/#{page.path}"
+    if query == [], do: path, else: "#{path}?#{URI.encode_query(query)}"
+  end
 
   @doc """
   A page: its header and, once read, what's in it, which gets the result.
@@ -84,7 +88,8 @@ defmodule Phantom.Dashboard.Components do
   attr :selected, :string, required: true
   attr :picker_target, :any, required: true, doc: "who gets `select_node`; nil is the LiveView"
   attr :myself, :any, required: true
-  attr :result, Phoenix.LiveView.AsyncResult, required: true, doc: "as `Page.read/4` assigns it"
+  attr :result, Phoenix.LiveView.AsyncResult, required: true, doc: "as `Page.read/5` assigns it"
+  attr :picker, :boolean, default: true, doc: "whether it has a node picker"
 
   slot :meta, doc: "what was read, in a few words"
   slot :controls
@@ -102,7 +107,12 @@ defmodule Phantom.Dashboard.Components do
           <% end %>
         </p>
         {render_slot(@controls)}
-        <form id={"#{@id}-nodes"} phx-change="select_node" phx-target={@picker_target}>
+        <form
+          :if={@picker}
+          id={"#{@id}-nodes"}
+          phx-change="select_node"
+          phx-target={@picker_target}
+        >
           <label>
             Node
             <select name="node">
@@ -127,7 +137,7 @@ defmodule Phantom.Dashboard.Components do
         <span>Loading…</span>
       </div>
       <%= if @result.ok? do %>
-        <.missing_nodes result={@result.result} asked={asked(@nodes, @selected)} />
+        <.missing_nodes result={@result.result} asked={asked(@result.result, @nodes, @selected)} />
         <ul :if={@result.result.notes != []} class="notes">
           <li :for={note <- @result.result.notes}>{note}</li>
         </ul>
@@ -150,15 +160,86 @@ defmodule Phantom.Dashboard.Components do
 
   defp missing_node(%{node: node, error: error}, _took_ms), do: "#{node}: #{error}"
 
-  # How many nodes the page asked.
-  defp asked(nodes, "all"), do: length(nodes)
-  defp asked(_nodes, _name), do: 1
+  # How many nodes the page asked, which can be more than the one picked.
+  defp asked(%{asked: asked}, _nodes, _selected), do: asked
+  defp asked(_result, nodes, "all"), do: length(nodes)
+  defp asked(_result, _nodes, _name), do: 1
 
   # The node picked stays in the list after it disconnects.
   defp node_names(nodes, selected), do: Enum.uniq((nodes ++ [selected]) -- ["all"]) ++ ["all"]
 
   defp node_label("all"), do: "All nodes"
   defp node_label(name), do: if(name == to_string(node()), do: "#{name} (this node)", else: name)
+
+  @doc "Picks between a page's table and its map, with `show` and the `view` picked."
+  attr :view, :string, required: true
+  attr :myself, :any, required: true
+
+  def view_picker(assigns) do
+    ~H"""
+    <span class="seg" role="group" aria-label="Show as">
+      <button
+        :for={{view, title} <- [{"table", "Table"}, {"map", "Map"}]}
+        type="button"
+        aria-pressed={to_string(view == @view)}
+        phx-click="show"
+        phx-value-view={view}
+        phx-target={@myself}
+      >
+        {title}
+      </button>
+    </span>
+    """
+  end
+
+  @doc """
+  How urgent a number of messages waiting is, which is also its class.
+
+      iex> Enum.map([99, 100, 999, 1_000], &Phantom.Dashboard.Components.queue_level/1)
+      [nil, :warn, :warn, :hot]
+  """
+  def queue_level(waiting) when waiting >= 1_000, do: :hot
+  def queue_level(waiting) when waiting >= 100, do: :warn
+  def queue_level(_waiting), do: nil
+
+  @doc """
+  How many rows are shown, of how many.
+
+      iex> Phantom.Dashboard.Components.top(%{rows: [1, 2], total: 14_210}, "process", "processes")
+      "Top 2 of 14,210"
+
+      iex> Phantom.Dashboard.Components.top(%{rows: [1, 2], total: 2}, "process", "processes")
+      "2 processes"
+  """
+  def top(%{rows: rows, total: total}, _one, _many) when length(rows) < total,
+    do: "Top #{length(rows)} of #{format_number(total)}"
+
+  def top(%{total: total}, one, many), do: count(total, one, many)
+
+  @doc """
+  A whole number, with its thousands apart.
+
+      iex> Enum.map([0, 999, 1_000, 1_234_567], &Phantom.Dashboard.Components.format_number/1)
+      ["0", "999", "1,000", "1,234,567"]
+  """
+  def format_number(number),
+    do: number |> to_string() |> String.replace(~r/(?<=\d)(?=(\d{3})+$)/, ",")
+
+  @doc """
+  A large number, rounded.
+
+      iex> Enum.map([999, 410_300, 9_200_000, 12_340_000_000], &Phantom.Dashboard.Components.format_rounded/1)
+      ["999", "410k", "9.2M", "12.3B"]
+  """
+  def format_rounded(number) when number < 1_000, do: to_string(number)
+  def format_rounded(number) when number < 1_000_000, do: "#{div(number, 1_000)}k"
+
+  def format_rounded(number) when number < 1_000_000_000,
+    do: "#{one_decimal(number / 1_000_000)}M"
+
+  def format_rounded(number), do: "#{one_decimal(number / 1_000_000_000)}B"
+
+  defp one_decimal(number), do: :erlang.float_to_binary(number, decimals: 1)
 
   @doc """
   Bytes as people read them.
@@ -173,7 +254,7 @@ defmodule Phantom.Dashboard.Components do
   def format_bytes(bytes), do: format_bytes(bytes / 1024, ~w[KB MB GB TB])
 
   defp format_bytes(size, [unit | larger]) when size < 1024 or larger == [],
-    do: "#{:erlang.float_to_binary(size, decimals: 1)} #{unit}"
+    do: "#{one_decimal(size)} #{unit}"
 
   defp format_bytes(size, [_unit | larger]), do: format_bytes(size / 1024, larger)
 
@@ -212,5 +293,5 @@ defmodule Phantom.Dashboard.Components do
       "3 nodes"
   """
   def count(1, one, _many), do: "1 #{one}"
-  def count(number, _one, many), do: "#{number} #{many}"
+  def count(number, _one, many), do: "#{format_number(number)} #{many}"
 end

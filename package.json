@@ -12,6 +12,7 @@
     "build": "npm run build:js && npm run build:css",
     "build:js": "esbuild assets/js/preview.js --bundle --format=iife --minify --tree-shaking=true --target=es2020 --define:process.env.NODE_ENV=\\\"production\\\" --outfile=priv/static/preview.js",
     "build:css": "tailwindcss -i assets/css/preview.css -o priv/static/preview.css --minify",
+    "build:pele": "esbuild dashboard/assets/pele.entry.js --bundle --format=iife --global-name=Pele --minify --target=es2020 --outfile=dashboard/assets/pele.min.js",
     "build:test": "esbuild test/support/app/mcp/js/mcp_app.js --bundle --format=iife --minify --tree-shaking=true --target=es2020 --define:process.env.NODE_ENV=\\\"production\\\" --outfile=test/support/app/priv/static/mcp_app.js",
     "watch": "npm run watch:js & npm run watch:css & npm run watch:test & wait",
     "watch:js": "esbuild assets/js/preview.js --bundle --format=iife --target=es2020 --define:process.env.NODE_ENV=\\\"development\\\" --outfile=priv/static/preview.js --watch",
@@ -37,6 +38,7 @@
     "@modelcontextprotocol/conformance": "0.2.0-alpha.12",
     "@tailwindcss/cli": "^4.2.4",
     "esbuild": "^0.28.0",
+    "pele": "1.13.0",
     "standardwebhooks": "^1.4.1",
     "tailwindcss": "^4.2.4"
   }

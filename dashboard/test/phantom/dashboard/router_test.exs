@@ -92,10 +92,12 @@ defmodule Phantom.Dashboard.RouterTest do
              {"/other/:runtime_dashboard_page", "other_dashboard"},
              {"/other/css-:runtime_dashboard_hash", nil},
              {"/other/js-:runtime_dashboard_hash", nil},
+             {"/other/pele-:runtime_dashboard_hash", nil},
              {"/runtime", "runtime_dashboard"},
              {"/runtime/:runtime_dashboard_page", "runtime_dashboard"},
              {"/runtime/css-:runtime_dashboard_hash", nil},
-             {"/runtime/js-:runtime_dashboard_hash", nil}
+             {"/runtime/js-:runtime_dashboard_hash", nil},
+             {"/runtime/pele-:runtime_dashboard_hash", nil}
            ] = routes |> Enum.map(&{&1.path, &1.helper}) |> Enum.sort()
   end
 
@@ -140,6 +142,22 @@ defmodule Phantom.Dashboard.RouterTest do
   end
 
   describe "assets" do
+    test "leave Pele, which draws the maps, to load with the first map" do
+      html = build_conn() |> get("/runtime/processes") |> html_response(200)
+      assert %{js: [js]} = paths(html)
+      script = build_conn() |> get(js) |> response(200)
+      pele = Phantom.Dashboard.Assets.pele_path("/runtime")
+
+      refute html =~ pele
+      refute script =~ "PeleError"
+      assert script =~ "RuntimeMap"
+
+      conn = get(build_conn(), pele)
+      assert response(conn, 200) =~ "PeleError"
+      assert response_content_type(conn, :javascript)
+      assert get_resp_header(conn, "cache-control") == ["private, max-age=31536000, immutable"]
+    end
+
     test "run the application's own Phoenix and LiveView" do
       script = build_conn() |> get("/runtime/js-0") |> response(200)
 

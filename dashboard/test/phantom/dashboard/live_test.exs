@@ -5,6 +5,7 @@ defmodule Phantom.Dashboard.LiveTest do
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
 
+  alias Phantom.Dashboard.Assets
   alias Phantom.DashboardTest.Peer
 
   @endpoint Phantom.DashboardTest.Endpoint
@@ -41,10 +42,35 @@ defmodule Phantom.Dashboard.LiveTest do
   end
 
   test "opens each page" do
-    for {path, title} <- [overview: "Overview", system: "System", os: "OS", errors: "Errors"] do
+    for {path, title} <- [
+          overview: "Overview",
+          system: "System",
+          os: "OS",
+          processes: "Processes",
+          supervisors: "Supervisors",
+          ets: "ETS",
+          ports: "Ports",
+          errors: "Errors"
+        ] do
       {:ok, view, _html} = live(build_conn(), "/runtime/#{path}")
       assert has_element?(view, "##{path} h1", title)
       assert has_element?(view, "##{path} button", "Refresh")
+    end
+  end
+
+  test "only the pages with a map say where the script is that draws one" do
+    for path <- ~w[overview system os ets ports errors] do
+      refute has_element?(open("/runtime/#{path}"), "[data-script]")
+    end
+
+    for path <- ~w[processes?process=Phantom.Dashboard.Supervisor supervisors] do
+      view = open("/runtime/#{path}")
+      if path == "supervisors", do: view |> element(".seg button", "Map") |> render_click()
+
+      assert has_element?(
+               view,
+               "[phx-hook=RuntimeMap][data-script='#{Assets.pele_path("/runtime")}']"
+             )
     end
   end
 
@@ -85,7 +111,7 @@ defmodule Phantom.Dashboard.LiveTest do
 
   test "picks one connected node, or all of them" do
     {peer, other} = Peer.start(:dashboard_other)
-    on_exit(fn -> :peer.stop(peer) end)
+    on_exit(fn -> Peer.stop(peer, other) end)
 
     view = open("/runtime")
     assert options(view) == [to_string(node()), to_string(other), "all"]
@@ -126,7 +152,7 @@ defmodule Phantom.Dashboard.LiveTest do
 
   test "a node that times out is named beside what the others returned" do
     {os_pid, stuck} = Peer.start_stuck(:dashboard_stuck)
-    on_exit(fn -> Peer.kill(os_pid) end)
+    on_exit(fn -> Peer.kill(os_pid, stuck) end)
 
     # Opened before any is waited for, so they wait together.
     [overview, system, os, errors, alone] =

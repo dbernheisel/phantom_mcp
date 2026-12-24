@@ -20,5 +20,24 @@ defmodule Phantom.DashboardTest.Peer do
     {os_pid, node}
   end
 
-  def kill(os_pid), do: {_, 0} = System.cmd("kill", ["-KILL", os_pid])
+  def stop(peer, node) do
+    :ok = :peer.stop(peer)
+    wait_until_gone(node)
+  end
+
+  def kill(os_pid, node) do
+    {_, 0} = System.cmd("kill", ["-KILL", os_pid])
+    wait_until_gone(node)
+  end
+
+  # Until then, the next test's pages list it too.
+  defp wait_until_gone(node) do
+    Node.monitor(node, true)
+
+    receive do
+      {:nodedown, ^node} -> :ok
+    after
+      5_000 -> raise "#{node} is still connected"
+    end
+  end
 end

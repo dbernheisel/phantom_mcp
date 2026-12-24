@@ -1,0 +1,85 @@
+defmodule Phantom.Dashboard.Flowchart do
+  @moduledoc false
+  # Draws boxes and arrows as a map, which the hook in assets/map.js gives to
+  # Pele as Mermaid text.
+  use Phoenix.Component
+
+  @arrows %{
+    supervises: "-->",
+    linked: "---",
+    linked_only: "-.-",
+    monitors: "-. monitors .->"
+  }
+
+  @longest_line 60
+
+  @doc "A map, with its buttons to zoom. `label` says in words what it shows."
+  attr :id, :string, required: true
+  attr :source, :string, required: true, doc: "as `source/2` returns it"
+  attr :label, :string, required: true
+  attr :script, :string, required: true, doc: "where Pele is"
+
+  def flowchart(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      class="map"
+      phx-hook="RuntimeMap"
+      phx-update="ignore"
+      data-source={@source}
+      data-label={@label}
+      data-script={@script}
+    >
+      <div role="img">Drawing…</div>
+      <button type="button" data-zoom="1.4" aria-label="Zoom in">+</button>
+      <button type="button" data-zoom="0.7" aria-label="Zoom out">−</button>
+      <button type="button" data-zoom="reset" aria-label="Reset the zoom">⟲</button>
+    </div>
+    """
+  end
+
+  @doc """
+  The Mermaid text of a flowchart.
+
+  A box has an `:id`, its `:lines` of text, and optionally the `:group` it's
+  drawn in and a `:level` of `:hot` or `:warn`, which the stylesheet finds at
+  the start of its ID. An edge is `{from, kind, to}`.
+  """
+  def source(boxes, edges) do
+    ids = Map.new(boxes, &{&1.id, drawn_id(&1)})
+    {alone, grouped} = Enum.split_with(boxes, &(&1[:group] == nil))
+
+    groups =
+      grouped
+      |> Enum.group_by(& &1.group)
+      |> Enum.with_index(fn {name, boxes}, index ->
+        [~s(subgraph group#{index}["#{escape(name)}"]), Enum.map(boxes, &box/1), "end"]
+      end)
+
+    arrows = for {from, kind, to} <- edges, do: "#{ids[from]} #{@arrows[kind]} #{ids[to]}"
+
+    ["flowchart LR", Enum.map(alone, &box/1), groups, arrows]
+    |> List.flatten()
+    |> Enum.map_join(&(&1 <> "\n"))
+  end
+
+  defp box(box), do: ~s(#{drawn_id(box)}["#{Enum.map_join(box.lines, "<br/>", &escape/1)}"])
+
+  defp drawn_id(%{level: level, id: id}) when level != nil, do: "#{level}_#{id}"
+  defp drawn_id(%{id: id}), do: id
+
+  # A name can hold anything, so all but the plainest characters are entities.
+  defp escape(text) do
+    for <<char::utf8 <- shorten(text)>>, into: "" do
+      if char in ?a..?z or char in ?A..?Z or char in ?0..?9 or char in ~c" ._,/-",
+        do: <<char>>,
+        else: "##{char};"
+    end
+  end
+
+  defp shorten(text) do
+    if String.length(text) > @longest_line,
+      do: String.slice(text, 0, @longest_line - 1) <> "…",
+      else: text
+  end
+end
