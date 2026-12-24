@@ -100,15 +100,20 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
   test "records and reads while the file is stalled, and saves once it recovers",
        %{name: name} = ctx do
     store = start_store(ctx, max_entries: 5)
-    record_all(name, 1..1)
     dets = :dets.info(name, :pid)
     :erlang.suspend_process(dets)
+    :erlang.trace(store, true, [:send])
+    record_all(name, 1..1)
     send(name, :save)
+    assert_receive {:trace, ^store, :send, _request, ^dets}, @timeout
 
     recording = Task.async(fn -> record_all(name, 2..100) end)
     assert Task.yield(recording, @timeout)
     assert recorded_at(name) == [100, 99, 98, 97, 96]
-    assert {:message_queue_len, 0} = Process.info(store, :message_queue_len)
+
+    # Only the store's timer may have sent it anything.
+    assert {:messages, messages} = Process.info(store, :messages)
+    assert Enum.reject(messages, &(&1 == :save)) == []
 
     :erlang.resume_process(dets)
     save(name)
