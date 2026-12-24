@@ -54,8 +54,8 @@ defmodule Phantom.Dashboard.History do
       `:input_required` when it answered with a question, or `:cancelled`. For an A2A
       push, `:delivery_failed`.
     * `:error_code` - of a JSON-RPC error, or a webhook's HTTP status.
-    * `:params` and `:request_size` - what was asked, without `_meta`, and its bytes as
-      JSON.
+    * `:params` and `:request_size` - its name and arguments, or a resource's template
+      as its `"uri"`, and their bytes as JSON.
     * `:response_size` - in bytes, or `nil` when there was no response.
     * `:protocol_version`, and `:client_name` and `:client_version`, which nothing
       verifies.
@@ -77,12 +77,14 @@ defmodule Phantom.Dashboard.History do
       `myapp://orders/{id}`.
     * A client's answer to an elicitation, or the request's `_meta`.
     * An A2A message, or more of a webhook's URL than its host.
-    * The arguments in a stack trace, and an exception's message, unless it's from a
-      tool that has no redacted field and asked the client nothing.
+    * The arguments in a stack trace.
+    * An exception's message, unless a tool wrote it with `raise "text"`, has no
+      redacted field, and hasn't asked a client anything since the node started. Other
+      exceptions, such as a `KeyError`, can print the session.
 
   It does store the other arguments of a tool or prompt, up to the size of a request,
-  and the message of such a tool's exception. A task's ID acts as a bearer token, so
-  protect the history as you do your logs.
+  and whatever such a tool puts in the text it raises. A task's ID acts as a bearer
+  token, so protect the history as you do your logs.
 
   ### In the call's process
 

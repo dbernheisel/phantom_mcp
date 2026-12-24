@@ -420,6 +420,16 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       refute stored() =~ "s3cret"
     end
 
+    test "the session or _meta, in the message of an exception that prints a term", %{id: id} do
+      for {name, class} <- [{"misspelled", "KeyError"}, {"mismatched", "MatchError"}] do
+        modern("#{name} #{id}", "tools/call", tool(name), meta: %{"baggage" => "bag_s3cret"})
+        assert %{error_class: ^class, error_message: nil} = entry(name: name)
+      end
+
+      refute stored() =~ "s3cret"
+      refute stored() =~ "baggage"
+    end
+
     test "anything else an event holds" do
       extra = %{
         later: "extra_s3cret",
@@ -539,8 +549,8 @@ defmodule Phantom.Dashboard.History.CaptureTest do
     entries = History.list()
     assert length(entries) == 200
 
-    for binary <- binaries(entries),
-        do: assert(:binary.referenced_byte_size(binary) == byte_size(binary))
+    # Not the string's own size, which OTP 27 gives in bits for a small one.
+    for binary <- binaries(entries), do: assert(:binary.referenced_byte_size(binary) < 1_000)
 
     :erlang.garbage_collect()
     assert :erlang.memory(:binary) - before < 10_000_000
@@ -725,6 +735,32 @@ defmodule Phantom.Dashboard.History.CaptureTest do
 
       assert [%{outcome: :exception, error_message: nil}, %{outcome: :input_required}] =
                History.list(name: "reenter_badly")
+
+      refute stored() =~ "s3cret"
+    end
+
+    test "is in no message, even once the history has dropped the question", %{id: id} do
+      session_id = initialize(id)
+      accept = %{"action" => "accept", "content" => %{"color" => "answer_s3cret"}}
+
+      post("1 #{id}", "tools/call", tool("ask_and_forget"), session_id: session_id)
+      answer(session_id, elicitation(:waiting).id, accept)
+
+      assert %{error_class: "RuntimeError", error_message: nil} =
+               entry(name: "ask_and_forget", session_id: session_id)
+
+      assert History.elicitations() == []
+
+      refute stored() =~ "s3cret"
+      History.trim(0)
+      modern("2 #{id}", "tools/call", tool("ask_and_forget"))
+      elicitation(:waiting)
+      follow_up("2 #{id}", "ask_and_forget", accept)
+
+      eventually(fn -> match?([%{outcome: :exception} | _], History.list()) end)
+
+      assert [%{error_message: nil, protocol_version: "2026-07-28"}] =
+               History.list(name: "ask_and_forget")
 
       refute stored() =~ "s3cret"
     end

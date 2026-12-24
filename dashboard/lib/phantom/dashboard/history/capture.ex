@@ -69,6 +69,8 @@ defmodule Phantom.Dashboard.History.Capture do
   end
 
   defp capture([:phantom, :elicitation, :requested], _measurements, meta) do
+    put_asks_client(meta)
+
     %{
       id: meta.elicitation_id,
       requested_at: now(),
@@ -182,12 +184,11 @@ defmodule Phantom.Dashboard.History.Capture do
 
   defp error_class(kind, _reason, _stacktrace), do: Atom.to_string(kind)
 
-  # A handler can put anything it was given in its message, so there's one only for
-  # a tool that was given nothing sensitive.
-  defp error_message(%{kind: :error, method: "tools/call", request: request} = meta) do
-    if redacts?(request.spec) or asked_client?(meta),
-      do: nil,
-      else: Exception.message(Exception.normalize(:error, meta.reason, meta.stacktrace))
+  # Only a message the handler wrote, with `raise "text"`: a `KeyError`, for one,
+  # prints the map it looked in, which can be the session's. And only for a tool that
+  # was given nothing sensitive, as its text can still hold what it was given.
+  defp error_message(%{reason: %RuntimeError{message: message}, method: "tools/call"} = meta) do
+    if redacts?(meta.request.spec) or asks_client?(meta), do: nil, else: message
   end
 
   defp error_message(_meta), do: nil
@@ -196,14 +197,17 @@ defmodule Phantom.Dashboard.History.Capture do
   defp redacts?(%Tool{input_schema: %{redacted: redacted}}), do: redacted != %{}
   defp redacts?(_unknown), do: true
 
-  defp asked_client?(%{request: %{params: %{"inputResponses" => _answers}}}), do: true
+  defp asks_client?(%{request: %{params: %{"inputResponses" => _answers}}}), do: true
+  defp asks_client?(%{name: name}), do: :persistent_term.get({__MODULE__, :asks, name}, false)
 
-  defp asked_client?(%{request: %{id: request_id}, session: %{id: session_id}}) do
-    Enum.any?(
-      History.elicitations(),
-      &match?(%{request_id: ^request_id, session_id: ^session_id}, &1)
-    )
-  end
+  # From its first question on, a tool's messages could hold a client's answer. The
+  # history can drop the question before its handler raises, and the handler can ask
+  # from another process, so this is kept apart, for as long as the node runs. There's
+  # one for each tool or prompt that asks.
+  defp put_asks_client(%{call: %{name: name}}) when is_binary(name),
+    do: :persistent_term.put({__MODULE__, :asks, copy(name)}, true)
+
+  defp put_asks_client(_meta), do: :ok
 
   # Without the frame's arguments, which are there instead of its arity.
   defp frame({module, function, arity, location}),

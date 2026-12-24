@@ -184,8 +184,8 @@ with its duration, outcome, client, arguments, trace ID and span ID. The states 
 tasks, elicitations, A2A requests and A2A pushes are recorded too. The values of
 fields declared with `redact: true`, the parameters in a resource's URI, and a
 client's answers to elicitations are never stored, but other arguments are, so
-protect the history as you do your logs. See
-`m:Phantom.Dashboard.History#module-capture` for all it stores.
+protect the history as you do your logs. The docs of `Phantom.Dashboard.History`
+list all it stores.
 
 Past `:max_entries`, 1,000 by default, each new entry drops the oldest one, in
 memory and in the file. The bound counts entries, not bytes.
