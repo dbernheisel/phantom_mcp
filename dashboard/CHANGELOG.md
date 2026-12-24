@@ -16,6 +16,9 @@
 - New: the Calls page, from the history: each tool, prompt and resource called, with
   how often it fails, how, and its p50, p95 and p99, and the latest failures with
   their masked request and stack trace.
+- New: the Sessions page, with the live sessions under the node that has their stream or
+  took their last call, and the Clients page, with who connects by name, version and
+  protocol version, how many live sessions and calls each has, and how often those fail.
 - New: the System, OS and Errors pages. OS says how to add `os_mon` when it
   isn't running, and is dimmed in the sidebar.
 - New: every page has Refresh, says when it was read, and names the nodes that

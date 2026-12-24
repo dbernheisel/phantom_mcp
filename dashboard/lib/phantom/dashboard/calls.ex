@@ -30,8 +30,6 @@ defmodule Phantom.Dashboard.Calls do
   @shown_first 5
   @shown_more 20
 
-  @high_error_rate 0.1
-
   @masked "**redacted**"
 
   # What Phantom calls each JSON-RPC error. A handler can answer with others.
@@ -140,7 +138,7 @@ defmodule Phantom.Dashboard.Calls do
             myself={@myself}
           />
         <% end %>
-        <.histories :if={histories?(calls)} id={@id} calls={calls} />
+        <.histories id={@id} read={calls} />
       </.page>
     </div>
     """
@@ -154,28 +152,25 @@ defmodule Phantom.Dashboard.Calls do
 
   defp no_calls(assigns) do
     since = for %{recording_since: since} when since != nil <- assigns.calls.histories, do: since
-    assigns = assign(assigns, since: Enum.max(since, fn -> nil end))
+
+    assigns =
+      assign(assigns,
+        since: Enum.max(since, fn -> nil end),
+        entries?: entries?(assigns.calls.histories)
+      )
 
     ~H"""
     <%= if @since do %>
       <p>
-        No calls {if entries?(@calls), do: "in the history", else: "yet"}{if @calls.errors != [],
+        No calls {if @entries?, do: "in the history", else: "yet"}{if @calls.errors != [],
           do: " on the nodes that answered"}.
-        Phantom has recorded since {time(@since, @calls.read_at)} UTC.
+        Phantom has recorded since {format_unix(@since, @calls.read_at)} UTC.
       </p>
       <p class="fine">
-        {if entries?(@calls), do: "It has only other entries, such as A2A requests."} A call shows here after it finishes.
+        {if @entries?, do: "It has only other entries, such as A2A requests."} A call shows here after it finishes.
       </p>
     <% else %>
-      <p>Phantom isn't recording calls.</p>
-      <p>Turn it on in your configuration. Calls made before then aren't shown.</p>
-      <details>
-        <summary>How to turn it on</summary>
-        <pre>config :phantom_mcp_dashboard, :history, capture: true</pre>
-        <p class="fine">
-          Then restart the application. The history keeps the arguments of calls, except for fields with <code>redact: true</code>.
-        </p>
-      </details>
+      <.recording_off />
     <% end %>
     """
   end
@@ -193,17 +188,9 @@ defmodule Phantom.Dashboard.Calls do
     end
   end
 
-  defp by_name(%{calls: %{rows: all}, page: {page, last}} = assigns) do
+  defp by_name(%{calls: %{rows: all}, page: {page, _last}} = assigns) do
     before = (page - 1) * @rows_per_page
-    rows = Enum.slice(all, before, @rows_per_page)
-
-    assigns =
-      assign(assigns,
-        rows: rows,
-        first?: page == 1,
-        last?: page == last,
-        shown: "#{format_number(before + 1)}–#{format_number(before + length(rows))}"
-      )
+    assigns = assign(assigns, rows: Enum.slice(all, before, @rows_per_page), before: before)
 
     ~H"""
     <div class="scroll">
@@ -236,8 +223,8 @@ defmodule Phantom.Dashboard.Calls do
               </small>
             </td>
             <td class="num">{format_number(row.calls)}</td>
-            <td class={["num", (row.error_rate || 0) >= high_error_rate() && "hot"]}>
-              <.value text={percent(row.error_rate)} />
+            <td class={["num", error_level(row.error_rate)]}>
+              <.value text={format_percent(row.error_rate)} />
             </td>
             <td :for={{kind, _title} <- kinds()} class="num">
               <.value text={failed_by(row.failed[kind])} />
@@ -247,25 +234,21 @@ defmodule Phantom.Dashboard.Calls do
             </td>
             <td class="last">
               <.value text={row.last_failure && in_short(row.last_failure)} />
-              <small :if={row.last_failure}>{time(row.last_failure.at, @calls.read_at)}</small>
+              <small :if={row.last_failure}>{format_unix(row.last_failure.at, @calls.read_at)}</small>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
-    <p :if={not (@first? and @last?)} id={"#{@id}-rows"} class="fine">
-      Showing {@shown} of {format_number(length(@calls.rows))} tools, prompts and resources,
-      the ones that fail most first.
-      <button
-        :for={{to, title, end?} <- [{"previous", "Previous", @first?}, {"next", "Next", @last?}]}
-        type="button"
-        class="link"
-        disabled={end?}
-        phx-click="turn_page"
-        phx-value-to={to}
-        phx-target={@myself}
-      >{title}</button>
-    </p>
+    <.turn_page
+      id={"#{@id}-rows"}
+      before={@before}
+      shown={length(@rows)}
+      total={length(@calls.rows)}
+      myself={@myself}
+    >
+      tools, prompts and resources, the ones that fail most first
+    </.turn_page>
     """
   end
 
@@ -273,9 +256,6 @@ defmodule Phantom.Dashboard.Calls do
     do: ~H"Asked the client a question"
 
   defp asked(assigns), do: ~H|<.link patch={@path}>Asked the client a question</.link>|
-
-  defp value(%{text: nil} = assigns), do: ~H|<span class="mute">–</span>|
-  defp value(assigns), do: ~H"{@text}"
 
   ## The failures
 
@@ -343,7 +323,7 @@ defmodule Phantom.Dashboard.Calls do
                     phx-click="toggle_failure"
                     phx-value-failure={failure.id}
                     phx-target={@myself}
-                  >{time(failure.at, @calls.read_at)}</button>
+                  >{format_unix(failure.at, @calls.read_at)}</button>
                 </td>
                 <td>{kinds()[failure.outcome]}</td>
                 <td class="wrap"><code>{failure.name || failure.method}</code></td>
@@ -418,41 +398,9 @@ defmodule Phantom.Dashboard.Calls do
     """
   end
 
-  ## How far back it goes
-
-  defp histories?(%{histories: histories} = calls) do
-    recording = histories |> Enum.map(&(&1.recording_since != nil)) |> Enum.uniq()
-    entries?(calls) or length(recording) > 1
-  end
-
-  # Such as A2A requests, which can push every call out of a full history.
-  defp entries?(%{histories: histories}), do: Enum.any?(histories, & &1.oldest_at)
-
-  defp histories(assigns) do
-    ~H"""
-    <ul id={"#{@id}-history"} class="fine">
-      <li :for={history <- @calls.histories}>
-        History on <code>{history.node}</code> {how_far(history, @calls.read_at)}
-      </li>
-    </ul>
-    """
-  end
-
-  defp how_far(%{oldest_at: nil, recording_since: nil}, _read_at), do: "isn't recorded."
-  defp how_far(%{oldest_at: nil}, _read_at), do: "is empty."
-
-  defp how_far(%{oldest_at: at, recording_since: nil}, read_at),
-    do: "goes back to #{time(at, read_at)}, and isn't recorded now."
-
-  defp how_far(%{oldest_at: at, full: true}, read_at),
-    do: "goes back to #{time(at, read_at)}. It's full, so each new entry drops the oldest."
-
-  defp how_far(%{oldest_at: at}, read_at), do: "goes back to #{time(at, read_at)}."
-
   ## In words
 
   defp kinds, do: @kinds
-  defp high_error_rate, do: @high_error_rate
   defp masked, do: @masked
 
   defp failed_by(0), do: nil
@@ -479,17 +427,4 @@ defmodule Phantom.Dashboard.Calls do
     do: "made by Phantom, so your tracing tool doesn't know it"
 
   defp trace_origin(_unknown), do: nil
-
-  defp time(microseconds, read_at),
-    do: microseconds |> DateTime.from_unix!(:microsecond) |> format_time(read_at)
-
-  defp percent(nil), do: nil
-
-  defp percent(rate) do
-    case Float.round(rate * 100, 1) do
-      +0.0 when rate > 0 -> "<0.1%"
-      percent when percent == trunc(percent) -> "#{trunc(percent)}%"
-      percent -> "#{percent}%"
-    end
-  end
 end

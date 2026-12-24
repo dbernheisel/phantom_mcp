@@ -6,56 +6,26 @@ defmodule Phantom.Dashboard.CallReader do
   # hold a request of megabytes. Durations are sent whole, since percentiles can't be
   # added up.
 
-  alias Phantom.Dashboard.History
-  alias Phantom.Dashboard.History.Capture
-  alias Phantom.Request
+  import Phantom.Dashboard.HistoryReader, only: [client: 2, cut: 2, end_of_session: 1]
 
-  @timeout to_timeout(second: 5)
+  alias Phantom.Dashboard.History
+  alias Phantom.Dashboard.HistoryReader
 
   # A client can send any name, and a request as large as the host's parser allows.
   @max_text_bytes 200
   @end_bytes 80
   @max_request_bytes 10_000
 
-  @failures [:jsonrpc_error, :tool_error, :exception]
+  @failures HistoryReader.failures()
 
   @doc """
   The calls of the node picked, or of `"all"`, by method and name. It has the latest
   `limit` failures whose outcome is `kind`, or of every kind for `"all"`.
   """
   def read(%{"nodes" => [picked], "kind" => kind, "limit" => limit}, opts) do
-    {nodes, errors} = resolve(picked)
-    timeout = Keyword.get(opts, :timeout, @timeout)
-    results = :erpc.multicall(nodes, __MODULE__, :on_node, [kind, limit], timeout)
-    answers = for {node, {:ok, answer}} <- Enum.zip(nodes, results), do: {to_string(node), answer}
-
-    failed =
-      for {node, {class, reason}} when class != :ok <- Enum.zip(nodes, results),
-          do: %{node: to_string(node), error: error(class, reason)}
-
-    {:ok, answers |> add_up(limit, errors ++ failed) |> Map.merge(%{kind: kind, limit: limit})}
+    {answers, errors} = HistoryReader.read(picked, __MODULE__, [kind, limit], opts)
+    {:ok, answers |> add_up(limit, errors) |> Map.merge(%{kind: kind, limit: limit})}
   end
-
-  defp resolve("all"), do: {[node() | Node.list()], []}
-
-  defp resolve(name) do
-    case Enum.find([node() | Node.list()], &(to_string(&1) == name)) do
-      nil -> {[], [%{node: name, error: "not connected"}]}
-      node -> {[node], []}
-    end
-  end
-
-  defp error(:error, {:erpc, :noconnection}), do: "not connected"
-  defp error(:error, {:erpc, reason}), do: to_string(reason)
-
-  defp error(:error, {:exception, :undef, [{__MODULE__, :on_node, _args, _location} | _]}),
-    do: "doesn't run this version of phantom_mcp_dashboard"
-
-  # An exception's text can hold what a store was given.
-  defp error(:error, {:exception, reason, stacktrace}),
-    do: "couldn't read its history: #{Capture.error_class(:error, reason, stacktrace)}"
-
-  defp error(class, _reason), do: "couldn't read its history: #{class}"
 
   defp add_up(answers, limit, errors) do
     rows =
@@ -78,7 +48,7 @@ defmodule Phantom.Dashboard.CallReader do
         |> Enum.sort_by(fn {_node, failure} -> failure.at end, :desc)
         |> Enum.take(limit)
         |> Enum.map(fn {node, failure} -> Map.put(failure, :node, node) end),
-      histories: for({node, answer} <- answers, do: Map.put(answer.history, :node, node))
+      histories: HistoryReader.histories(answers)
     }
   end
 
@@ -99,19 +69,15 @@ defmodule Phantom.Dashboard.CallReader do
   defp latest(failure, nil), do: failure
   defp latest(one, other), do: Enum.max_by([one, other], & &1.at)
 
-  # A call that asked the client a question isn't answered yet, so it's in neither
-  # part of the rate.
   defp summarize(row) do
-    asked = count(row, :input_required)
-    failed = sum(@failures, &count(row, &1))
     durations = Enum.sort(row.durations)
 
     row
     |> Map.drop([:id, :outcomes, :durations])
     |> Map.merge(%{
-      asked: asked,
+      asked: count(row, :input_required),
       failed: Map.new(@failures, &{&1, count(row, &1)}),
-      error_rate: if(row.calls > asked, do: failed / (row.calls - asked)),
+      error_rate: HistoryReader.error_rate(row.outcomes),
       p50: percentile(durations, 50, 1),
       p95: percentile(durations, 95, 20),
       p99: percentile(durations, 99, 100)
@@ -130,8 +96,7 @@ defmodule Phantom.Dashboard.CallReader do
   @doc false
   # Called on each node.
   def on_node(kind, limit) do
-    entries = Enum.sort_by(History.list(), & &1.at, :desc)
-    calls = Enum.filter(entries, &(&1.method in Capture.calls()))
+    %{calls: calls, history: history} = HistoryReader.on_node()
 
     %{
       rows: rows(calls),
@@ -140,16 +105,9 @@ defmodule Phantom.Dashboard.CallReader do
         |> Enum.filter(&(failed?(&1) and kind in ["all", to_string(&1.outcome)]))
         |> Enum.take(limit)
         |> Enum.map(&failure/1),
-      history: %{
-        oldest_at: oldest_at(entries),
-        full: length(entries) >= History.max_entries(),
-        recording_since: Capture.recording_since()
-      }
+      history: history
     }
   end
-
-  defp oldest_at([]), do: nil
-  defp oldest_at(entries), do: List.last(entries).at
 
   defp failed?(entry), do: entry[:outcome] in @failures
 
@@ -206,26 +164,13 @@ defmodule Phantom.Dashboard.CallReader do
       name: cut_middle(entry[:name]),
       duration_us: entry[:duration_us],
       client: client(entry[:client_name], entry[:client_version]),
-      session: session(entry),
+      session: end_of_session(entry),
       trace_id: entry[:trace_id],
       trace_origin: entry[:trace_origin],
       request: entry[:params] && request(entry.params),
       request_size: entry[:request_size],
       stacktrace: Enum.map(entry[:stacktrace] || [], &frame/1)
     })
-  end
-
-  defp client(nil, _version), do: nil
-  defp client(name, version), do: cut(String.trim("#{name} #{version}"), @max_text_bytes)
-
-  # Whoever has a session's whole ID can use it. Without sessions, each request has
-  # an ID of its own.
-  defp session(entry) do
-    cond do
-      Request.modern?(entry[:protocol_version]) -> :none
-      id = entry[:session_id] -> String.slice(id, -8, 8)
-      true -> nil
-    end
   end
 
   # Without the application's version, which can be another since.
@@ -272,12 +217,6 @@ defmodule Phantom.Dashboard.CallReader do
 
   defp put({_json, bytes_left} = written, _text) when bytes_left <= 0, do: written
   defp put({json, bytes_left}, text), do: {[json, text], bytes_left - IO.iodata_length(text)}
-
-  # Copied, as a part of a string keeps all of it in memory.
-  defp cut(text, max_bytes) when is_binary(text) and byte_size(text) > max_bytes,
-    do: :binary.copy(String.byte_slice(text, 0, max_bytes)) <> "…"
-
-  defp cut(text, _max_bytes), do: text
 
   # Long names are mostly resources' templates, which differ at the end.
   defp cut_middle(name) when is_binary(name) and byte_size(name) > @max_text_bytes do

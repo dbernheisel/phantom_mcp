@@ -5,6 +5,12 @@ Application.put_env(:phoenix, :json_library, JSON)
 with {:error, _} <- :erl_epmd.names(), do: {_, 0} = System.cmd("epmd", ["-daemon"])
 {:ok, _} = Node.start(:"dashboard@127.0.0.1")
 
+# What Phantom shares between nodes started under the name the node had before.
+Logger.configure(level: :none)
+for app <- [:phantom_mcp_dashboard, :phantom_mcp], do: :ok = Application.stop(app)
+{:ok, _} = Application.ensure_all_started(:phantom_mcp_dashboard)
+Logger.configure(level: :warning)
+
 alias Phantom.DashboardTest.{Endpoint, PrefixedEndpoint}
 
 config = [
@@ -21,8 +27,6 @@ Application.put_env(:ecto_sqlite3, :json_library, JSON)
 
 # Tests that need Oban Met start it.
 Application.put_env(:oban_met, :auto_start, false)
-
-Logger.configure(level: :warning)
 
 {:ok, _} =
   Supervisor.start_link([{Phoenix.PubSub, name: Phantom.DashboardTest.PubSub}],

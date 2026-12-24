@@ -59,6 +59,21 @@ defmodule Phantom.Dashboard.Page do
     )
   end
 
+  @doc """
+  The number of the page of rows to read again: the one shown, which after a failed read
+  is the one before it, or the first of another node's.
+  """
+  def number(%{assigns: assigns}, key) do
+    case assigns[key] do
+      %{ok?: true, result: %{picked: picked, page: page}} when picked == assigns.selected -> page
+      _another_node -> 1
+    end
+  end
+
+  @doc "Reads the page of rows before or after the one shown, with the page's `read`."
+  def turn(socket, key, "previous", read), do: read.(socket, max(1, number(socket, key) - 1))
+  def turn(socket, key, "next", read), do: read.(socket, number(socket, key) + 1)
+
   defp read_runtime(key, runtime_function, args, opts) do
     {took, result} = :timer.tc(fn -> runtime_function.(args, opts) end, :millisecond)
 

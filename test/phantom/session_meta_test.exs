@@ -35,4 +35,15 @@ defmodule Phantom.SessionMetaTest do
     :sys.get_state(SessionMeta)
     assert SessionMeta.get(id) == nil
   end
+
+  test "lists every session, without keeping one longer", %{id: id} do
+    :ok = SessionMeta.put(id, %{client_info: %{"name" => "client"}}, ttl: to_timeout(minute: 1))
+    :ok = SessionMeta.put(id <> " expired", %{client_info: %{}}, ttl: 0)
+    before = :ets.lookup(SessionMeta, id)
+
+    sessions = Map.new(SessionMeta.list())
+    assert sessions[id] == %{client_info: %{"name" => "client"}}
+    refute is_map_key(sessions, id <> " expired")
+    assert :ets.lookup(SessionMeta, id) == before
+  end
 end

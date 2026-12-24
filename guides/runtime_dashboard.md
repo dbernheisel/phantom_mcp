@@ -85,6 +85,8 @@ shows.
 | --- | --- |
 | Worth a look | What needs someone on any node, worst first, with a link to the page behind each. See [Worth a look](#worth-a-look) |
 | Calls | The tools, prompts and resources that clients call, how often each fails and how long it takes, and the latest failures with their request and stack trace |
+| Sessions | The live sessions on each node, with their client, age, last call, whether their stream is open, and how many calls they made |
+| Clients | Who connects, by name, version and protocol version, with their live sessions, how many calls they made and how often those fail |
 | Overview | Memory by kind and its change over 5 seconds, I/O, run queues, and on request the allocators |
 | System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
@@ -130,8 +132,8 @@ add when picked:
 your supervision tree, which keeps the latest 500 errors. Without one, the page
 has only the errors logged in the second it listens for.
 
-**Calls** is never dimmed either, but needs [`:capture`](#call-history), which is off
-until you turn it on.
+**Calls**, **Sessions** and **Clients** are never dimmed either, but need
+[`:capture`](#call-history), which is off until you turn it on.
 
 ## Worth a look
 
@@ -203,6 +205,34 @@ request, and an exception's stack trace:
 The page counts what the history still has. At the end it says how far back that goes
 on each node, and whether the history is full. Other traffic, such as A2A requests,
 shares the history's bound, so a lot of it can push calls out.
+
+## Sessions and Clients
+
+Sessions lists the sessions that Phantom still answers: those that their client hasn't
+ended, and that had a request in the last 24 hours. Each is under the node that has its
+stream, or that took its last call when it has none. With **All nodes** picked, those
+with neither are under **No node**. With one node picked, the page knows only that
+node's calls.
+
+The sessions and their streams are the ones Phantom knows now. Everything else is from
+the [call history](#call-history):
+
+- **Last activity** is the session's last tool, prompt or resource call, not another
+  request, such as a ping. A session without one in the history says that it was before
+  the history starts, or that it made no calls yet.
+- **Calls** counts what the history still has.
+- **Age** is from the time in the session's ID, and is missing when the client chose an
+  ID of its own.
+
+A session's ID lets whoever has it act as that client, so the page shows only its last 8
+characters. A client on protocol `2026-07-28` keeps no session, so it's only under
+Clients.
+
+Clients has a row for each name, version and protocol version, the ones that call most
+first, with the calls of each protocol version below. **Failed** is the same share as on
+Calls. A client names itself, so a name isn't proof of who called.
+
+Both pages show 100 rows at a time.
 
 ## Processes
 
@@ -295,7 +325,7 @@ Supervisors has a tab for each node instead, and a process has a column for
 each. The dashboard keeps the node picked from page to page, in the address. A
 node that doesn't answer in time is named on the page, beside what the others
 returned. A node must run `phantom_mcp` to be read, and `phantom_mcp_dashboard`
-too for Calls.
+too for Calls, Sessions and Clients.
 
 ## LiveDashboard pages
 
@@ -359,7 +389,7 @@ The dashboard keeps a bounded history of MCP calls on each node that runs
 | `Phantom.Dashboard.History.ETSStore` (default) | In memory | Lost |
 | `Phantom.Dashboard.History.DETSStore` | In memory and in a file | Loaded from the file |
 
-The Calls page shows it. Recording is off until you turn on `:capture`:
+The Calls, Sessions and Clients pages show it. Recording is off until you turn on `:capture`:
 
 ```elixir
 config :phantom_mcp_dashboard, :history,
@@ -405,6 +435,7 @@ Each page is a LiveComponent that works without the rest of the dashboard:
 ```
 
 The pages are `Phantom.Dashboard.WorthALook`, `Phantom.Dashboard.Calls`,
+`Phantom.Dashboard.Sessions`, `Phantom.Dashboard.Clients`,
 `Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`, `Phantom.Dashboard.OS`,
 `Phantom.Dashboard.Processes`, `Phantom.Dashboard.Supervisors`,
 `Phantom.Dashboard.ETS`, `Phantom.Dashboard.Ports`, `Phantom.Dashboard.Errors`,

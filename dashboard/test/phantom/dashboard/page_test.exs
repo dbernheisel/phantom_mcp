@@ -17,6 +17,8 @@ defmodule Phantom.Dashboard.PageTest do
   describe "each page" do
     for page <- [
           Phantom.Dashboard.Calls,
+          Phantom.Dashboard.Sessions,
+          Phantom.Dashboard.Clients,
           Phantom.Dashboard.Overview,
           Phantom.Dashboard.System,
           Phantom.Dashboard.OS,
