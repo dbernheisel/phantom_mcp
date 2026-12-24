@@ -18,8 +18,8 @@ defmodule Phantom.Dashboard.History do
 
   Past `:max_entries`, each new entry drops the oldest one. The bound counts
   entries, not bytes, so what each entry holds decides how much memory the
-  history takes. As many auth failures, elicitations and tasks are kept beside them, and the
-  elicitations that still wait for an answer are kept past the bound.
+  history takes. As many other requests, auth failures, elicitations and tasks are kept
+  beside them, and the elicitations that still wait for an answer are kept past the bound.
 
   Each node keeps its own history, and nothing is shared between nodes. To read
   another node's, call it there, if it runs `phantom_mcp_dashboard` too:
@@ -49,8 +49,15 @@ defmodule Phantom.Dashboard.History do
   message as the handler wrote it.
 
   A task that a tool answered with is listed by `tasks/0`, with the state that a client
-  was last told. That includes the answers to `tasks/get`, which have no entry of their
-  own, as a client can poll a task every few seconds.
+  was last told. That includes the answers to `tasks/get`.
+
+  ### Other requests
+
+  Each other request that's answered, such as `initialize`, `tools/list` or `tasks/get`, is
+  an entry with `kind: :request`, which `list/1` has only when you ask for that kind. They
+  have a bound of their own, so that a client that polls a task every few seconds never
+  pushes a call out of the history. They have the keys of a call below, without `:params`
+  and `:request_size`.
 
   ### Requests turned away
 
@@ -121,11 +128,13 @@ defmodule Phantom.Dashboard.History do
   A call never waits for the store. One process per node records what happened, in
   order and shortly after, so an entry can show up a moment after its answer. When the
   store raises or returns an error, that entry is lost and the error is logged. When
-  1,000 are waiting for a slow store, further ones are dropped until it catches up, and
-  that's logged too. A request that was turned away is dropped once 100 are waiting.
+  1,000 calls are waiting for a slow store, further ones are dropped until it catches up, and
+  that's logged too. Requests that were turned away, and those that aren't calls, are each
+  dropped once 100 of them are waiting, and take no room from the calls.
 
   You can also record entries of your own with `record/1`. They're stored as they are,
-  so leave out or mask sensitive values first.
+  with a `:seq` that puts those with the same time in order, so leave out or mask sensitive
+  values first.
   """
 
   alias Phantom.Dashboard.History.DETSStore
@@ -156,14 +165,18 @@ defmodule Phantom.Dashboard.History do
         duration_us: 12_000
       })
   """
-  def record(entry), do: store().record(__MODULE__, entry)
+  def record(entry) do
+    entry = Map.put(entry, :seq, System.unique_integer([:monotonic, :positive]))
+    store().record(__MODULE__, entry)
+  end
 
   @doc """
   The entries that match every filter, newest first.
 
   Filters:
 
-    * `:kind` - `:auth_failure` for the requests that were turned away. Without it, the calls.
+    * `:kind` - `:request` for the requests that aren't calls, or `:auth_failure` for those
+      that were turned away. Without it, the calls.
     * `:method` - the MCP method, such as `"tools/call"`.
     * `:name` - what was called, such as a tool's name.
     * `:session_id` - the session that called it.
@@ -183,13 +196,13 @@ defmodule Phantom.Dashboard.History do
   Takes the filters of `list/1`.
 
       Phantom.Dashboard.History.counts(session_id: "s1")
-      #=> %{{"tools/call", "greet"} => 3, {"ping", nil} => 1}
+      #=> %{{"tools/call", "greet"} => 3, {"prompts/get", "review"} => 1}
   """
   def counts(filters \\ []), do: store().counts(__MODULE__, filters)
 
   @doc """
-  Drop all but the newest `keep` calls, and all but as many auth failures, tasks, and
-  elicitations, waiting or not. `trim(0)` clears the history.
+  Drop all but the newest `keep` calls, and all but as many other requests, auth failures,
+  tasks, and elicitations, waiting or not. `trim(0)` clears the history.
   """
   def trim(keep), do: store().trim(__MODULE__, keep)
 

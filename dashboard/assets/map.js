@@ -17,6 +17,14 @@
       document.head.append(script);
     }));
 
+  // A call's answer ends in a cross when it failed. Unlike an arrow's head, that has no fill.
+  const markFailed = (svg) => {
+    for (const cross of svg.querySelectorAll(".pele-message .pele-marker:not([fill])")) {
+      const { id } = cross.parentElement.dataset;
+      for (const part of svg.querySelectorAll(`[data-id="${id}"]`)) part.classList.add("failed");
+    }
+  };
+
   // A content security policy with nonces blocks style attributes in markup,
   // but not styles that a script sets.
   const sanitize = (svg) => {
@@ -28,6 +36,7 @@
       element.style.cssText = element.dataset.style ?? "";
       element.removeAttribute("data-style");
     }
+    markFailed(node);
     return node;
   };
 

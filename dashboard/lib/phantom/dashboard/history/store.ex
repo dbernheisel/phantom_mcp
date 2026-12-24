@@ -18,14 +18,15 @@ defmodule Phantom.Dashboard.History.Store do
   """
 
   @typedoc """
-  One call, or with `kind: :auth_failure`, one request that was turned away, as plain data.
+  One call, as plain data. With `kind: :request` it's another request of a client, such as
+  `tools/list`, and with `kind: :auth_failure` one that was turned away.
 
-  `:at` is system time in microseconds. Every call has a `:method`, and an auth failure has
-  none. A store filters by the keys below and keeps any others as they are.
+  `:at` is system time in microseconds. Every entry has a `:method`, except an auth failure.
+  A store filters by the keys below and keeps any others as they are.
   """
   @type entry :: %{
           required(:at) => integer(),
-          optional(:kind) => :auth_failure,
+          optional(:kind) => :auth_failure | :request,
           optional(:method) => String.t(),
           optional(:name) => String.t() | nil,
           optional(:session_id) => String.t() | nil,
@@ -64,12 +65,12 @@ defmodule Phantom.Dashboard.History.Store do
         }
 
   @typedoc """
-  `:since` includes its time, and `:until` doesn't. With `kind: :auth_failure` only those
-  match, and without a `:kind` only calls do. The others match an entry whose
+  `:since` includes its time, and `:until` doesn't. With a `:kind` only entries of that kind
+  match, and without one only calls do. The others match an entry whose
   key has that value, and `nil` one that has no such key too.
   """
   @type filter ::
-          {:kind, :auth_failure}
+          {:kind, :auth_failure | :request}
           | {:method, String.t()}
           | {:name, String.t() | nil}
           | {:session_id, String.t() | nil}
@@ -87,8 +88,9 @@ defmodule Phantom.Dashboard.History.Store do
   @doc """
   Save an entry, dropping the oldest past the store's bound.
 
-  Keep the ones with `kind: :auth_failure` to a bound of their own: anyone who can reach the
-  server can cause them, so they mustn't push out the calls.
+  Keep the ones of each `:kind` to a bound of their own. Anyone who can reach the server can
+  cause an auth failure, and a client can poll every few seconds, so they mustn't push out
+  the calls.
   """
   @callback record(name :: atom(), entry()) :: :ok | {:error, term()}
 
@@ -101,8 +103,8 @@ defmodule Phantom.Dashboard.History.Store do
             }
 
   @doc """
-  Drop all but the newest `keep` calls, and all but as many auth failures, elicitations and
-  tasks.
+  Drop all but the newest `keep` calls, and all but as many entries of each `:kind`,
+  elicitations and tasks.
   """
   @callback trim(name :: atom(), keep :: non_neg_integer()) :: :ok | {:error, term()}
 

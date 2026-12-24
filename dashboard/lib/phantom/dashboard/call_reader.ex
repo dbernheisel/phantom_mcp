@@ -10,6 +10,7 @@ defmodule Phantom.Dashboard.CallReader do
 
   alias Phantom.Dashboard.History
   alias Phantom.Dashboard.HistoryReader
+  alias Phantom.Dashboard.SessionIds
 
   # A client can send any name, and a request as large as the host's parser allows.
   @max_text_bytes 200
@@ -24,7 +25,9 @@ defmodule Phantom.Dashboard.CallReader do
   """
   def read(%{"nodes" => [picked], "kind" => kind, "limit" => limit}, opts) do
     {answers, errors} = HistoryReader.read(picked, __MODULE__, [kind, limit], opts)
-    {:ok, answers |> add_up(limit, errors) |> Map.merge(%{kind: kind, limit: limit})}
+    read = add_up(answers, limit, errors)
+    failures = SessionIds.hide(read.failures, opts)
+    {:ok, Map.merge(read, %{kind: kind, limit: limit, failures: failures})}
   end
 
   defp add_up(answers, limit, errors) do
@@ -98,7 +101,7 @@ defmodule Phantom.Dashboard.CallReader do
         calls
         |> Enum.filter(&(failed?(&1) and kind in ["all", to_string(&1.outcome)]))
         |> Enum.take(limit)
-        |> Enum.map(&failure/1),
+        |> Enum.map(&detail/1),
       history: history
     }
   end
@@ -142,14 +145,15 @@ defmodule Phantom.Dashboard.CallReader do
   defp what_happened(entry) do
     %{
       at: entry.at,
-      outcome: entry.outcome,
+      outcome: entry[:outcome],
       error_code: entry[:error_code],
       error_class: entry[:error_class],
       response_size: entry[:response_size]
     }
   end
 
-  defp failure(entry) do
+  @doc "What a page shows of a call, from its entry on this node."
+  def detail(entry) do
     entry
     |> what_happened()
     |> Map.merge(%{
@@ -161,6 +165,9 @@ defmodule Phantom.Dashboard.CallReader do
       session: end_of_session(entry),
       trace_id: entry[:trace_id],
       trace_origin: entry[:trace_origin],
+      span_id: entry[:span_id],
+      parent_span_id: entry[:parent_span_id],
+      task_status: entry[:task_status],
       request: entry[:params] && request(entry.params),
       request_size: entry[:request_size],
       stacktrace: Enum.map(entry[:stacktrace] || [], &frame/1)

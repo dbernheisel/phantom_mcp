@@ -19,6 +19,7 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
     Dashboard.Tasks,
     Dashboard.A2A,
     Dashboard.AuthFailures,
+    Dashboard.SessionTrace,
     Dashboard.Overview,
     Dashboard.System,
     Dashboard.OS,
@@ -38,9 +39,9 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
   ]
 
   # Every event a page's markup can send. Each reads, or changes only what's shown.
-  @events ~w[allocators change_target close_process open_process refresh runtime_open_page
-             select_application select_node select_query show show_kind show_more sort start_trace
-             toggle_failure turn_page]
+  @events ~w[allocators change_target close_process find_calls open_process refresh runtime_open_page
+             select_application select_node select_query show show_earlier show_kind show_later show_more sort start_trace
+             toggle_call toggle_failure turn_page]
 
   test "no page handles an event that kills a process" do
     pid = start_supervised!({Agent, fn -> :ok end})
@@ -57,9 +58,9 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
 
   test "no page's markup sends any other event" do
     paths =
-      ~w[worth-a-look calls sessions clients registry tasks a2a auth-failures overview system os processes supervisors ets ports errors telemetry
+      ~w[worth-a-look calls sessions clients registry tasks a2a auth-failures session-trace overview system os processes supervisors ets ports errors telemetry
          call-latency metrics trace phoenix db-pool db-stats oban] ++
-        ["processes?process=Phantom.Dashboard.Supervisor"]
+        ["processes?process=Phantom.Dashboard.Supervisor", "session-trace?session=18ec759d"]
 
     for path <- paths do
       {:ok, view, _html} = live(build_conn(), "/runtime/#{path}")

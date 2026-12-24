@@ -4,9 +4,9 @@ defmodule Phantom.Dashboard.History.Recorder do
   # call. It's one process, so that a question is recorded before how it ended.
   #
   # Capture is attached for as long as this process runs. Its events carry the process,
-  # a count of the writes it has yet to make, which bounds its mailbox when a store is
-  # slower than the calls, and since when it's attached. Anyone can cause a rejection, so
-  # those are dropped first, which leaves most of that bound to the calls.
+  # counts of the writes it has yet to make, which bound its mailbox when a store is
+  # slower than the calls, and since when it's attached. Anyone can cause a rejection, and a
+  # client can poll, so each kind has a bound of its own, and takes no room from the calls.
 
   use GenServer
 
@@ -14,33 +14,28 @@ defmodule Phantom.Dashboard.History.Recorder do
 
   alias Phantom.Dashboard.History.Capture
 
-  @max_waiting 1_000
-  @max_waiting_for_rejection 100
-
-  @waiting 1
-  @dropped_calls 2
-  @dropped_rejections 3
+  # How many writes of a kind may wait, which of the counts have the ones waiting and the
+  # ones dropped, and what they are.
+  @bounds %{
+    call: {1_000, 1, 2, "calls"},
+    auth_failure: {100, 3, 4, "requests that were turned away"},
+    request: {100, 5, 6, "requests that aren't calls"}
+  }
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
-  @doc "Has `write` called later, or drops it when too many are waiting."
-  def write({recorder, counts, _since}, event, write) do
-    {max_waiting, dropped, what} = bound(event)
+  @doc "Has `write` called later, or drops it when too many are waiting for its `kind`."
+  def write({recorder, counts, _since}, event, kind, write) do
+    {max_waiting, waiting, dropped, what} = @bounds[kind]
 
-    if :atomics.add_get(counts, @waiting, 1) <= max_waiting do
-      GenServer.cast(recorder, {:write, event, write})
+    if :atomics.add_get(counts, waiting, 1) <= max_waiting do
+      GenServer.cast(recorder, {:write, event, kind, write})
     else
-      :atomics.sub(counts, @waiting, 1)
+      :atomics.sub(counts, waiting, 1)
       if :atomics.add_get(counts, dropped, 1) == 1, do: log_dropping(what, max_waiting)
     end
 
     :ok
-  end
-
-  defp bound(event) do
-    if event == Capture.rejected(),
-      do: {@max_waiting_for_rejection, @dropped_rejections, "requests that were turned away"},
-      else: {@max_waiting, @dropped_calls, "calls"}
   end
 
   defp log_dropping(what, max_waiting) do
@@ -57,7 +52,7 @@ defmodule Phantom.Dashboard.History.Recorder do
   @impl GenServer
   def init(nil) do
     Process.flag(:trap_exit, true)
-    counts = :atomics.new(3, signed: true)
+    counts = :atomics.new(2 * map_size(@bounds), signed: true)
     # One that was killed is still attached.
     Capture.detach()
     :ok = Capture.attach({self(), counts, System.system_time(:microsecond)})
@@ -65,13 +60,10 @@ defmodule Phantom.Dashboard.History.Recorder do
   end
 
   @impl GenServer
-  def handle_cast({:write, event, write}, counts) do
+  def handle_cast({:write, event, kind, write}, counts) do
     call_store(event, write)
-
-    if :atomics.sub_get(counts, @waiting, 1) == 0 do
-      :atomics.put(counts, @dropped_calls, 0)
-      :atomics.put(counts, @dropped_rejections, 0)
-    end
+    {_max_waiting, waiting, dropped, _what} = @bounds[kind]
+    if :atomics.sub_get(counts, waiting, 1) == 0, do: :atomics.put(counts, dropped, 0)
 
     {:noreply, counts}
   end

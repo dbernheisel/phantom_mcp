@@ -1,0 +1,609 @@
+defmodule Phantom.Dashboard.SessionTrace do
+  @moduledoc """
+  The dashboard's Session trace page: the calls of one session, or those with one trace ID,
+  in the order they were received, on whichever node. Each has its trace and span ID, its
+  masked request and how it was answered. It draws them as a diagram too.
+
+  The calls are from `Phantom.Dashboard.History`, which records nothing until you turn on
+  `:capture`. Whether the session's stream is open is what Phantom knows now.
+
+  Show it in a LiveView of your own with only an `id`. That LiveView decides
+  who may see it:
+
+      <.live_component module={Phantom.Dashboard.SessionTrace} id="session-trace" />
+
+  To draw the diagram, give it `map_script`, as the
+  [Runtime Dashboard guide](https://hexdocs.pm/phantom_mcp/runtime_dashboard.html) shows. It
+  opens on all nodes, as any of them can take a session's calls. Give it `runtime_opts` to
+  wait longer or less for each, such as `runtime_opts={[timeout: 2_000]}`.
+
+  A session's ID lets whoever has it act as that client, and LiveView logs what a form was
+  sent with at the debug level. So turn that off for your LiveView, with
+  `use Phoenix.LiveView, log: false`, or add `"session_or_trace_id"` to Phoenix's
+  `:filter_parameters`.
+  """
+  use Phoenix.LiveComponent
+
+  import Phantom.Dashboard.Components
+  import Phantom.Dashboard.Flowchart, only: [flowchart: 1]
+
+  alias Phantom.Dashboard.CallDetail
+  alias Phantom.Dashboard.HistoryReader
+  alias Phantom.Dashboard.Page
+  alias Phantom.Dashboard.SequenceDiagram
+  alias Phantom.Dashboard.SessionTraceReader
+  alias Phoenix.LiveView.JS
+
+  @impl true
+  def mount(socket) do
+    {:ok,
+     assign(socket,
+       find: nil,
+       before: [],
+       opened: MapSet.new(),
+       view: "table",
+       map_script: nil,
+       sessions_path: nil,
+       base_path: nil
+     )}
+  end
+
+  @impl true
+  def update(assigns, socket) do
+    another? = is_map_key(assigns, :find) and assigns.find != socket.assigns.find
+    socket = if another?, do: from_the_start(socket), else: socket
+    {:ok, Page.update(assigns, socket, &read/1, "all")}
+  end
+
+  defp from_the_start(socket), do: assign(socket, before: [], opened: MapSet.new())
+
+  # Alone in a host's LiveView. The dashboard gets this itself, to keep the ID from page to
+  # page.
+  @impl true
+  def handle_event("find_calls", params, socket) do
+    {:ok, socket} = update(%{find: sent(params, socket.assigns.find)}, socket)
+    {:noreply, socket}
+  end
+
+  def handle_event("show", %{"view" => view}, socket) when view in ~w[table map],
+    do: {:noreply, assign(socket, view: view)}
+
+  # From the first call shown, so that a page starts where the last one ended, whatever
+  # came in since.
+  def handle_event("show_earlier", _params, %{assigns: assigns} = socket) do
+    case assigns.trace.result do
+      %{calls: [%{key: key} | _]} -> {:noreply, turn(socket, Enum.uniq([key | assigns.before]))}
+      _nothing_shown -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("show_later", _params, socket),
+    do: {:noreply, turn(socket, Enum.drop(socket.assigns.before, 1))}
+
+  def handle_event("toggle_call", %{"call" => id}, socket) do
+    {:noreply,
+     update(socket, :opened, fn opened ->
+       if id in opened, do: MapSet.delete(opened, id), else: MapSet.put(opened, id)
+     end)}
+  end
+
+  def handle_event(event, params, socket),
+    do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
+
+  defp turn(socket, before), do: socket |> assign(before: before, opened: MapSet.new()) |> read()
+
+  defp read(%{assigns: %{find: find, before: before}} = socket) do
+    args = %{"find" => find, "before" => List.first(before)}
+    Page.read(socket, :trace, &SessionTraceReader.read/2, args, keep: same?(socket.assigns))
+  end
+
+  # The calls of another ID don't stay while this one's are read.
+  defp same?(%{selected: node, find: find, read: read}), do: match?({^node, _, ^find}, read)
+
+  ## The ID that's looked for
+
+  # What an ID is can't be told from its form: a client can choose a session's, also one that
+  # looks like a trace's. So `SessionTraceReader` finds out, and until then none of it shows.
+
+  @doc """
+  What to look for once the page's form was sent, or nil. What the page shows of the ID that
+  is looked for now stands for all of it. With a `scope`, that one goes first.
+
+  Each has a `:sent` of its own, so the same ID is read again. The form is then a new one,
+  which matters as LiveView leaves what's typed in a focused input, here maybe a whole ID.
+  """
+  def sent(%{"scope" => scope}, %{scopes: scopes} = current) do
+    {first, others} = Enum.split_with(scopes, &(to_string(&1) == scope))
+    Map.put(%{current | scopes: first ++ others}, :sent, make_ref())
+  end
+
+  def sent(%{"session_or_trace_id" => text}, current) when is_binary(text) do
+    find =
+      case String.trim(text) do
+        "" -> nil
+        "…" <> ending -> if ending == end_of(current), do: current, else: ending(ending)
+        id -> %{id: id, scopes: scopes(id)}
+      end
+
+    find && Map.put(find, :sent, make_ref())
+  end
+
+  def sent(_params, _current), do: nil
+
+  defp sent?(find), do: is_map_key(find || %{}, :sent)
+
+  defp scopes(id) do
+    [:session] ++
+      if(trace_id?(id), do: [:trace], else: []) ++ if(byte_size(id) == 8, do: [:ending], else: [])
+  end
+
+  defp ending(""), do: nil
+  defp ending(ending), do: %{id: ending, scopes: [:ending]}
+
+  defp end_of(nil), do: nil
+  defp end_of(%{id: id, scopes: [scope]}) when scope in [:ending, :trace_ending], do: id
+  defp end_of(%{id: id}), do: HistoryReader.end_of_id(id)
+
+  defp trace_id?(id), do: id =~ ~r/\A[0-9a-fA-F]{32}\z/
+
+  @doc """
+  What a link to the page has, for its address to keep: the last 8 characters of a session's
+  ID, which lets whoever has all of it act as that client, or of a trace's, which can be a
+  session's too.
+
+      iex> Phantom.Dashboard.SessionTrace.linked(%{"session" => "019b4c1e-7a10-7000-8000-000018ec759d"})
+      {:session, "18ec759d"}
+
+      iex> Phantom.Dashboard.SessionTrace.linked(%{"trace" => "0af7651916cd43dd8448eb211c80319c"})
+      {:trace, "1c80319c"}
+
+      iex> Phantom.Dashboard.SessionTrace.linked(%{"session" => "s1"})
+      nil
+  """
+  def linked(%{"trace" => id}), do: linked(:trace, id)
+  def linked(%{"session" => id}), do: linked(:session, id)
+  def linked(_neither), do: nil
+
+  defp linked(kind, id) when byte_size(id) == 8, do: {kind, id}
+
+  defp linked(kind, id),
+    do: if(ending = HistoryReader.given(HistoryReader.end_of_id(id)), do: {kind, ending})
+
+  @doc "What to look for from what `linked/1` has."
+  def find(nil), do: nil
+  def find({:trace, ending}), do: %{id: ending, scopes: [:trace_ending]}
+  def find({:session, ending}), do: ending(ending)
+
+  # What the page shows of the ID. Only a trace's can be whole.
+  defp shown(%{find: nil}), do: nil
+  defp shown(%{trace_id: "" <> id}), do: id
+  defp shown(%{find: find, scope: :ending}), do: "…#{find.id}"
+  defp shown(%{find: find}), do: "…#{end_of(find)}"
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <div>
+      <.page
+        :let={trace}
+        id={@id}
+        title="Session trace"
+        nodes={@nodes}
+        selected={@selected}
+        picker_target={@picker_target}
+        myself={@myself}
+        result={@trace}
+      >
+        <:meta :let={trace}>
+          <span :if={trace.total > 0}>{how_many(trace)}</span>
+        </:meta>
+        <:controls>
+          <.view_picker :if={@map_script} view={@view} map="Diagram" myself={@myself} />
+        </:controls>
+        <%= cond do %>
+          <% trace.histories == [] -> %>
+          <% recording_off?(trace.histories) -> %>
+            <.recording_off />
+          <% true -> %>
+            <.id_form id={@id} trace={trace} target={@picker_target} />
+            <.found
+              id={@id}
+              trace={trace}
+              view={@view}
+              script={@map_script}
+              opened={@opened}
+              sessions_path={@sessions_path}
+              base_path={@base_path}
+              others?={length(@nodes) > 1}
+              target={@picker_target}
+              myself={@myself}
+            />
+        <% end %>
+        <.histories id={@id} read={trace} />
+      </.page>
+    </div>
+    """
+  end
+
+  defp how_many(%{calls: calls, total: total}) when calls == [] or length(calls) == total,
+    do: count(total, "call", "calls")
+
+  defp how_many(%{calls: calls, total: total, later: 0}),
+    do: "Last #{length(calls)} of #{count(total, "call", "calls")}"
+
+  defp how_many(%{total: total, later: later} = trace) do
+    first = format_number(earlier(trace) + 1)
+    "Calls #{first}–#{format_number(total - later)} of #{format_number(total)}"
+  end
+
+  defp earlier(%{calls: calls, total: total, later: later}), do: total - later - length(calls)
+
+  defp id_form(assigns) do
+    ~H"""
+    <form id={"#{@id}-find"} class="find" phx-submit="find_calls" phx-target={@target}>
+      <label for={"#{@id}-find-id"}>Session or trace ID</label>
+      <input
+        id={"#{@id}-find-id"}
+        type="text"
+        name="session_or_trace_id"
+        value={shown(@trace)}
+        phx-mounted={sent?(@trace.find) && JS.focus()}
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+      />
+      <button type="submit">Show</button>
+    </form>
+    """
+  end
+
+  ## What was found
+
+  defp found(%{trace: %{find: nil}} = assigns) do
+    ~H"""
+    <p>
+      Enter a trace ID, a session ID or a session ID's last 8 characters, or pick a session under
+      <.sessions path={@sessions_path} />.
+    </p>
+    """
+  end
+
+  defp found(%{trace: %{scope: nil}} = assigns) do
+    ~H"""
+    <p>No calls with this ID{on_nodes_read(@trace)}.</p>
+    <p class="fine">The ID may be wrong, or the history has dropped its calls.</p>
+    """
+  end
+
+  defp found(%{trace: trace} = assigns) do
+    assigns =
+      assign(assigns,
+        # With one trace, each row would say the same.
+        traces?: trace.scope not in [:trace, :trace_ending],
+        all_nodes?: trace.picked == "all"
+      )
+
+    ~H"""
+    <.session :if={@trace.session} id={@id} trace={@trace} />
+    <p :for={scope <- @trace.others}>
+      <button
+        type="button"
+        class="link"
+        phx-click="find_calls"
+        phx-value-scope={scope}
+        phx-target={@target}
+      >
+        {another(scope)}
+      </button>
+    </p>
+    <%= cond do %>
+      <% @trace.several -> %>
+        <p>
+          {@trace.several} {if @trace.scope == :ending, do: "sessions", else: "traces"} have an ID that ends in this. Enter a whole ID to see one of them.
+        </p>
+      <% @trace.total == 0 -> %>
+        <p>
+          The history has no calls of this session{on_nodes_read(@trace)}. A call shows here after it finishes.
+        </p>
+      <% @trace.calls == [] -> %>
+        <p>The history has dropped these calls.</p>
+      <% @view == "map" and @script != nil -> %>
+        <.diagram id={@id} trace={@trace} script={@script} />
+      <% true -> %>
+        <.calls
+          id={@id}
+          trace={@trace}
+          opened={@opened}
+          traces?={@traces?}
+          all_nodes?={@all_nodes?}
+          myself={@myself}
+        />
+    <% end %>
+    <p :if={length(@trace.calls) < @trace.total}>
+      <button
+        :if={earlier(@trace) > 0}
+        type="button"
+        class="link"
+        phx-click="show_earlier"
+        phx-target={@myself}
+      >
+        Show earlier calls
+      </button>
+      <button
+        :if={@trace.later > 0}
+        type="button"
+        class="link"
+        phx-click="show_later"
+        phx-target={@myself}
+      >
+        Show later calls
+      </button>
+    </p>
+    <.live_trace session={@trace.session} base_path={@base_path} />
+    <p :if={!@all_nodes? and @others?} class="fine">
+      These are only the calls that {@trace.picked} took. Pick all nodes to see any others.
+    </p>
+    <p :if={@trace.total > 0} id={"#{@id}-about"} class="fine">
+      IDs from your client or OpenTelemetry find the same call in your tracing tool. Phantom makes a
+      trace ID only when neither the client nor OpenTelemetry has one, and your tracing tool doesn't know that one.
+      Calls are in the order they were received, by each node's clock. The history has tool, prompt
+      and resource calls, and other requests, such as <code>tools/list</code>. Each has a limit of
+      its own, so it can go back further for one than for the other.
+    </p>
+    """
+  end
+
+  defp another(:session), do: "Show the session with this ID"
+  defp another(:trace), do: "Show the trace with this ID"
+  defp another(:ending), do: "Show the session whose ID ends in this"
+
+  defp sessions(%{path: nil} = assigns), do: ~H"Sessions"
+  defp sessions(assigns), do: ~H"<.link patch={@path}>Sessions</.link>"
+
+  defp session(assigns) do
+    ~H"""
+    <dl id={"#{@id}-session"} class="sum">
+      <div>
+        <dt>Client</dt>
+        <dd>{@trace.session.client || "Gave no name"}</dd>
+      </div>
+      <div :if={@trace.session.protocol}>
+        <dt>Protocol</dt>
+        <dd>{@trace.session.protocol}</dd>
+      </div>
+      <div :if={@trace.session.started_at}>
+        <dt>Age</dt>
+        <dd>{format_age(@trace.session.started_at, @trace.read_at)}</dd>
+      </div>
+      <div>
+        <dt>Calls</dt>
+        <dd>{format_number(@trace.total)}</dd>
+      </div>
+      <div>
+        <dt>Stream</dt>
+        <dd>
+          <%= if @trace.session.stream do %>
+            Open on <code>{@trace.session.stream.node}</code>
+          <% else %>
+            None
+          <% end %>
+        </dd>
+      </div>
+    </dl>
+    """
+  end
+
+  # Only the one that has the session's stream is its own.
+  defp live_trace(%{session: %{stream: %{}}, base_path: "" <> _} = assigns) do
+    ~H"""
+    <p class="fine">
+      <.link patch={
+        page_path(@base_path, %{path: "trace"}, @session.stream.node, @session.stream.process)
+      }>Watch this session's process live</.link>
+      opens Trace, which counts the messages that reach it for a few seconds, by kind and without their contents.
+    </p>
+    """
+  end
+
+  defp live_trace(assigns), do: ~H""
+
+  ## The table
+
+  defp calls(assigns) do
+    ~H"""
+    <div class="scroll">
+      <table id={"#{@id}-calls"}>
+        <thead>
+          <tr>
+            <th>Received, UTC</th>
+            <th>Call</th>
+            <th>Outcome</th>
+            <th class="num">Took</th>
+            <th :if={@all_nodes?} class="after-num">Node</th>
+            <th :if={@traces?} class={!@all_nodes? && "after-num"}>Trace</th>
+            <th class={(!@all_nodes? and !@traces?) && "after-num"}>Span</th>
+          </tr>
+        </thead>
+        <tbody :for={call <- @trace.calls}>
+          <tr class={call.id in @opened && "open"}>
+            <td>
+              <button
+                type="button"
+                class="row"
+                aria-expanded={to_string(call.id in @opened)}
+                aria-controls={"#{@id}-call-#{call.id}"}
+                phx-click="toggle_call"
+                phx-value-call={call.id}
+                phx-target={@myself}
+              >{format_ms(call.received_at, @trace.read_at)}</button>
+            </td>
+            <td class="wrap">
+              <code>{call.name || call.method}</code>
+              <small :if={call.name}>{call.method}</small>
+            </td>
+            <td class={failed?(call) && "hot"}><.value text={outcome(call)} /></td>
+            <td class="num">
+              <.value text={call.duration_us && format_microseconds(call.duration_us)} />
+            </td>
+            <td :if={@all_nodes?} class="after-num"><code>{call.node}</code></td>
+            <td :if={@traces?} class={!@all_nodes? && "after-num"}>
+              <.start_of id={call.trace_id} />
+              <small :if={call.trace_origin == :generated}>by Phantom</small>
+            </td>
+            <td class={(!@all_nodes? and !@traces?) && "after-num"}>
+              <.start_of id={call.span_id} />
+            </td>
+          </tr>
+          <tr :if={call.id in @opened} class="more" id={"#{@id}-call-#{call.id}"}>
+            <td colspan={5 + Enum.count([@all_nodes?, @traces?], & &1)}><.call call={call} /></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    """
+  end
+
+  defp start_of(%{id: nil} = assigns), do: ~H"<.value text={nil} />"
+  defp start_of(assigns), do: ~H"<code>{start_of_id(@id)}</code>"
+
+  # Of one that's a session's too there's only its end.
+  defp start_of_id("…" <> _ending = id), do: id
+  defp start_of_id(id), do: String.slice(id, 0, 8)
+
+  defp call(assigns) do
+    ~H"""
+    <div class="detail">
+      <dl class="facts">
+        <dt :if={@call.trace_id}>Trace</dt>
+        <dd :if={@call.trace_id}>
+          <code>{@call.trace_id}</code> {CallDetail.trace_origin(@call.trace_origin)}
+        </dd>
+        <dt>Client's span</dt>
+        <dd :if={@call.parent_span_id}><code>{@call.parent_span_id}</code></dd>
+        <dd :if={!@call.parent_span_id}>The client sent none</dd>
+        <dt :if={@call.span_id}>This call's span</dt>
+        <dd :if={@call.span_id}><code>{@call.span_id}</code></dd>
+      </dl>
+      <div class="halves">
+        <div>
+          <CallDetail.request :if={@call.request} call={@call} />
+          <h3 :if={!@call.request}>Request</h3>
+          <p :if={!@call.request}>The params of <code>{@call.method}</code> aren't stored.</p>
+        </div>
+        <div>
+          <h3>Response</h3>
+          <p>{response(@call)}</p>
+        </div>
+      </div>
+      <CallDetail.exception call={@call} />
+    </div>
+    """
+  end
+
+  ## The diagram
+
+  defp diagram(%{trace: %{calls: calls} = trace} = assigns) do
+    caller = (trace.session && trace.session.client) || same_client(calls) || "Client"
+
+    assigns =
+      assign(assigns,
+        source: SequenceDiagram.source(caller, Enum.map(calls, &drawn_call/1)),
+        label: label(calls)
+      )
+
+    ~H"""
+    <.flowchart id={"#{@id}-diagram"} source={@source} label={@label} script={@script} />
+    <p class="fine">Red with a cross: the call failed.</p>
+    """
+  end
+
+  defp same_client(calls) do
+    case calls |> Enum.map(& &1.client) |> Enum.uniq() do
+      [client] -> client
+      _several -> nil
+    end
+  end
+
+  defp drawn_call(call) do
+    took = call.duration_us && format_microseconds(call.duration_us)
+
+    %{
+      node: call.node,
+      request: Enum.join(Enum.reject([call.method, call.name], &is_nil/1), " "),
+      answer: Enum.join(Enum.reject([in_words(call), took], &is_nil/1), ", "),
+      failed?: failed?(call),
+      note: call.trace_id && trace_note(call)
+    }
+  end
+
+  defp trace_note(%{trace_id: id, trace_origin: :generated}),
+    do: "Trace #{start_of_id(id)}, made by Phantom"
+
+  defp trace_note(%{trace_id: id}), do: "Trace #{start_of_id(id)}"
+
+  defp in_words(call) do
+    if failed?(call), do: CallDetail.in_short(call), else: outcome(call) || "Not recorded"
+  end
+
+  defp label(calls) do
+    all = if length(calls) == 1, do: "One call.", else: "The #{length(calls)} calls in order."
+
+    case for(
+           call <- calls,
+           failed?(call),
+           do: "#{call.name || call.method} with #{in_words(call)}"
+         ) do
+      [] -> "#{all} None failed."
+      failed -> "#{all} #{length(failed)} failed: #{Enum.join(failed, ", ")}."
+    end
+  end
+
+  ## In words
+
+  defp failed?(call), do: call.outcome in HistoryReader.failures()
+
+  defp outcome(%{outcome: nil}), do: nil
+  defp outcome(%{outcome: :exception}), do: "Exception"
+
+  defp outcome(%{outcome: :ok, method: "tasks/get", task_status: status}) when status != nil,
+    do: "OK, #{String.replace("#{status}", "_", " ")}"
+
+  defp outcome(%{outcome: :ok, method: "tools/call", task_status: status}) when status != nil,
+    do: "OK, started a task"
+
+  defp outcome(%{outcome: :ok}), do: "OK"
+  defp outcome(%{outcome: :input_required}), do: "Asked the client a question"
+  defp outcome(%{outcome: :cancelled}), do: "Cancelled"
+  defp outcome(call), do: CallDetail.in_short(call)
+
+  defp response(%{outcome: nil}), do: "It wasn't recorded."
+  defp response(%{outcome: :cancelled}), do: "None: the call was cancelled."
+  defp response(%{outcome: :exception, error_code: nil}), do: "None was recorded."
+
+  defp response(%{outcome: :exception, error_code: code}),
+    do: "The client got #{CallDetail.error_name(code)}."
+
+  defp response(%{outcome: :tool_error} = call),
+    do: "The tool answered with an error#{size(call)}."
+
+  defp response(%{outcome: :input_required} = call),
+    do: "It asked the client a question#{size(call)}. The client answers in a later call."
+
+  defp response(%{outcome: :jsonrpc_error, error_code: nil} = call),
+    do: "JSON-RPC error#{size(call)}."
+
+  defp response(%{outcome: :jsonrpc_error, error_code: code} = call),
+    do: "JSON-RPC error #{CallDetail.error_name(code)}#{size(call)}."
+
+  defp response(call), do: "#{outcome(call)}#{size(call)}."
+
+  defp size(%{response_size: nil}), do: nil
+  defp size(%{response_size: bytes}) when bytes < 1024, do: ", #{count(bytes, "byte", "bytes")}"
+  defp size(%{response_size: bytes}), do: ", #{format_bytes(bytes)}"
+
+  # Calls of a session can be milliseconds apart.
+  defp format_ms(microseconds, read_at) do
+    ms = microseconds |> div(1_000) |> rem(1_000) |> to_string() |> String.pad_leading(3, "0")
+    "#{format_unix(microseconds, read_at)}.#{ms}"
+  end
+end

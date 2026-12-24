@@ -19,7 +19,7 @@ defmodule Phantom.Dashboard.HistoryTest do
     assert [%{at: 1_001} | _] = entries = History.list()
     assert length(entries) == 1_000
     assert History.counts() == %{{"ping", nil} => 1_000}
-    assert History.list(since: 1_001) == [%{at: 1_001, method: "ping"}]
+    assert [%{at: 1_001, method: "ping"}] = History.list(since: 1_001)
   end
 
   @tag :tmp_dir

@@ -23,7 +23,7 @@ defmodule Phantom.Dashboard.Sessions do
   alias Phantom.Dashboard.SessionReader
 
   @impl true
-  def mount(socket), do: {:ok, assign(socket, clients_path: nil)}
+  def mount(socket), do: {:ok, assign(socket, clients_path: nil, trace_path: nil)}
 
   @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
@@ -70,7 +70,7 @@ defmodule Phantom.Dashboard.Sessions do
               <.clients path={@clients_path} />.
             </p>
           <% true -> %>
-            <.live id={@id} sessions={sessions} myself={@myself} />
+            <.live id={@id} sessions={sessions} trace_path={@trace_path} myself={@myself} />
         <% end %>
         <.histories id={@id} read={sessions} />
       </.page>
@@ -103,7 +103,7 @@ defmodule Phantom.Dashboard.Sessions do
             </th>
           </tr>
           <tr :for={session <- rows}>
-            <td><code>…{session.id}</code></td>
+            <td><.session_id ending={session.id} path={@trace_path} /></td>
             <td class="wrap">
               <%= if session.client do %>
                 {session.client}

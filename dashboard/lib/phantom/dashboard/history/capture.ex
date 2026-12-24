@@ -32,6 +32,9 @@ defmodule Phantom.Dashboard.History.Capture do
 
   @calls ["tools/call", "prompts/get", "resources/read"]
 
+  # Longer than any method that Phantom has. A client can send any string as one.
+  @method_length 100
+
   def attach(recorder) do
     events = if History.auth_failures?(), do: [@rejected | @events], else: @events
     :telemetry.attach_many(__MODULE__, events, &__MODULE__.handle_event/4, recorder)
@@ -58,12 +61,19 @@ defmodule Phantom.Dashboard.History.Capture do
 
   def handle_event(event, measurements, meta, recorder) do
     with write when is_function(write) <- capture(event, measurements, meta),
-         do: Recorder.write(recorder, event, write)
+         do: Recorder.write(recorder, event, kind(event, meta), write)
 
     :ok
   catch
     kind, reason -> Recorder.log_failure(event, error_class(kind, reason, __STACKTRACE__))
   end
+
+  defp kind(@rejected, _meta), do: :auth_failure
+
+  defp kind([:phantom, :dispatch, _last], %{method: method}) when method not in @calls,
+    do: :request
+
+  defp kind(_event, _meta), do: :call
 
   defp capture([:phantom, :dispatch, _last], %{duration: duration}, %{method: method} = meta)
        when method in @calls do
@@ -73,16 +83,12 @@ defmodule Phantom.Dashboard.History.Capture do
     end
   end
 
-  # An entry for each poll of a task would push the calls out.
-  defp capture([:phantom, :dispatch, :stop], _measurements, %{
-         method: "tasks/get",
-         task: %{id: id, status: status}
-       }) do
-    at = now()
-    write(&History.record_task/1, [%{id: id, status: status, sent_at: at, asked_at: at}])
+  # Its kind keeps the many polls of a task from pushing the calls out.
+  defp capture([:phantom, :dispatch, last], %{duration: duration}, meta) do
+    entry = if meta.request_id, do: request(meta, duration)
+    task = if last == :stop, do: polled_task(meta)
+    if entry || task, do: write(&record_call/2, [entry, task])
   end
-
-  defp capture([:phantom, :dispatch, _last], _measurements, _meta), do: nil
 
   defp capture([:phantom, :task, :sent], _measurements, meta) do
     entry = %{
@@ -194,13 +200,23 @@ defmodule Phantom.Dashboard.History.Capture do
 
   defp call(meta, duration) do
     params = params(meta)
+    size = params && params |> JSON.encode_to_iodata!() |> IO.iodata_length()
+    meta |> answered(duration) |> Map.merge(%{params: params, request_size: size})
+  end
 
+  # Without its params: of these methods, only some of what they hold is known to be safe.
+  defp request(meta, duration) do
+    meta
+    |> answered(duration)
+    |> Map.merge(failure(meta))
+    |> Map.merge(%{kind: :request, method: String.slice(meta.method, 0, @method_length)})
+  end
+
+  defp answered(meta, duration) do
     %{
       at: now(),
       method: meta.method,
       name: meta.name,
-      params: params,
-      request_size: params && params |> JSON.encode_to_iodata!() |> IO.iodata_length(),
       response_size: meta.response_size,
       duration_us: microseconds(duration),
       outcome: meta.outcome,
@@ -222,6 +238,13 @@ defmodule Phantom.Dashboard.History.Capture do
 
   defp started_task(entry),
     do: Map.merge(sent_task(entry), %{name: entry.name, started_at: entry.at})
+
+  defp polled_task(%{method: "tasks/get", task: %{id: id, status: status}}) do
+    at = now()
+    %{id: id, status: status, sent_at: at, asked_at: at}
+  end
+
+  defp polled_task(_meta), do: nil
 
   defp sent_task(entry),
     do: %{id: entry.task_id, status: entry.task_status, sent_at: entry.at}
@@ -325,6 +348,7 @@ defmodule Phantom.Dashboard.History.Capture do
   defp record(entry), do: write(&History.record/1, [entry])
 
   defp record_call(entry, nil), do: History.record(entry)
+  defp record_call(nil, task), do: History.record_task(task)
 
   defp record_call(entry, task),
     do: with(:ok <- History.record(entry), do: History.record_task(task))

@@ -615,6 +615,70 @@ code {
   margin-top: 8px;
 }
 
+/* Whose calls to show. */
+.page .find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 0 16px;
+}
+
+.page .find label {
+  color: var(--mute);
+  font-size: 0.8125rem;
+}
+
+.page .find input {
+  width: 330px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 0.8125rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.page .find button {
+  padding: 4px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Facts side by side, each under its name. */
+.page dl.sum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 36px;
+  margin: 0 0 18px;
+}
+
+.page .sum dt {
+  font-size: 0.8125rem;
+}
+
+.page .sum dd {
+  text-align: left;
+  font-weight: 600;
+}
+
+.page .halves {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 0 20px;
+}
+
+.page .halves > div {
+  min-width: 0;
+}
+
 /* What to trace. Nothing starts until its button is picked. */
 .page .start {
   display: flex;
@@ -813,6 +877,15 @@ code {
 .page .map [data-id^="warn_"] rect {
   stroke: var(--warn);
   stroke-width: 2;
+}
+
+.page .map .failed path {
+  stroke: var(--bad);
+}
+
+.page .map .failed text {
+  fill: var(--bad);
+  font-weight: 600;
 }
 
 .page .notes {
