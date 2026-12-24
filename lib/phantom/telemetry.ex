@@ -126,7 +126,9 @@ defmodule Phantom.Telemetry do
     end
   end
 
+  # It ended in an exception, or was never dispatched, so it didn't start.
   defp stop(%{call: %{raised: true}}, _session, _payload, _response_size), do: :ok
+  defp stop(%{call: nil}, _session, _payload, _response_size), do: :ok
 
   defp stop(request, session, payload, response_size) do
     execute(
