@@ -30,7 +30,10 @@ defmodule Phantom.Dashboard.MixProject do
       {:phoenix, "~> 1.7"},
       {:phoenix_live_view, "~> 1.0"},
       {:ex_doc, "~> 0.31", only: :dev, runtime: false},
-      {:lazy_html, "~> 0.1", only: :test}
+      {:lazy_html, "~> 0.1", only: :test},
+      {:oban, "~> 2.20", only: :test},
+      {:ecto_sqlite3, "~> 0.22", only: :test},
+      {:ecto_psql_extras, "~> 0.8", only: :test}
     ]
   end
 

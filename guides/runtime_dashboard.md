@@ -91,15 +91,19 @@ shows.
 | ETS | The ETS tables that take the most memory, with their owners, never what's in them |
 | Ports | Ports and sockets, with their addresses and how many bytes wait to be sent |
 | Errors | The errors logged, grouped by who failed, where and why |
+| Phoenix | Channels and LiveViews with how many processes run each, and the endpoints |
+| DB pool | Each database connection pool: its size, the connections checked out, and who waits for one |
+| DB stats | One of the statistics your database keeps at a time, such as cache hits, index use, table sizes or locks |
+| Oban | Each queue with its available, executing and retryable jobs, never their args |
 
 A page reads when it opens, when you pick a node and when you pick **Refresh**.
 It never refreshes on its own, and its header says when it was read.
 
-Two pages need something in your application:
+Some pages need something in your application. While the node that serves the
+dashboard doesn't have it, the page is dimmed in the sidebar and says what to
+add when picked:
 
-- **OS** needs `os_mon`. While the node that serves the dashboard doesn't run
-  it, the page is dimmed in the sidebar and says why when picked. Add it in
-  `mix.exs`:
+- **OS** needs `os_mon`. Add it in `mix.exs`:
 
   ```elixir
   def application do
@@ -107,9 +111,14 @@ Two pages need something in your application:
   end
   ```
 
-- **Errors** needs a `Phantom.Tools.Runtime.ErrorBuffer` in your supervision
-  tree, which keeps the latest 500 errors. Without one, the page has only the
-  errors logged in the second it listens for.
+- **DB pool** needs `DBConnection`, which `ecto_sql` brings.
+- **DB stats** needs `ecto_psql_extras`, `ecto_mysql_extras` or
+  `ecto_sqlite3_extras`, whichever is for your database.
+- **Oban** needs `oban`.
+
+**Errors** is never dimmed, but needs a `Phantom.Tools.Runtime.ErrorBuffer` in
+your supervision tree, which keeps the latest 500 errors. Without one, the page
+has only the errors logged in the second it listens for.
 
 ## Processes
 
@@ -127,6 +136,24 @@ it draws the 5 busiest and who monitors them. On Supervisors, it draws the tree,
 with a number in place of the children where a supervisor has more than 10. The
 dashboard serves the script that draws them, [Pele](https://pele.run),
 itself, and loads it with the first map you open.
+
+## Database and Oban
+
+Each time DB stats reads, it takes one connection of your repo's pool for a
+short while. When several repos run, name the one to ask in `:repo`. Oban reads
+the instance named `Oban`, or the one in `:oban`:
+
+```elixir
+runtime_dashboard "/runtime",
+  runtime_opts: [repo: MyApp.Repo, oban: MyApp.Oban]
+```
+
+DB stats leaves out the SQL of statements, which can hold any value your
+application puts in a query, such as an email address or a token. If everyone
+who can open the dashboard may see those, show it with `sql_text: true`.
+
+Nodes that share a database return the same statistics and jobs, so with all of
+them picked, each is listed once for each node.
 
 ## Nodes
 
@@ -211,7 +238,9 @@ Each page is a LiveComponent that works without the rest of the dashboard:
 The pages are `Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`,
 `Phantom.Dashboard.OS`, `Phantom.Dashboard.Processes`,
 `Phantom.Dashboard.Supervisors`, `Phantom.Dashboard.ETS`,
-`Phantom.Dashboard.Ports` and `Phantom.Dashboard.Errors`. Each takes
+`Phantom.Dashboard.Ports`, `Phantom.Dashboard.Errors`,
+`Phantom.Dashboard.Phoenix`, `Phantom.Dashboard.DBPool`,
+`Phantom.Dashboard.DBStats` and `Phantom.Dashboard.Oban`. Each takes
 `runtime_opts` too.
 
 It keeps its node picker and Refresh, and takes your application's styles. The

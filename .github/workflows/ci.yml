@@ -130,8 +130,9 @@ jobs:
           path: |
             dashboard/deps
             dashboard/_build
-          key: ${{ runner.os }}-dashboard-${{ matrix.elixir }}-${{ matrix.otp }}-${{ hashFiles('dashboard/mix.lock') }}
-          restore-keys: ${{ runner.os }}-dashboard-${{ matrix.elixir }}-${{ matrix.otp }}-
+          # "ecto": a build of phantom_mcp from before Ecto was here lacks its Oban queries.
+          key: ${{ runner.os }}-dashboard-ecto-${{ matrix.elixir }}-${{ matrix.otp }}-${{ hashFiles('dashboard/mix.lock') }}
+          restore-keys: ${{ runner.os }}-dashboard-ecto-${{ matrix.elixir }}-${{ matrix.otp }}-
 
       - name: Install dependencies, and check lockfile is up to date
         run: mix deps.get --check-locked

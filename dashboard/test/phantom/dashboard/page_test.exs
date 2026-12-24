@@ -22,7 +22,11 @@ defmodule Phantom.Dashboard.PageTest do
           Phantom.Dashboard.Processes,
           Phantom.Dashboard.ETS,
           Phantom.Dashboard.Ports,
-          Phantom.Dashboard.Errors
+          Phantom.Dashboard.Errors,
+          Phantom.Dashboard.Phoenix,
+          Phantom.Dashboard.DBPool,
+          Phantom.Dashboard.DBStats,
+          Phantom.Dashboard.Oban
         ] do
       test "#{inspect(page)} works alone in the host's own LiveView" do
         {:ok, view, _html} =

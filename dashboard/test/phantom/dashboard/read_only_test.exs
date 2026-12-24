@@ -18,12 +18,16 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
     Dashboard.Supervisors,
     Dashboard.ETS,
     Dashboard.Ports,
-    Dashboard.Errors
+    Dashboard.Errors,
+    Dashboard.Phoenix,
+    Dashboard.DBPool,
+    Dashboard.DBStats,
+    Dashboard.Oban
   ]
 
   # Every event a page's markup can send. Each reads, or changes only what's shown.
   @events ~w[allocators close_process open_page open_process refresh select_application
-             select_node show sort]
+             select_node select_query show sort]
 
   test "no page handles an event that kills a process" do
     pid = start_supervised!({Agent, fn -> :ok end})
@@ -40,7 +44,7 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
 
   test "no page's markup sends any other event" do
     paths =
-      ~w[overview system os processes supervisors ets ports errors] ++
+      ~w[overview system os processes supervisors ets ports errors phoenix db-pool db-stats oban] ++
         ["processes?process=Phantom.Dashboard.Supervisor"]
 
     for path <- paths do

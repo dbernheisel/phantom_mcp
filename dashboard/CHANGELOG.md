@@ -26,3 +26,7 @@
   registered name is shown on every node side by side, with its health on each.
 - New: maps on Processes and Supervisors, drawn by Pele, which the dashboard
   serves itself and loads with the first map.
+- New: the Phoenix, DB pool, DB stats and Oban pages. A page whose library the
+  application doesn't have is dimmed in the sidebar and says what to add. DB
+  stats leaves out the SQL of statements unless `:runtime_opts` has
+  `sql_text: true`.
