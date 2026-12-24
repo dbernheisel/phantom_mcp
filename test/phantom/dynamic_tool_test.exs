@@ -88,6 +88,11 @@ defmodule Phantom.DynamicToolTest do
     end
   end
 
+  test "Phantom.Cache.routers/0 lists the routers that have registered on this node" do
+    assert TestRouter in Cache.routers()
+    refute Phantom.DynamicToolTest.NeverRegistered in Cache.routers()
+  end
+
   describe "Phantom.Cache.add_tool/2" do
     test "adds a single tool to the cache", context do
       tool_spec = %{

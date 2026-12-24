@@ -245,6 +245,11 @@ defmodule Phantom.Cache do
   end
 
   @doc false
+  # The routers that have registered on this node. Most do on their first request.
+  def routers,
+    do: for({{Phantom, router, :initialized}, true} <- :persistent_term.get(), do: router)
+
+  @doc false
   def validate!(entities) do
     Enum.each(entities, &validate_entity!/1)
   end
