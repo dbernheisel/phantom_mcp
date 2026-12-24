@@ -137,12 +137,13 @@ defmodule Phantom.Plug do
 
   `:path` is where your router forwards to the plug, such as `"/mcp"`. The rest of a request's
   path can hold a token, so it isn't there, and `…` stands for each part that isn't in your
-  routes as it is, such as `"/orgs/…/mcp"` for `/orgs/:org/mcp`. It's `nil` when nothing
-  forwards to the plug.
+  routes as it is, such as `"/orgs/…/mcp"` for `/orgs/:org/mcp`. Before Phoenix 1.7 that's
+  every part. It's `nil` when nothing forwards to the plug.
 
   Phantom has no rate limiter. When yours refuses an MCP request, emit the event from it, so
   that whatever listens for it, such as the
-  [Runtime Dashboard](runtime_dashboard.md#auth-failures), has those too:
+  [Runtime Dashboard](runtime_dashboard.md#auth-failures), has those too. The `:reason` is an
+  atom:
 
       :telemetry.execute(
         [:phantom, :plug, :request, :rejected],
@@ -560,12 +561,15 @@ defmodule Phantom.Plug do
   defp plug_route(%{plug_route: {route, _fun}}), do: [route]
   defp plug_route(_private), do: []
 
+  # Where the router is mounted is Phoenix's own, and only a list from Phoenix 1.7 on.
+  # Reporting a request mustn't change its answer, so without one there's no route.
   defp phoenix_route(%Plug.Conn{private: %{phoenix_router: router} = private} = conn) do
-    path = Enum.drop(conn.script_name ++ conn.path_info, length(private[router] || []))
-
-    case Phoenix.Router.route_info(router, conn.method, path, conn.host) do
-      %{route: route} -> [route]
-      :error -> []
+    with mounted when is_list(mounted) <- private[router],
+         path = Enum.drop(conn.script_name ++ conn.path_info, length(mounted)),
+         %{route: route} <- Phoenix.Router.route_info(router, conn.method, path, conn.host) do
+      [route]
+    else
+      _unknown -> []
     end
   end
 

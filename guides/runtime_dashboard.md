@@ -396,10 +396,11 @@ Phantom's event from it:
 )
 ```
 
-Another `:reason`, such as `:banned`, shows as it is, decided by your application. Give the
-`:path` as text of your own and not the request's, which can hold a token. The history keeps
-only the reason, the status and the path, whatever else you add. Your own handlers can listen
-for this event too: see `m:Phantom.Plug#module-rejected-requests`.
+The `:reason` must be an atom. A request with any other isn't recorded, and logs an error. One
+of your own, such as `:banned`, shows as it is, decided by your application. Give the `:path`
+as text of your own and not the request's, which can hold a token. The history keeps only the
+reason, the status and the path, whatever else you add. Your own handlers can listen for this
+event too: see `m:Phantom.Plug#module-rejected-requests`.
 
 ## Processes
 

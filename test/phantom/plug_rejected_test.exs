@@ -177,6 +177,21 @@ defmodule Phantom.PlugRejectedTest do
     end
   end
 
+  # Phoenix 1.6 has the script name and the forwards there, and 1.7 only the script name.
+  test "it's refused all the same when Phoenix says otherwise where its router is",
+       %{ref: ref} do
+    for mounted <- [{[], %{}}, nil, :other] do
+      conn =
+        [{"origin", "https://evil.example"}]
+        |> ping()
+        |> put_private(:phoenix_router, Phoenix)
+        |> put_private(Phoenix, mounted)
+
+      assert answer(%{conn | script_name: ["api", "key_s3cret"], path_info: []}) == 403
+      assert %{path: "/…/…", origin: "https://evil.example"} = event(ref)
+    end
+  end
+
   test "what's before the router that forwards isn't in it either", %{ref: ref} do
     for {router, path} <- [{Forwarded, "/mcp"}, {Phoenix, "/api/mcp"}] do
       conn = %{ping(path, [{"x-answer", "unauthorized"}]) | script_name: ["s3cret"]}
