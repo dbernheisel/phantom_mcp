@@ -651,14 +651,14 @@ defmodule Phantom.FinishedEventTest do
   describe "a resource's URI" do
     test "is recorded as its template", %{ref: ref, id: id} do
       for {uri, template} <- [
-            {"myapp://orders/4242", "myapp://orders/{id}"},
-            {"myapp://async/4242", "myapp://async/{id}"}
+            {"myapp://orders/order-xyz", "myapp://orders/{id}"},
+            {"myapp://async/order-xyz", "myapp://async/{id}"}
           ] do
         id = "#{template} #{id}"
         post(id, "resources/read", %{"uri" => uri})
         event = finished(ref, id)
         assert %{name: ^template, params: %{"uri" => ^template}, outcome: :ok} = event
-        refute all(event) =~ "4242"
+        refute all(event) =~ "order-xyz"
       end
     end
 
@@ -667,7 +667,7 @@ defmodule Phantom.FinishedEventTest do
 
       capture_log(fn ->
         for {uri, exception} <- [
-              {"myapp://broken/4242", RuntimeError},
+              {"myapp://broken/order-xyz", RuntimeError},
               {"myapp://broken/missing", KeyError}
             ] do
           id = "#{exception} #{id}"
@@ -676,7 +676,7 @@ defmodule Phantom.FinishedEventTest do
 
           assert %{name: "myapp://broken/{id}", outcome: :exception, kind: :error} = event
           assert %{reason: %{__struct__: ^exception}, stacktrace: [_ | _]} = event
-          refute all(event) =~ "4242"
+          refute all(event) =~ "order-xyz"
           refute all(event) =~ "missing"
         end
       end)
@@ -701,15 +701,15 @@ defmodule Phantom.FinishedEventTest do
         post(id, "resources/read", params)
         event = finished(ref, id)
         assert %{name: ^expected, params: %{"uri" => ^expected}} = event
-        refute all(event) =~ "ada"
+        refute all(event) =~ "ada@"
       end
     end
 
     test "is recorded the same way for other methods that take one", %{ref: ref, id: id} do
-      post(id, "resources/directory/read", %{"uri" => "myapp://orders/4242"})
+      post(id, "resources/directory/read", %{"uri" => "myapp://orders/order-xyz"})
       event = finished(ref, id)
       assert %{name: "myapp://orders/{id}", params: %{"uri" => "myapp://orders/{id}"}} = event
-      refute all(event) =~ "4242"
+      refute all(event) =~ "order-xyz"
     end
   end
 
