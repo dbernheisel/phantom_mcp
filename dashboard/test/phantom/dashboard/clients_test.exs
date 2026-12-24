@@ -144,6 +144,18 @@ defmodule Phantom.Dashboard.ClientsTest do
       refute render(view) =~ String.duplicate("é", 101)
     end
 
+    test "are nameless when their name is blank, whatever their version" do
+      record(client_name: nil, client_version: nil)
+      record(client_name: "", client_version: "")
+      record(client_name: " \n", client_version: "1.0")
+      record(client_version: " ")
+
+      assert rows(open()) == [
+               "Gave no name – 2025-11-25 0 3 0% 1 min ago",
+               "claude-ai – 2025-11-25 0 1 0% 1 min ago"
+             ]
+    end
+
     test "are one row for every protocol version that Phantom doesn't have, as a request can name any" do
       for n <- 1..3, do: record(protocol_version: "#{n}" <> String.duplicate("x", 100_000))
       view = open()

@@ -48,7 +48,7 @@ defmodule Phantom.Dashboard.CallReader do
         |> Enum.sort_by(fn {_node, failure} -> failure.at end, :desc)
         |> Enum.take(limit)
         |> Enum.map(fn {node, failure} -> Map.put(failure, :node, node) end),
-      histories: for({node, answer} <- answers, do: Map.put(answer.history, :node, node))
+      histories: HistoryReader.histories(answers)
     }
   end
 

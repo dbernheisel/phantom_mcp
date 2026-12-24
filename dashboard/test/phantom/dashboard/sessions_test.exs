@@ -160,7 +160,8 @@ defmodule Phantom.Dashboard.SessionsTest do
             {"00000002", %{"name" => %{"not" => "text"}}},
             {"00000003", "not a map"},
             {"00000004", %{"name" => "just-a-name", "version" => ["1"]}},
-            {"00000005", %{"name" => String.duplicate("é", 5_000)}}
+            {"00000005", %{"name" => String.duplicate("é", 5_000)}},
+            {"00000006", %{"name" => " ", "version" => "1.0"}}
           ],
           do: ending |> then(&Sessions.id(60, &1)) |> Sessions.start(client) |> record(1)
 
@@ -170,6 +171,7 @@ defmodule Phantom.Dashboard.SessionsTest do
       assert clients["…00000002"] =~ "Gave no name"
       assert clients["…00000003"] =~ "Gave no name"
       assert clients["…00000004"] =~ " just-a-name 1 min"
+      assert clients["…00000006"] =~ "Gave no name 1 min"
       assert clients["…00000005"] =~ ~r/ é+… 1 min/u
       refute render(view) =~ String.duplicate("é", 101)
     end
@@ -177,6 +179,26 @@ defmodule Phantom.Dashboard.SessionsTest do
     test "have no age when their ID isn't one that Phantom made" do
       "a-client-made-this-one" |> Sessions.start() |> record(1)
       assert [_node, "…this-one acme-support 2.3.0 – 1 s ago None 1"] = rows(open())
+    end
+
+    test "have no age when their ID only looks like one that Phantom made" do
+      for id <- ~w[-fffffff-ffff-7000-8000-000000000001 019b4c1e-7a10-7000-8000-not-hex00002] do
+        id |> Sessions.start() |> record(1)
+      end
+
+      assert [_node, one, other] = view = rows(open())
+      assert Enum.all?([one, other], &(&1 =~ "acme-support 2.3.0 – 1 s ago")), inspect(view)
+    end
+
+    test "are in the order of their IDs when nothing else tells them apart" do
+      endings = for n <- 10..40, do: "000000#{n}"
+
+      endings
+      |> Enum.shuffle()
+      |> Enum.each(&Sessions.start("019b4c1e-7a10-7000-8000-0000" <> &1))
+
+      [_no_node | rows] = rows(open("/runtime/sessions?node=all"))
+      assert Enum.map(rows, &(&1 |> String.split() |> hd())) == Enum.map(endings, &"…#{&1}")
     end
 
     test "are shown 100 at a time, and every one can be reached" do
@@ -242,9 +264,7 @@ defmodule Phantom.Dashboard.SessionsTest do
 
     test "says that it made none when the history would have them" do
       start_supervised!(Recorder)
-      id = Sessions.start(Sessions.id(0, "9dd0c7f3"))
       # After recording started, by the clock of its ID.
-      Phantom.SessionMeta.delete(id)
       Sessions.start(Sessions.id(-1, "9dd0c7f3"))
       assert [_no_node, row] = rows(open("/runtime/sessions?node=all"))
       assert row == "…9dd0c7f3 acme-support 2.3.0 0 s No calls yet None 0"

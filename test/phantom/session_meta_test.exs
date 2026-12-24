@@ -37,7 +37,7 @@ defmodule Phantom.SessionMetaTest do
   end
 
   test "lists every session, without keeping one longer", %{id: id} do
-    :ok = SessionMeta.put(id, %{client_info: %{"name" => "client"}}, ttl: 60_000)
+    :ok = SessionMeta.put(id, %{client_info: %{"name" => "client"}}, ttl: to_timeout(minute: 1))
     :ok = SessionMeta.put(id <> " expired", %{client_info: %{}}, ttl: 0)
     before = :ets.lookup(SessionMeta, id)
 

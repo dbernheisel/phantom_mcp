@@ -112,8 +112,12 @@ defmodule Phantom.Dashboard.HistoryReader do
   end
 
   @doc "A client's name and version, as it gave them, or nil without a name."
-  def client(nil, _version), do: nil
-  def client(name, version), do: cut(String.trim("#{name} #{version}"))
+  def client(name, version),
+    do: if(name = given(name), do: cut(String.trim("#{name} #{version}")))
+
+  @doc "A text that a client gave, or nil when it's blank."
+  def given(nil), do: nil
+  def given(text), do: if(String.trim(text) != "", do: text)
 
   @doc """
   The end of the ID of a call's session, or `:none` for a client that keeps none: each

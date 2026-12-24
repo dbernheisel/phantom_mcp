@@ -6,7 +6,7 @@ defmodule Phantom.Dashboard.SessionReader do
   # its last request. The history has calls but not sessions, so those and their streams
   # are Phantom's own lists. Each node has a copy, so one that restarted lacks some.
 
-  import Phantom.Dashboard.HistoryReader, only: [client: 2, cut: 1]
+  import Phantom.Dashboard.HistoryReader, only: [client: 2, cut: 1, given: 1]
 
   alias Phantom.Dashboard.HistoryReader
   alias Phantom.Request
@@ -24,7 +24,9 @@ defmodule Phantom.Dashboard.SessionReader do
     histories = HistoryReader.histories(answers)
 
     live =
-      answers |> live(picked) |> Enum.sort_by(&{is_nil(&1.node), &1.node, -(&1.last_at || 0)})
+      answers
+      |> live(picked)
+      |> Enum.sort_by(&{is_nil(&1.node), &1.node, -(&1.last_at || 0), &1.session_id})
 
     every_node? = errors == [] and (picked == "all" or Node.list() == [])
 
@@ -140,10 +142,15 @@ defmodule Phantom.Dashboard.SessionReader do
   end
 
   # Phantom's session IDs are UUIDv7, which start with the time in milliseconds.
-  defp started_at(<<high::binary-8, "-", low::binary-4, "-7", _rest::binary-21>>) do
-    case Integer.parse(high <> low, 16) do
-      {milliseconds, ""} -> milliseconds * 1_000
-      _another -> nil
+  defp started_at(
+         <<a::binary-8, "-", b::binary-4, "-", c::binary-4, "-", d::binary-4, "-", e::binary-12>>
+       ) do
+    case Base.decode16(a <> b <> c <> d <> e, case: :mixed) do
+      {:ok, <<milliseconds::48, 7::4, _random_a::12, 2::2, _random_b::62>>} ->
+        milliseconds * 1_000
+
+      _another ->
+        nil
     end
   end
 
@@ -236,6 +243,8 @@ defmodule Phantom.Dashboard.SessionReader do
   defp identify(name, version, protocol) do
     # A request can name any version. Phantom agrees only on those it has.
     protocol = if protocol in Request.supported_protocols(), do: protocol
+    name = given(name)
+    version = name && given(version)
 
     %{
       # In place of the whole name and version, which can be megabytes.
