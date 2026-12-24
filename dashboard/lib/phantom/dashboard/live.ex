@@ -26,6 +26,7 @@ defmodule Phantom.Dashboard.Live do
   alias Phantom.Dashboard.Sessions
   alias Phantom.Dashboard.Supervisors
   alias Phantom.Dashboard.System
+  alias Phantom.Dashboard.Tasks
   alias Phantom.Dashboard.Telemetry
   alias Phantom.Dashboard.Trace
   alias Phantom.Dashboard.WorthALook
@@ -45,6 +46,7 @@ defmodule Phantom.Dashboard.Live do
     %{path: "sessions", title: "Sessions", group: "MCP", component: Sessions},
     %{path: "clients", title: "Clients", group: "MCP", component: Clients},
     %{path: "registry", title: "Registry", group: "MCP", component: Registry},
+    %{path: "tasks", title: "Tasks", group: "MCP", component: Tasks, opens_on: "all"},
     %{path: "overview", title: "Overview", group: "Node", component: Overview},
     %{path: "system", title: "System", group: "Node", component: System},
     %{path: "os", title: "OS", group: "Node", component: OS},

@@ -19,6 +19,12 @@ defmodule Phantom.DashboardTest.BrokenStore do
   def elicitations(_name), do: break()
 
   @impl true
+  def update_task(_name, _id, _fun), do: break()
+
+  @impl true
+  def tasks(_name), do: break()
+
+  @impl true
   def list(_name, _filters), do: break()
 
   @impl true

@@ -7,8 +7,8 @@ defmodule Phantom.Dashboard.History.ETSStore do
 
   ## Options
 
-    * `:max_entries` - entries kept, and as many elicitations. Past it, the
-      oldest are dropped. Default `1_000`.
+    * `:max_entries` - entries kept, and as many elicitations and tasks. Past it,
+      the oldest are dropped. Default `1_000`.
 
   The store's process only owns the table. Recording and reading go straight to
   ETS:
@@ -53,6 +53,12 @@ defmodule Phantom.Dashboard.History.ETSStore do
 
   @impl Phantom.Dashboard.History.Store
   defdelegate elicitations(name), to: Table
+
+  @impl Phantom.Dashboard.History.Store
+  defdelegate update_task(name, id, fun), to: Table
+
+  @impl Phantom.Dashboard.History.Store
+  defdelegate tasks(name), to: Table
 
   @impl GenServer
   def init(opts) do
