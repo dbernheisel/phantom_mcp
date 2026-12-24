@@ -146,29 +146,23 @@ defmodule Phantom.Dashboard.History.Capture do
     }
   end
 
-  # When a handler raises, the event's `params` are the arguments it was given, and
-  # a client's answer to an elicitation can be among them. The request's own are the
-  # same in every case, once they're masked as `[:phantom, :dispatch, :stop]` does.
-  defp params(%{outcome: :exception, request: request} = meta) do
-    case Request.redact_params(request.method, request.params, request.router) do
-      %{} = params ->
-        params
-        |> Map.drop(["_meta", "requestState", "inputResponses"])
-        |> put_template(meta)
+  # The parameters in a URI can't be marked as sensitive, so its template stands in
+  # for it. Both events can hold the URI itself.
+  defp params(%{method: "resources/read", name: name}), do: %{"uri" => name}
 
-      _malformed ->
-        nil
+  # When a handler raises, the event's `params` are the arguments it was given, and
+  # a client's answer to an elicitation can be among them, so these are the request's.
+  defp params(%{outcome: :exception, request: request}) do
+    case Request.redact_params(request.method, request.params, request.router) do
+      %{} = params -> Map.take(params, ["name", "arguments"])
+      _malformed -> nil
     end
   end
 
-  defp params(%{params: %{} = params}), do: Map.delete(params, "_meta")
+  defp params(%{params: %{} = params}),
+    do: Map.take(params, ["name", "arguments", "requestState", "inputResponses"])
+
   defp params(_meta), do: nil
-
-  # The parameters in a URI can't be marked as sensitive.
-  defp put_template(params, %{method: "resources/read", name: name}),
-    do: Map.put(params, "uri", name)
-
-  defp put_template(params, _meta), do: params
 
   defp failure(%{outcome: :exception} = meta) do
     %{

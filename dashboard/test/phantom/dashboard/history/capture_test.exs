@@ -370,6 +370,56 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       refute stored() =~ "order-xyz"
     end
 
+    test "a resource's URI that an event holds, whatever its method" do
+      uri = "myapp://orders/uri_s3cret?token=query_s3cret"
+      read = %{method: "resources/read", name: "myapp://orders/{id}"}
+      params = %{"uri" => uri, "later" => uri}
+
+      stop(event(Map.merge(read, %{params: params})))
+      stop(event(%{read | name: "myapp://"} |> Map.put(:params, params)))
+      stop(event(%{params: Map.merge(tool("echo"), params)}))
+      stop(event(%{method: "prompts/get", params: Map.merge(tool("greet"), params)}))
+
+      for method <- ["resources/subscribe", "resources/unsubscribe", "resources/directory/read"],
+          do: stop(event(%{read | method: method} |> Map.put(:params, params)))
+
+      listen = %{"notifications" => %{"resourceSubscriptions" => [uri]}}
+      stop(event(%{method: "subscriptions/listen", name: nil, params: listen}))
+
+      exception = %{
+        outcome: :exception,
+        kind: :error,
+        reason: %RuntimeError{message: uri},
+        stacktrace: [],
+        session: %{id: "s1"},
+        params: params,
+        request: %Phantom.Request{
+          id: 1,
+          method: "resources/read",
+          params: params,
+          router: MCPRouter
+        }
+      }
+
+      :telemetry.execute(
+        [:phantom, :dispatch, :exception],
+        %{duration: 1},
+        event() |> Map.merge(read) |> Map.merge(exception)
+      )
+
+      assert [
+               %{outcome: :exception, params: %{"uri" => "myapp://orders/{id}"}},
+               %{method: "prompts/get"},
+               %{method: "tools/call", params: tool_params},
+               %{name: "myapp://", params: %{"uri" => "myapp://"}},
+               %{params: %{"uri" => "myapp://orders/{id}"} = read_params, request_size: size}
+             ] = History.list()
+
+      assert tool_params == tool("echo")
+      assert size == byte_size(JSON.encode!(read_params))
+      refute stored() =~ "s3cret"
+    end
+
     test "anything else an event holds" do
       extra = %{
         later: "extra_s3cret",
