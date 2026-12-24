@@ -4,6 +4,7 @@ defmodule Phantom.Tools.RuntimeObanTest do
 
   alias Phantom.Test.ObanRepo
   alias Phantom.Test.ObanWorkers
+  alias Phantom.Tools.Runtime.ObanCollect
 
   @moduletag :tmp_dir
 
@@ -167,6 +168,8 @@ defmodule Phantom.Tools.RuntimeObanTest do
       time: System.system_time(:second) - seconds_ago
     )
   end
+
+  defp uptime_s, do: (:erlang.statistics(:wall_clock) |> elem(0)) / 1_000
 
   defp native(ms), do: System.convert_time_unit(ms, :millisecond, :native)
 
@@ -336,6 +339,27 @@ defmodule Phantom.Tools.RuntimeObanTest do
       # Also of a queue that nothing works on any more.
       assert %{producer_count: 0, finished_per_min: 2.0} =
                Enum.find(rows, &(&1.queue == "stopped"))
+    end
+
+    test "divides by the minutes since the node started, of the last ten", %{session: session} do
+      start_met()
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(1_000), "idle", "completed")
+
+      most = 1_000 / ObanCollect.rate_minutes(1, uptime_s())
+      %{rows: rows} = oban(session, "queues")
+      least = 1_000 / ObanCollect.rate_minutes(1, uptime_s())
+
+      # Rounded to one decimal.
+      assert %{finished_per_min: rate} = Enum.find(rows, &(&1.queue == "idle"))
+      assert rate >= least - 0.1 and rate <= most + 0.1
+
+      # A node's uptime can't be set, so these are the ones a test run can't have.
+      assert ObanCollect.rate_minutes(1, 5) == 1
+      assert ObanCollect.rate_minutes(1, 240) == 4.0
+      assert ObanCollect.rate_minutes(1, 86_400) == 10
+
+      # Runs from before the node started, handed over by another.
+      assert ObanCollect.rate_minutes(7, 240) == 7
     end
 
     test "counts the jobs that Oban ran", %{session: session} do

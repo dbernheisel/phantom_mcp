@@ -553,16 +553,18 @@ which cover the cluster's producers and don't query the table, and adds what
 each queue did in the last ten minutes: `available_by_minute`, the most jobs
 available in each, or null when Met counted none, such as while the table is
 empty; `finished_per_min` and `failed_per_min`, over those ten minutes or since
-the node started, if that's later; and `run_p95_ms` and `wait_p95_ms`, how long 95% of the jobs
-ran and waited at most, within 2%. A job counts each time it ran, and as failed
-when it's then retried or discarded. Met keeps these in memory, so they start
-over when it does. Past 50,000 jobs in a state, Met estimates that state's counts on
-Postgres, so even a small queue's can be off. The oldest available job's age
-still comes from a query. Without Met, a query counts at most `:max_collect`
-jobs of each state, shared between the queues that have any, and a note says
-when a count stopped there; the producers are those of the node asked. A note
-says which source it was. Jobs `completed`, `cancelled` or `suspended` aren't
-counted.
+the node started, if that's later; and `run_p95_ms` and `wait_p95_ms`, how long
+95% of the jobs ran and waited at most, within 2%. A job counts each time it
+ran, and as failed when it's then retried or discarded. For up to ten minutes
+the rates can read too low after Met restarts without its node, and too high on
+a node that just started, when another node's Met hands over what ran before.
+Met keeps these in memory, so they start over when it does. Past 50,000 jobs in
+a state, Met estimates that state's counts on Postgres, so even a small queue's
+can be off. The oldest available job's age still comes from a query. Without
+Met, a query counts at most `:max_collect` jobs of each state, shared between
+the queues that have any, and a note says when a count stopped there; the
+producers are those of the node asked. A note says which source it was. Jobs
+`completed`, `cancelled` or `suspended` aren't counted.
 
 A job's `args` and `meta` are never read from the database, and of its errors
 only the exception's name, attempt and time are returned: a message can quote

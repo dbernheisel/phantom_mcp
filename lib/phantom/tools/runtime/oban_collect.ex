@@ -372,13 +372,17 @@ defmodule Phantom.Tools.Runtime.ObanCollect do
   defp recorded_minutes(conf, since, counted) do
     opts = [by: 60, lookback: @trend_minutes * 60, since: since]
     ran = for {minute, _, _} <- Oban.Met.timeslice(conf.name, :exec_count, opts), do: minute
-    oldest = Enum.max(counted ++ ran, fn -> 0 end) + 1
-
     uptime = System.monotonic_time() - :erlang.system_info(:start_time)
-    uptime = System.convert_time_unit(uptime, :native, :second) / 60
 
-    oldest |> max(uptime) |> min(@trend_minutes)
+    rate_minutes(
+      Enum.max(counted ++ ran, fn -> 0 end) + 1,
+      System.convert_time_unit(uptime, :native, :second)
+    )
   end
+
+  # Public for its test, which can't set the node's uptime.
+  @doc false
+  def rate_minutes(oldest, uptime_s), do: oldest |> max(uptime_s / 60) |> min(@trend_minutes)
 
   # All those minutes are one slice, the first.
   defp met_summary(conf, since, series, operation, filters \\ []) do
