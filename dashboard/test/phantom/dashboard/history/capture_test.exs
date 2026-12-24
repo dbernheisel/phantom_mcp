@@ -1,0 +1,798 @@
+defmodule Phantom.Dashboard.History.CaptureTest do
+  # Telemetry handlers are global, and so is the history they record to.
+  use ExUnit.Case, async: false
+
+  import ExUnit.CaptureLog
+  import Phantom.DashboardTest.MCP
+
+  alias Phantom.Dashboard.History
+  alias Phantom.Dashboard.History.Capture
+  alias Phantom.DashboardTest.{BrokenStore, MCPRouter, WebhookClient}
+
+  # Phantom logs what handlers raise, and Group that this node was renamed.
+  @moduletag :capture_log
+
+  @wait to_timeout(second: 5)
+  @trace_id "0af7651916cd43dd8448eb211c80319c"
+  @parent_id "b7ad6b7169203331"
+  @traceparent "00-#{@trace_id}-#{@parent_id}-01"
+  @client %{"name" => "Ada's client", "version" => "2.1"}
+  @client_info "io.modelcontextprotocol/clientInfo"
+
+  setup ctx do
+    Phantom.Cache.register(MCPRouter)
+    History.trim(0)
+    :ok = Capture.attach()
+
+    on_exit(fn ->
+      Capture.detach()
+      Application.delete_env(:phantom_mcp_dashboard, :history)
+      History.trim(0)
+    end)
+
+    %{id: "#{ctx.test}"}
+  end
+
+  # Waits for what the request's own process records.
+  defp eventually(fun, deadline \\ System.monotonic_time(:millisecond) + @wait) do
+    cond do
+      result = fun.() ->
+        result
+
+      System.monotonic_time(:millisecond) > deadline ->
+        flunk("nothing was recorded in time")
+
+      true ->
+        receive do
+        after
+          5 -> eventually(fun, deadline)
+        end
+    end
+  end
+
+  defp entry(filters) do
+    eventually(fn -> History.list(filters) != [] end)
+    assert [entry] = History.list(filters)
+    entry
+  end
+
+  defp elicitation(status) do
+    eventually(fn -> History.elicitations(status: status) != [] end)
+    assert [elicitation] = History.elicitations(status: status)
+    elicitation
+  end
+
+  defp stored,
+    do: inspect(:ets.tab2list(History), limit: :infinity, printable_limit: :infinity)
+
+  # A session whose client can answer elicitations.
+  defp initialize(id) do
+    session_id = "session #{id}"
+
+    params = %{
+      "protocolVersion" => "2025-11-25",
+      "capabilities" => %{"elicitation" => %{"url" => %{}}},
+      "clientInfo" => @client
+    }
+
+    post("initialize", "initialize", params, session_id: session_id)
+    assert_receive {:message, %{"id" => "initialize", "result" => _}}, @wait
+    session_id
+  end
+
+  defp answer(session_id, elicitation_id, result) do
+    send_message(%{"id" => elicitation_id, "result" => result}, session_id: session_id)
+  end
+
+  defp event(attrs \\ %{}) do
+    Map.merge(
+      %{
+        method: "tools/call",
+        name: "echo",
+        params: tool("echo"),
+        outcome: :ok,
+        error_code: nil,
+        request_id: 1,
+        session_id: "s1",
+        protocol_version: "2025-11-25",
+        client_info: nil,
+        response_size: 10,
+        task: nil,
+        trace_id: @trace_id,
+        span_id: @parent_id,
+        parent_span_id: nil,
+        trace_origin: :generated
+      },
+      attrs
+    )
+  end
+
+  defp stop(meta), do: :telemetry.execute([:phantom, :dispatch, :stop], %{duration: 1}, meta)
+
+  describe "the capture option" do
+    defp restart(config) do
+      capture_log(fn -> Application.stop(:phantom_mcp_dashboard) end)
+      Application.put_env(:phantom_mcp_dashboard, :history, config)
+      :ok = Application.start(:phantom_mcp_dashboard)
+    end
+
+    defp attached do
+      for %{id: Capture, event_name: event} <- :telemetry.list_handlers([:phantom]), do: event
+    end
+
+    setup do
+      Capture.detach()
+      on_exit(fn -> restart([]) end)
+    end
+
+    test "is off by default", %{id: id} do
+      for config <- [[], [capture: false], [max_entries: 5]] do
+        restart(config)
+        assert attached() == []
+      end
+
+      post(id, "tools/call", tool("echo"))
+      assert_receive {:conn, _}, @wait
+      assert History.list() == []
+    end
+
+    test "attaches when the application starts, and detaches when it stops", %{id: id} do
+      restart(capture: true, max_entries: 5)
+
+      assert Enum.sort(attached()) == [
+               [:phantom, :a2a, :dispatch, :exception],
+               [:phantom, :a2a, :dispatch, :stop],
+               [:phantom, :a2a, :push, :exception],
+               [:phantom, :a2a, :push, :stop],
+               [:phantom, :dispatch, :exception],
+               [:phantom, :dispatch, :stop],
+               [:phantom, :elicitation, :requested],
+               [:phantom, :elicitation, :resolved],
+               [:phantom, :task, :sent]
+             ]
+
+      post(id, "tools/call", tool("echo"))
+      assert %{outcome: :ok} = entry(name: "echo")
+
+      capture_log(fn -> Application.stop(:phantom_mcp_dashboard) end)
+      assert attached() == []
+    end
+  end
+
+  describe "a call" do
+    test "of a tool, a prompt or a resource is one entry", %{id: id} do
+      before = System.system_time(:microsecond)
+
+      for {method, params, name} <- [
+            {"tools/call", tool("echo", %{"text" => "hi"}), "echo"},
+            {"prompts/get", tool("greet"), "greet"},
+            {"resources/read", %{"uri" => "myapp://orders/42"}, "myapp://orders/{id}"}
+          ] do
+        session_id = "#{method} #{id}"
+        post(id, method, params, session_id: session_id)
+
+        assert %{outcome: :ok, name: ^name, session_id: ^session_id, error_code: nil} =
+                 entry = entry(method: method)
+
+        assert entry.at >= before
+        assert entry.duration_us > 0
+        assert entry.response_size > 0
+        assert entry.request_size == byte_size(JSON.encode!(entry.params))
+        assert entry.trace_id =~ ~r/^[0-9a-f]{32}$/
+        assert entry.span_id =~ ~r/^[0-9a-f]{16}$/
+        assert entry.parent_span_id == nil
+        assert entry.trace_origin == :generated
+        refute Map.has_key?(entry, :stacktrace)
+      end
+
+      assert [%{params: %{"arguments" => %{"text" => "hi"}}}] = History.list(name: "echo")
+    end
+
+    test "that fails says which of the three ways, and how long it took", %{id: id} do
+      post("1 #{id}", "tools/call", tool("slow_error"))
+      assert %{outcome: :tool_error, error_code: nil} = entry = entry(name: "slow_error")
+      assert entry.duration_us >= 200_000
+
+      post("2 #{id}", "tools/call", tool("unknown"))
+      assert %{outcome: :jsonrpc_error, error_code: -32602} = entry(name: "unknown")
+
+      post("3 #{id}", "tools/call", tool("boom", %{"text" => "this"}))
+
+      assert %{outcome: :exception, error_code: -32603, error_class: "RuntimeError"} =
+               entry = entry(name: "boom")
+
+      assert entry.error_message == "can't use this"
+      assert entry.params == tool("boom", %{"text" => "this"})
+      assert entry.response_size == nil
+
+      assert [%{module: MCPRouter, function: :boom, arity: 2, line: line} | _] =
+               entry.stacktrace
+
+      assert is_integer(line)
+    end
+
+    test "that asked the client a question isn't a failure", %{id: id} do
+      modern(id, "tools/call", tool("ask"))
+      assert %{outcome: :input_required} = entry(name: "ask")
+    end
+
+    test "that's cancelled is recorded as cancelled", %{id: id} do
+      stream = post(id, "tools/call", tool("hang"))
+      assert_receive {:plug_conn, :sent}, @wait
+      Phantom.Session.finish(stream)
+      assert %{outcome: :cancelled, response_size: nil} = entry(name: "hang")
+    end
+
+    test "that throws has no message, since that's what was thrown", %{id: id} do
+      capture_log(fn ->
+        stream = post(id, "tools/call", tool("throws"))
+
+        assert %{outcome: :exception, error_class: "throw", error_message: nil} =
+                 entry(name: "throws")
+
+        Phantom.Session.finish(stream)
+      end)
+
+      refute stored() =~ "s3cret"
+    end
+
+    test "is all that's recorded, not other methods or notifications", %{id: id} do
+      post(id, "tools/list", %{})
+      assert_receive {:conn, _}, @wait
+
+      send_message(%{"method" => "notifications/x", "params" => %{}})
+      assert_receive {:conn, _}, @wait
+
+      send_message(%{"method" => "tools/call", "params" => tool("echo")})
+      assert_receive {:conn, _}, @wait
+
+      stop(event(%{request_id: nil}))
+      assert History.list() == []
+    end
+
+    test "answered with a task has the task's ID and status", %{id: id} do
+      modern(id, "tools/call", tool("start_task"))
+      assert %{task_id: "task-1", task_status: :working} = entry(name: "start_task")
+
+      post(id, "tools/call", tool("echo"))
+      assert %{task_id: nil, task_status: nil} = entry(name: "echo")
+    end
+  end
+
+  describe "a call's trace" do
+    test "groups the calls of a client that has no session", %{id: id} do
+      for n <- 1..2 do
+        modern("#{n} #{id}", "tools/call", tool("echo"), meta: %{"traceparent" => @traceparent})
+      end
+
+      modern("other #{id}", "tools/call", tool("echo"))
+      eventually(fn -> length(History.list()) == 3 end)
+
+      assert [one, two] = History.list(trace_id: @trace_id)
+      assert one.session_id != two.session_id
+      assert one.span_id != two.span_id
+      assert %{parent_span_id: @parent_id, trace_origin: :client} = one
+    end
+
+    test "says where it came from, and lists by it" do
+      for origin <- [:client, :opentelemetry, :generated] do
+        stop(event(%{trace_origin: origin, name: "#{origin}"}))
+      end
+
+      for origin <- [:client, :opentelemetry, :generated] do
+        name = "#{origin}"
+        assert [%{name: ^name, trace_origin: ^origin}] = History.list(trace_origin: origin)
+      end
+    end
+  end
+
+  describe "a call's client" do
+    test "is kept for both protocols, and lists by name and version", %{id: id} do
+      session_id = initialize(id)
+      post(id, "tools/call", tool("echo"), session_id: session_id)
+
+      assert %{client_name: "Ada's client", protocol_version: "2025-11-25"} =
+               entry(client_name: "Ada's client", client_version: "2.1")
+
+      info = %{"name" => "Grace's client", "version" => "3"}
+      modern(id, "tools/call", tool("echo"), meta: %{@client_info => info})
+
+      assert %{client_version: "3", protocol_version: "2026-07-28"} =
+               entry(client_name: "Grace's client")
+
+      modern(id, "prompts/get", tool("greet"))
+      assert %{client_version: nil} = entry(client_name: nil)
+      assert History.list(client_name: "Ada's client", client_version: "3") == []
+    end
+  end
+
+  describe "what's never stored" do
+    test "a redacted value", %{id: id} do
+      args = %{"token" => "tok_s3cret", "region" => "eu"}
+      masked = %{"token" => "**redacted**", "region" => "eu"}
+
+      post("1 #{id}", "tools/call", tool("secret", args))
+      assert entry(name: "secret").params["arguments"] == masked
+
+      post("2 #{id}", "tools/call", tool("secret_boom", args))
+
+      assert %{error_class: "ArgumentError", error_message: nil} =
+               entry = entry(name: "secret_boom")
+
+      assert entry.params["arguments"] == masked
+      assert [_ | _] = entry.stacktrace
+
+      refute stored() =~ "s3cret"
+    end
+
+    test "what's in _meta, which the request's size leaves out", %{id: id} do
+      meta = %{
+        "traceparent" => @traceparent,
+        "baggage" => "user=bag_s3cret",
+        @client_info => @client
+      }
+
+      params = tool("echo", %{"text" => "hi"})
+      modern("1 #{id}", "tools/call", params, meta: meta)
+
+      assert %{client_name: "Ada's client", client_version: "2.1", trace_id: @trace_id} =
+               entry = entry(name: "echo")
+
+      assert entry.params == params
+      assert entry.request_size == byte_size(JSON.encode!(params))
+
+      params = tool("boom", %{"text" => "hi"})
+      modern("2 #{id}", "tools/call", params, meta: meta)
+      assert %{params: ^params, outcome: :exception} = entry = entry(name: "boom")
+      assert entry.request_size == byte_size(JSON.encode!(params))
+
+      refute stored() =~ "s3cret"
+      refute stored() =~ "baggage"
+    end
+
+    test "a resource's URI, also when reading it raises", %{id: id} do
+      Process.flag(:trap_exit, true)
+
+      capture_log(fn ->
+        for kind <- ["orders", "broken"] do
+          name = "myapp://#{kind}/{id}"
+          post("#{kind} #{id}", "resources/read", %{"uri" => "myapp://#{kind}/order-xyz"})
+          entry = entry(name: name)
+          assert entry.params == %{"uri" => name}
+          assert entry.request_size == byte_size(JSON.encode!(%{"uri" => name}))
+        end
+      end)
+
+      assert %{outcome: :exception, error_class: "RuntimeError", error_message: nil} =
+               entry = entry(name: "myapp://broken/{id}")
+
+      assert Enum.any?(entry.stacktrace, &match?(%{module: MCPRouter, function: :broken}, &1))
+      refute stored() =~ "order-xyz"
+    end
+
+    test "anything else an event holds" do
+      extra = %{
+        later: "extra_s3cret",
+        request: %{params: %{}, method: "tools/call", router: MCPRouter, spec: nil, id: 1},
+        session: %{id: "s1", assigns: %{token: "session_s3cret"}}
+      }
+
+      stop(Map.merge(event(), extra))
+
+      exception = %{
+        outcome: :exception,
+        kind: :error,
+        reason: %RuntimeError{message: "reason_s3cret"},
+        stacktrace: [
+          {MCPRouter, :echo, ["args_s3cret", 2], [file: ~c"a.ex", line: 3, error_info: "s3cret"]},
+          {fn _ -> "s3cret" end, ["s3cret"], []}
+        ]
+      }
+
+      :telemetry.execute(
+        [:phantom, :dispatch, :exception],
+        %{duration: 1},
+        event() |> Map.merge(extra) |> Map.merge(exception)
+      )
+
+      :telemetry.execute([:phantom, :task, :sent], %{system_time: 1}, %{
+        task_id: "t1",
+        status: :working,
+        session_id: "s1",
+        trace_id: @trace_id,
+        trace_origin: :client,
+        later: "s3cret"
+      })
+
+      :telemetry.execute([:phantom, :elicitation, :requested], %{system_time: 1}, %{
+        elicitation_id: "e1",
+        mode: :form,
+        message: "Which color?",
+        fields: [%{name: "color", type: :string, default: "s3cret"}],
+        url_host: nil,
+        timeout_ms: 1,
+        expires_at: DateTime.utc_now(),
+        call: %{request_id: 1, name: "ask", later: "s3cret"},
+        session_id: "s1",
+        client_info: nil,
+        protocol_version: "2025-11-25",
+        trace_id: @trace_id,
+        trace_origin: :client,
+        later: "s3cret"
+      })
+
+      :telemetry.execute([:phantom, :elicitation, :resolved], %{duration: 1}, %{
+        elicitation_id: "e1",
+        outcome: :accepted,
+        later: "s3cret"
+      })
+
+      assert [_task, %{stacktrace: stacktrace}, _stop] = History.list()
+
+      assert [
+               %{module: MCPRouter, function: :echo, arity: 2, line: 3},
+               %{module: __MODULE__, arity: 1, line: nil}
+             ] = stacktrace
+
+      assert [%{outcome: :accepted}] = History.elicitations()
+      refute stored() =~ "s3cret"
+    end
+  end
+
+  test "an entry doesn't hold on to the body of its request" do
+    padding = String.duplicate("x", 1_000_000)
+    text = String.duplicate("t", 200)
+    :erlang.garbage_collect()
+    before = :erlang.memory(:binary)
+
+    for n <- 1..100 do
+      body =
+        JSON.encode!(%{
+          "id" => "a request's ID, of more than 64 bytes, so that it refers to the body #{n}",
+          "method" => "tools/call",
+          "params" =>
+            Map.put(tool("boom", %{"text" => text, text => text}), "_meta", %{"p" => padding})
+        })
+
+      %{"params" => params, "id" => id} = JSON.decode!(body)
+      %{"arguments" => %{"text" => decoded}} = params
+      # Otherwise this test doesn't show anything.
+      assert :binary.referenced_byte_size(decoded) > 1_000_000
+
+      request = %Phantom.Request{
+        id: id,
+        method: "tools/call",
+        params: params,
+        router: MCPRouter
+      }
+
+      meta = %{
+        name: decoded,
+        params: Map.delete(params, "_meta"),
+        session_id: decoded,
+        request_id: id,
+        client_info: %{name: decoded, version: decoded},
+        task: %{id: decoded, status: :working}
+      }
+
+      stop(event(meta))
+
+      :telemetry.execute(
+        [:phantom, :dispatch, :exception],
+        %{duration: 1},
+        event(meta)
+        |> Map.merge(%{outcome: :exception, request: request, session: %{id: "s1"}})
+        |> Map.merge(%{kind: :error, reason: :badarg, stacktrace: []})
+      )
+    end
+
+    entries = History.list()
+    assert length(entries) == 200
+
+    for binary <- binaries(entries),
+        do: assert(:binary.referenced_byte_size(binary) == byte_size(binary))
+
+    :erlang.garbage_collect()
+    assert :erlang.memory(:binary) - before < 10_000_000
+  end
+
+  defp binaries(binary) when is_binary(binary), do: [binary]
+  defp binaries(list) when is_list(list), do: Enum.flat_map(list, &binaries/1)
+  defp binaries(%{} = map), do: map |> Map.to_list() |> binaries()
+  defp binaries({key, value}), do: binaries(key) ++ binaries(value)
+  defp binaries(_other), do: []
+
+  test "a task's pushed states are recorded, so its last one can be read back", %{id: id} do
+    task_id = "pushed #{id}"
+
+    stream =
+      modern(id, "subscriptions/listen", %{"notifications" => %{"taskIds" => [task_id]}},
+        meta: %{"traceparent" => @traceparent}
+      )
+
+    assert_receive {:message, %{"method" => "notifications/subscriptions" <> _}}, @wait
+
+    Phantom.Tracker.notify_task_updated(task_id)
+
+    assert %{task_id: ^task_id, task_status: :working, trace_id: @trace_id, at: at} =
+             entry(method: "notifications/tasks")
+
+    assert_in_delta at, System.system_time(:microsecond), 5_000_000
+    Phantom.Session.finish(stream)
+
+    :telemetry.execute([:phantom, :task, :sent], %{system_time: 1}, %{
+      task_id: task_id,
+      status: :completed,
+      session_id: "s1",
+      trace_id: nil,
+      trace_origin: nil
+    })
+
+    assert [%{task_status: :completed}, %{task_status: :working}] =
+             History.list(task_id: task_id)
+  end
+
+  describe "an elicitation" do
+    test "of the older protocol waits, and then has its outcome", %{id: id} do
+      session_id = initialize(id)
+
+      for {result, outcome} <- [
+            {%{"action" => "accept", "content" => %{"color" => "answer_s3cret"}}, :accepted},
+            {%{"action" => "decline"}, :declined}
+          ] do
+        post("#{outcome} #{id}", "tools/call", tool("ask"), session_id: session_id)
+        waiting = elicitation(:waiting)
+
+        assert %{
+                 mode: :form,
+                 message: "Which color?",
+                 fields: ["color", "count"],
+                 url_host: nil,
+                 name: "ask",
+                 session_id: ^session_id,
+                 client_name: "Ada's client",
+                 client_version: "2.1",
+                 protocol_version: "2025-11-25",
+                 outcome: nil,
+                 resolved_at: nil
+               } = waiting
+
+        assert waiting.expires_at - waiting.requested_at > 290_000_000
+
+        answer(session_id, waiting.id, result)
+        eventually(fn -> History.elicitations(status: :waiting) == [] end)
+
+        assert [%{outcome: ^outcome} = resolved | _] = History.elicitations(status: :resolved)
+        assert resolved.resolved_at >= waiting.requested_at
+
+        assert Map.drop(resolved, [:status, :outcome, :resolved_at]) ==
+                 Map.drop(waiting, [:status, :outcome, :resolved_at])
+      end
+
+      eventually(fn -> length(History.list(name: "ask")) == 2 end)
+      refute stored() =~ "s3cret"
+    end
+
+    test "of 2026-07-28 waits, and then has its outcome", %{id: id} do
+      for {response, outcome} <- [
+            {%{"action" => "accept", "content" => %{"color" => "answer_s3cret"}}, :accepted},
+            {%{"action" => "decline"}, :declined}
+          ] do
+        id = "#{outcome} #{id}"
+
+        modern(id, "tools/call", tool("ask"),
+          meta: %{"traceparent" => @traceparent, @client_info => @client}
+        )
+
+        assert %{
+                 message: "Which color?",
+                 trace_id: @trace_id,
+                 client_name: "Ada's client",
+                 protocol_version: "2026-07-28"
+               } = elicitation(:waiting)
+
+        follow_up(id, "ask", response)
+        eventually(fn -> History.elicitations(status: :waiting) == [] end)
+        assert [%{outcome: ^outcome} | _] = History.elicitations(status: :resolved)
+      end
+
+      eventually(fn -> length(History.list(name: "ask")) == 4 end)
+      refute stored() =~ "s3cret"
+    end
+
+    test "that times out has that outcome, on both protocols", %{id: id} do
+      session_id = initialize(id)
+      post(id, "tools/call", tool("ask_briefly"), session_id: session_id)
+      assert %{outcome: :timeout, session_id: ^session_id} = elicitation(:resolved)
+
+      History.trim(0)
+      modern(id, "tools/call", tool("ask_briefly"))
+      assert %{outcome: :timeout, protocol_version: "2026-07-28"} = elicitation(:resolved)
+    end
+
+    test "for a URL has only its host", %{id: id} do
+      session_id = initialize(id)
+      post(id, "tools/call", tool("ask_url"), session_id: session_id)
+
+      assert %{mode: :url, url_host: "login.example.com", fields: [], message: "Sign in"} =
+               waiting = elicitation(:waiting)
+
+      refute stored() =~ "s3cret"
+      answer(session_id, waiting.id, %{"action" => "accept"})
+      assert %{outcome: :accepted} = elicitation(:resolved)
+    end
+
+    test "past its time without an outcome has lapsed" do
+      for {id, version, seconds} <- [
+            {"past", "2025-11-25", -1},
+            {"past too", "2026-07-28", -1},
+            {"future", "2026-07-28", 60}
+          ] do
+        :telemetry.execute([:phantom, :elicitation, :requested], %{system_time: 1}, %{
+          elicitation_id: id,
+          mode: :form,
+          message: "Which color?",
+          fields: [],
+          url_host: nil,
+          timeout_ms: 1,
+          expires_at: DateTime.add(DateTime.utc_now(), seconds),
+          call: nil,
+          session_id: "s1",
+          client_info: nil,
+          protocol_version: version,
+          trace_id: nil,
+          trace_origin: nil
+        })
+      end
+
+      assert [%{id: "future"}] = History.elicitations(status: :waiting)
+
+      assert Enum.sort(for e <- History.elicitations(status: :lapsed), do: e.id) ==
+               ["past", "past too"]
+    end
+
+    test "is never in what a call that raises with the answer records", %{id: id} do
+      session_id = initialize(id)
+      content = %{"color" => "answer_s3cret", "later" => "later_s3cret"}
+      accept = %{"action" => "accept", "content" => content}
+
+      post("1 #{id}", "tools/call", tool("ask_badly"), session_id: session_id)
+      answer(session_id, elicitation(:waiting).id, accept)
+
+      assert %{error_class: "RuntimeError", error_message: nil} =
+               entry(name: "ask_badly", session_id: session_id)
+
+      modern("2 #{id}", "tools/call", tool("ask_badly"))
+      follow_up("2 #{id}", "ask_badly", accept)
+
+      eventually(fn ->
+        Enum.count(History.list(name: "ask_badly"), &(&1.outcome == :exception)) == 2
+      end)
+
+      modern("3 #{id}", "tools/call", tool("reenter_badly"))
+      follow_up("3 #{id}", "reenter_badly", accept)
+      eventually(fn -> length(History.list(name: "reenter_badly")) == 2 end)
+
+      assert [%{outcome: :exception, error_message: nil}, %{outcome: :input_required}] =
+               History.list(name: "reenter_badly")
+
+      refute stored() =~ "s3cret"
+    end
+  end
+
+  # Under 2026-07-28, the client answers by calling the tool again.
+  defp follow_up(id, name, response) do
+    assert_receive {:message, %{"id" => ^id, "result" => %{"requestState" => token}}}, @wait
+
+    modern(
+      "follow-up #{id}",
+      "tools/call",
+      Map.merge(tool(name), %{
+        "requestState" => token,
+        "inputResponses" => %{"elicitation" => response}
+      })
+    )
+  end
+
+  describe "A2A" do
+    defp a2a(method, text) do
+      message = %{"messageId" => "m1", "role" => "ROLE_USER", "parts" => [%{"text" => text}]}
+      params = %{"message" => message}
+      body = %{"jsonrpc" => "2.0", "id" => 1, "method" => method, "params" => params}
+
+      :post
+      |> Plug.Test.conn("/assistant", JSON.encode!(body))
+      |> Plug.Conn.put_req_header("content-type", "application/json")
+      |> Plug.Conn.put_req_header("a2a-version", "1.0")
+      |> Phantom.A2A.Plug.call(Phantom.A2A.Plug.init(router: MCPRouter))
+    end
+
+    test "records each request by its method and agent, without its message" do
+      a2a("SendMessage", "hello_s3cret")
+
+      assert [%{method: "SendMessage", name: "assistant", outcome: :ok} = entry] = History.list()
+      assert entry.duration_us > 0
+
+      a2a("Nope", "hello_s3cret")
+      assert [%{method: "Nope", outcome: :jsonrpc_error, error_code: -32601} | _] = History.list()
+
+      assert_raise RuntimeError, fn -> a2a("SendMessage", "explode s3cret") end
+
+      assert [%{outcome: :exception, error_class: "RuntimeError", stacktrace: [_ | _]} | _] =
+               History.list()
+
+      refute stored() =~ "s3cret"
+    end
+
+    test "records each attempt to deliver a push" do
+      Application.put_env(:phantom_mcp, :webhook_client, WebhookClient)
+      on_exit(fn -> Application.delete_env(:phantom_mcp, :webhook_client) end)
+      start_supervised!({WebhookClient, [503, 200, :timeout, 404]})
+
+      config = %Phantom.A2A.PushConfig{
+        id: "c1",
+        task_id: "t1",
+        url: "http://user:url_s3cret@127.0.0.1/hook_s3cret?token=s3cret",
+        token: "token_s3cret"
+      }
+
+      ref = %Phantom.A2A.TaskRef{router: MCPRouter, agent_id: "assistant", task_id: "t1"}
+      done = Phantom.A2A.Task.status(:completed, "message_s3cret")
+      event = %{done | task_id: "t1", context_id: "c"}
+
+      log =
+        capture_log(fn ->
+          for _event <- 1..2, do: Phantom.A2A.Push.deliver_async(config, event, ref)
+          eventually(fn -> length(History.list(method: "a2a/push")) == 4 end)
+        end)
+
+      assert [
+               %{outcome: :delivery_failed, error_code: 404, error_class: "http_4xx"},
+               %{outcome: :delivery_failed, error_code: nil, error_class: "timeout"},
+               %{outcome: :ok},
+               %{outcome: :delivery_failed, error_code: 503, error_class: "http_5xx"}
+             ] = entries = History.list(task_id: "t1")
+
+      for entry <- entries,
+          do: assert(%{name: "127.0.0.1", config_id: "c1", duration_us: _} = entry)
+
+      refute stored() =~ "s3cret"
+      refute log =~ "History"
+    end
+  end
+
+  describe "a store that fails" do
+    test "doesn't fail the request or stop capture", %{id: id} do
+      Application.put_env(:phantom_mcp_dashboard, :history, store: BrokenStore)
+
+      log =
+        capture_log(fn ->
+          post(id, "tools/call", tool("echo", %{"text" => "arg_s3cret"}))
+          assert_receive {:message, %{"id" => ^id, "result" => %{"content" => [_]}}}, @wait
+          assert_receive {:conn, %{status: 200}}, @wait
+
+          for broken <- [:raise, :exit, :error] do
+            Process.put(:broken, broken)
+            stop(event())
+          end
+        end)
+
+      assert log =~ "couldn't record [:phantom, :dispatch, :stop]: RuntimeError"
+      assert log =~ "couldn't record [:phantom, :dispatch, :stop]: exit"
+      assert log =~ ":disk_full"
+      refute log =~ "s3cret"
+
+      Application.delete_env(:phantom_mcp_dashboard, :history)
+      stop(event(%{name: "after"}))
+      assert [%{name: "after"}] = History.list()
+    end
+
+    test "neither does an event capture can't read" do
+      log = capture_log(fn -> stop(%{method: "tools/call", request_id: 1}) end)
+      assert log =~ "couldn't record [:phantom, :dispatch, :stop]"
+
+      stop(event())
+      assert [_] = History.list()
+    end
+  end
+end

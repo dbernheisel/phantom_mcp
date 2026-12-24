@@ -136,6 +136,49 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
     assert recorded_at(name) == [3, 2, 1]
   end
 
+  test "saves an elicitation, and again once it's resolved", %{name: name} = ctx do
+    in_an_hour = System.system_time(:microsecond) + 3_600_000_000
+
+    start_store(ctx)
+
+    for {id, at} <- [{"e1", 2}, {"e2", 1}] do
+      elicitation = %{id: id, requested_at: at, expires_at: in_an_hour, outcome: nil}
+      :ok = DETSStore.record_elicitation(name, elicitation)
+    end
+
+    record_all(name, 1..3)
+    save(name)
+    :ok = DETSStore.resolve_elicitation(name, "e1", %{outcome: :accepted, resolved_at: 3})
+    save(name)
+    assert :dets.info(name, :size) == 5
+    :ok = stop_supervised(DETSStore)
+
+    start_store(ctx, max_entries: 1)
+
+    assert %{"e1" => %{outcome: :accepted, resolved_at: 3}, "e2" => %{outcome: nil}} =
+             Map.new(DETSStore.elicitations(name), &{&1.id, &1})
+
+    record_all(name, 4..4)
+    assert recorded_at(name) == [4]
+
+    :ok = DETSStore.trim(name, 0)
+    save(name)
+    assert :dets.info(name, :size) == 0
+  end
+
+  test "saves an elicitation that was asked again since the last save", %{name: name} = ctx do
+    start_store(ctx)
+
+    for at <- 1..2 do
+      :ok = DETSStore.record_elicitation(name, %{id: "e1", requested_at: at, expires_at: nil})
+      if at == 1, do: save(name)
+    end
+
+    :ok = stop_supervised(DETSStore)
+    start_store(ctx)
+    assert [%{requested_at: 2}] = DETSStore.elicitations(name)
+  end
+
   # A read-only file fails every write, as a full disk does.
   defp make_file_read_only(%{name: name, path: path}) do
     :sys.replace_state(name, fn state ->

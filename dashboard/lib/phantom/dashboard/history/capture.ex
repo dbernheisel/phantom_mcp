@@ -1,0 +1,271 @@
+defmodule Phantom.Dashboard.History.Capture do
+  @moduledoc false
+  # Records Phantom's telemetry events in the history. `Phantom.Dashboard.History`
+  # documents what it stores.
+  #
+  # The store keeps entries as they are, so an entry takes each field by name, and
+  # nothing else an event holds reaches it. Handlers run in the process that emits
+  # the event, and `:telemetry` detaches one that raises, so `handle_event/4` never
+  # does.
+
+  require Logger
+
+  alias Phantom.Dashboard.History
+  alias Phantom.Request
+  alias Phantom.Tool
+  alias Phantom.Webhook
+
+  @events [
+    [:phantom, :dispatch, :stop],
+    [:phantom, :dispatch, :exception],
+    [:phantom, :task, :sent],
+    [:phantom, :elicitation, :requested],
+    [:phantom, :elicitation, :resolved],
+    [:phantom, :a2a, :dispatch, :stop],
+    [:phantom, :a2a, :dispatch, :exception],
+    [:phantom, :a2a, :push, :stop],
+    [:phantom, :a2a, :push, :exception]
+  ]
+
+  @calls ["tools/call", "prompts/get", "resources/read"]
+
+  def attach, do: :telemetry.attach_many(__MODULE__, @events, &__MODULE__.handle_event/4, nil)
+
+  def detach, do: :telemetry.detach(__MODULE__)
+
+  # What failed can hold what capture had yet to mask, so only its kind is logged.
+  def handle_event(event, measurements, meta, _config) do
+    with {:error, reason} <- capture(event, measurements, meta),
+         do: log_failure(event, inspect(reason))
+
+    :ok
+  catch
+    kind, reason -> log_failure(event, error_class(kind, reason, __STACKTRACE__))
+  end
+
+  defp log_failure(event, failure),
+    do: Logger.error("Phantom.Dashboard.History couldn't record #{inspect(event)}: #{failure}")
+
+  defp capture([:phantom, :dispatch, _last], %{duration: duration}, %{method: method} = meta)
+       when method in @calls do
+    if is_nil(meta.request_id),
+      do: :ok,
+      else: meta |> call(duration) |> Map.merge(failure(meta)) |> record()
+  end
+
+  defp capture([:phantom, :dispatch, _last], _measurements, _meta), do: :ok
+
+  defp capture([:phantom, :task, :sent], _measurements, meta) do
+    record(%{
+      at: now(),
+      method: "notifications/tasks",
+      name: nil,
+      session_id: meta.session_id,
+      task_id: meta.task_id,
+      task_status: meta.status,
+      trace_id: meta.trace_id,
+      trace_origin: meta.trace_origin
+    })
+  end
+
+  defp capture([:phantom, :elicitation, :requested], _measurements, meta) do
+    %{
+      id: meta.elicitation_id,
+      requested_at: now(),
+      expires_at: meta.expires_at && DateTime.to_unix(meta.expires_at, :microsecond),
+      resolved_at: nil,
+      outcome: nil,
+      mode: meta.mode,
+      message: meta.message,
+      fields: Enum.map(meta.fields, & &1.name),
+      url_host: meta.url_host,
+      name: meta.call[:name],
+      request_id: meta.call[:request_id],
+      session_id: meta.session_id,
+      client_name: meta.client_info[:name],
+      client_version: meta.client_info[:version],
+      protocol_version: meta.protocol_version,
+      trace_id: meta.trace_id,
+      trace_origin: meta.trace_origin
+    }
+    |> copy()
+    |> History.record_elicitation()
+  end
+
+  defp capture([:phantom, :elicitation, :resolved], _measurements, meta) do
+    History.resolve_elicitation(meta.elicitation_id, %{
+      outcome: meta.outcome,
+      resolved_at: now()
+    })
+  end
+
+  # Nothing in an A2A message can be marked as sensitive, so none of it is stored.
+  defp capture([:phantom, :a2a, :dispatch, _last], %{duration: duration}, meta) do
+    %{at: now(), method: meta.method, name: meta.agent_id, duration_us: microseconds(duration)}
+    |> Map.merge(a2a_outcome(meta))
+    |> record()
+  end
+
+  # A webhook's URL can hold a token.
+  defp capture([:phantom, :a2a, :push, _last], %{duration: duration}, meta) do
+    %{
+      at: now(),
+      method: "a2a/push",
+      name: URI.parse(meta.url).host,
+      duration_us: microseconds(duration),
+      task_id: meta.task_id,
+      config_id: meta.config_id
+    }
+    |> Map.merge(push_outcome(meta))
+    |> record()
+  end
+
+  defp call(meta, duration) do
+    params = params(meta)
+
+    %{
+      at: now(),
+      method: meta.method,
+      name: meta.name,
+      params: params,
+      request_size: params && params |> JSON.encode_to_iodata!() |> IO.iodata_length(),
+      response_size: meta.response_size,
+      duration_us: microseconds(duration),
+      outcome: meta.outcome,
+      error_code: meta.error_code,
+      session_id: meta.session_id,
+      client_name: meta.client_info[:name],
+      client_version: meta.client_info[:version],
+      protocol_version: meta.protocol_version,
+      task_id: meta.task[:id],
+      task_status: meta.task[:status],
+      trace_id: meta.trace_id,
+      span_id: meta.span_id,
+      parent_span_id: meta.parent_span_id,
+      trace_origin: meta.trace_origin
+    }
+  end
+
+  # When a handler raises, the event's `params` are the arguments it was given, and
+  # a client's answer to an elicitation can be among them. The request's own are the
+  # same in every case, once they're masked as `[:phantom, :dispatch, :stop]` does.
+  defp params(%{outcome: :exception, request: request} = meta) do
+    case Request.redact_params(request.method, request.params, request.router) do
+      %{} = params ->
+        params
+        |> Map.drop(["_meta", "requestState", "inputResponses"])
+        |> put_template(meta)
+
+      _malformed ->
+        nil
+    end
+  end
+
+  defp params(%{params: %{} = params}), do: Map.delete(params, "_meta")
+  defp params(_meta), do: nil
+
+  # The parameters in a URI can't be marked as sensitive.
+  defp put_template(params, %{method: "resources/read", name: name}),
+    do: Map.put(params, "uri", name)
+
+  defp put_template(params, _meta), do: params
+
+  defp failure(%{outcome: :exception} = meta) do
+    %{
+      error_class: error_class(meta.kind, meta.reason, meta.stacktrace),
+      error_message: error_message(meta),
+      stacktrace: Enum.map(meta.stacktrace, &frame/1)
+    }
+  end
+
+  defp failure(_meta), do: %{}
+
+  defp error_class(:error, %Plug.Conn.WrapperError{} = wrapper, _stacktrace),
+    do: error_class(wrapper.kind, wrapper.reason, wrapper.stack)
+
+  defp error_class(:error, reason, stacktrace),
+    do: inspect(Exception.normalize(:error, reason, stacktrace).__struct__)
+
+  defp error_class(kind, _reason, _stacktrace), do: Atom.to_string(kind)
+
+  # A handler can put anything it was given in its message, so there's one only for
+  # a tool that was given nothing sensitive.
+  defp error_message(%{kind: :error, method: "tools/call", request: request} = meta) do
+    if redacts?(request.spec) or asked_client?(meta),
+      do: nil,
+      else: Exception.message(Exception.normalize(:error, meta.reason, meta.stacktrace))
+  end
+
+  defp error_message(_meta), do: nil
+
+  defp redacts?(%Tool{input_schema: nil}), do: false
+  defp redacts?(%Tool{input_schema: %{redacted: redacted}}), do: redacted != %{}
+  defp redacts?(_unknown), do: true
+
+  defp asked_client?(%{request: %{params: %{"inputResponses" => _answers}}}), do: true
+
+  defp asked_client?(%{request: %{id: request_id}, session: %{id: session_id}}) do
+    Enum.any?(
+      History.elicitations(),
+      &match?(%{request_id: ^request_id, session_id: ^session_id}, &1)
+    )
+  end
+
+  # Without the frame's arguments, which are there instead of its arity.
+  defp frame({module, function, arity, location}),
+    do: %{module: module, function: function, arity: arity(arity), line: location[:line]}
+
+  defp frame({function, _arity, location}) do
+    info = Function.info(function)
+
+    %{module: info[:module], function: info[:name], arity: info[:arity], line: location[:line]}
+  end
+
+  defp arity(arguments) when is_list(arguments), do: length(arguments)
+  defp arity(arity), do: arity
+
+  defp a2a_outcome(%{result: {:error, %{code: code}}}),
+    do: %{outcome: :jsonrpc_error, error_code: code}
+
+  defp a2a_outcome(%{result: _answer_or_stream}), do: %{outcome: :ok, error_code: nil}
+  defp a2a_outcome(meta), do: a2a_exception(meta)
+
+  defp push_outcome(%{result: :ok}), do: %{outcome: :ok, error_code: nil, error_class: nil}
+
+  defp push_outcome(%{result: {:error, reason} = result}) do
+    %{
+      outcome: :delivery_failed,
+      error_code: http_status(reason),
+      error_class: Atom.to_string(Webhook.error_category(result))
+    }
+  end
+
+  defp push_outcome(meta), do: a2a_exception(meta)
+
+  defp a2a_exception(meta) do
+    %{
+      outcome: :exception,
+      error_code: nil,
+      error_class: error_class(meta.kind, meta.reason, meta.stacktrace),
+      stacktrace: Enum.map(meta.stacktrace, &frame/1)
+    }
+  end
+
+  defp http_status({:status, status}), do: status
+  defp http_status(_reason), do: nil
+
+  defp record(entry), do: entry |> copy() |> History.record()
+
+  # A string decoded from a request refers to the request's whole body, and would
+  # keep it in memory for as long as the entry.
+  defp copy(string) when is_binary(string), do: :binary.copy(string)
+  defp copy(list) when is_list(list), do: Enum.map(list, &copy/1)
+
+  defp copy(map) when is_map(map) and not is_struct(map),
+    do: Map.new(map, fn {key, value} -> {copy(key), copy(value)} end)
+
+  defp copy(other), do: other
+
+  defp now, do: System.system_time(:microsecond)
+  defp microseconds(duration), do: System.convert_time_unit(duration, :native, :microsecond)
+end

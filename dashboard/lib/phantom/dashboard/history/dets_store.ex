@@ -12,8 +12,8 @@ defmodule Phantom.Dashboard.History.DETSStore do
 
     * `:path` - the file. Required. Each node needs its own, including nodes on
       the same machine.
-    * `:max_entries` - entries kept, in memory and in the file. Past it, the
-      oldest are dropped from both. Default `1_000`.
+    * `:max_entries` - entries kept, in memory and in the file, and as many
+      elicitations. Past it, the oldest are dropped from both. Default `1_000`.
 
   Entries are recorded and read in memory, as with `Phantom.Dashboard.History.ETSStore`,
   so a slow disk never holds up a call. Every few seconds, and when it stops,
@@ -64,6 +64,15 @@ defmodule Phantom.Dashboard.History.DETSStore do
   @impl Phantom.Dashboard.History.Store
   defdelegate trim(name, keep), to: Table
 
+  @impl Phantom.Dashboard.History.Store
+  defdelegate record_elicitation(name, elicitation), to: Table
+
+  @impl Phantom.Dashboard.History.Store
+  defdelegate resolve_elicitation(name, id, resolution), to: Table
+
+  @impl Phantom.Dashboard.History.Store
+  defdelegate elicitations(name), to: Table
+
   @impl GenServer
   def init(opts) do
     name = opts[:name]
@@ -74,7 +83,7 @@ defmodule Phantom.Dashboard.History.DETSStore do
          {:ok, ^name} <- :dets.open_file(name, file: String.to_charlist(path), type: :set),
          :ok <- File.chmod(path, 0o600),
          ^name <- name |> Table.create() |> then(&:dets.to_ets(name, &1)) do
-      saved = Table.seqs(name)
+      saved = Table.versions(name)
       :ok = Table.set_bound(name, opts[:max_entries])
       schedule_save()
       {:ok, %{name: name, path: path, saved: saved}}
@@ -115,9 +124,9 @@ defmodule Phantom.Dashboard.History.DETSStore do
   defp schedule_save, do: Process.send_after(self(), :save, @save_interval)
 
   # Makes the file match ETS. Dropped rows go first, so the file never holds
-  # more than ETS does.
+  # more than ETS does. So does the old version of a row that changed.
   defp save(%{name: name, saved: saved} = state) do
-    rows = Table.seqs(name)
+    rows = Table.versions(name)
 
     if MapSet.equal?(rows, saved) do
       {:ok, state}
@@ -131,11 +140,11 @@ defmodule Phantom.Dashboard.History.DETSStore do
   end
 
   # A row that was dropped since `save/1` listed it isn't there to insert.
-  defp save_row(name, seq), do: :dets.insert(name, :ets.lookup(name, seq))
+  defp save_row(name, key), do: :dets.insert(name, :ets.lookup(name, key))
 
-  defp each_ok(seqs, fun) do
-    Enum.find_value(seqs, :ok, fn seq ->
-      with :ok <- fun.(seq), do: nil
+  defp each_ok(rows, fun) do
+    Enum.find_value(rows, :ok, fn {key, _version} ->
+      with :ok <- fun.(key), do: nil
     end)
   end
 end

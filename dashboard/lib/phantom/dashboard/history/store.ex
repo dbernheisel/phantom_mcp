@@ -11,8 +11,9 @@ defmodule Phantom.Dashboard.History.Store do
   The dashboard's application starts the store with `c:child_spec/1` and passes
   the `:name` it gave it to every other callback.
 
-  `c:record/2` runs in the process that handles the call, and the dashboard may
-  read while calls are recorded, so neither should wait on a single process.
+  `c:record/2`, `c:record_elicitation/2` and `c:resolve_elicitation/3` run in the
+  process that handles the call, and the dashboard may read while calls are
+  recorded, so none of them should wait on a single process.
   """
 
   @typedoc """
@@ -26,14 +27,41 @@ defmodule Phantom.Dashboard.History.Store do
           required(:method) => String.t(),
           optional(:name) => String.t() | nil,
           optional(:session_id) => String.t() | nil,
+          optional(:trace_id) => String.t() | nil,
+          optional(:trace_origin) => :client | :opentelemetry | :generated | nil,
+          optional(:client_name) => String.t() | nil,
+          optional(:client_version) => String.t() | nil,
+          optional(:task_id) => String.t() | nil,
           optional(atom()) => term()
         }
 
-  @typedoc "`:since` includes its time, and `:until` doesn't."
+  @typedoc """
+  A question that a handler asked the client, as plain data.
+
+  Times are system time in microseconds. `:outcome` is `nil` until it's resolved. A
+  store keeps any other keys as they are.
+  """
+  @type elicitation :: %{
+          required(:id) => String.t(),
+          required(:requested_at) => integer(),
+          required(:expires_at) => integer() | nil,
+          optional(:outcome) => atom(),
+          optional(atom()) => term()
+        }
+
+  @typedoc """
+  `:since` includes its time, and `:until` doesn't. The others match an entry whose
+  key has that value, and `nil` one that has no such key too.
+  """
   @type filter ::
           {:method, String.t()}
           | {:name, String.t() | nil}
           | {:session_id, String.t() | nil}
+          | {:trace_id, String.t() | nil}
+          | {:trace_origin, atom()}
+          | {:client_name, String.t() | nil}
+          | {:client_version, String.t() | nil}
+          | {:task_id, String.t() | nil}
           | {:since, integer()}
           | {:until, integer()}
 
@@ -51,6 +79,25 @@ defmodule Phantom.Dashboard.History.Store do
               {method :: String.t(), name :: String.t() | nil} => pos_integer()
             }
 
-  @doc "Drop all but the newest `keep` entries."
+  @doc "Drop all but the newest `keep` entries, and all but as many elicitations."
   @callback trim(name :: atom(), keep :: non_neg_integer()) :: :ok | {:error, term()}
+
+  @doc """
+  Save an elicitation, replacing one with the same `:id`. Past the store's bound,
+  drop the oldest that has an outcome or is past its `:expires_at`.
+  """
+  @callback record_elicitation(name :: atom(), elicitation()) :: :ok | {:error, term()}
+
+  @doc "Merge `resolution` into the elicitation with this `:id`, if it's still kept."
+  @callback resolve_elicitation(
+              name :: atom(),
+              id :: String.t(),
+              resolution :: %{
+                required(:outcome) => atom(),
+                required(:resolved_at) => integer()
+              }
+            ) :: :ok | {:error, term()}
+
+  @doc "Every elicitation, newest first."
+  @callback elicitations(name :: atom()) :: [elicitation()]
 end

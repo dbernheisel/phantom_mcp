@@ -1,0 +1,36 @@
+defmodule Phantom.DashboardTest.BrokenStore do
+  # Raises, exits or returns an error, as `Process.get(:broken)` says.
+  @behaviour Phantom.Dashboard.History.Store
+
+  @impl true
+  def child_spec(_opts), do: raise("not started")
+
+  @impl true
+  def record(_name, _entry), do: break()
+
+  @impl true
+  def record_elicitation(_name, _elicitation), do: break()
+
+  @impl true
+  def resolve_elicitation(_name, _id, _resolution), do: break()
+
+  @impl true
+  def elicitations(_name), do: break()
+
+  @impl true
+  def list(_name, _filters), do: break()
+
+  @impl true
+  def counts(_name, _filters), do: break()
+
+  @impl true
+  def trim(_name, _keep), do: break()
+
+  defp break do
+    case Process.get(:broken) do
+      :exit -> exit(:broken)
+      :error -> {:error, :disk_full}
+      _ -> raise "broken"
+    end
+  end
+end
