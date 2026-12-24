@@ -596,7 +596,7 @@ defmodule Phantom.Test do
       {:"$gen_cast", {:respond, ^request_id, %{error: error}}} ->
         {:jsonrpc_error, error}
 
-      {:"$gen_call", from, {:elicit, elicitation, _tool_call_id}} ->
+      {:"$gen_call", from, {:elicit, elicitation, _tool_call_id, _telemetry}} ->
         response = invoke_elicit_responder(elicitation)
         GenServer.reply(from, response)
         await_response(request_id, timeout, deadline)
@@ -647,6 +647,9 @@ defmodule Phantom.Test do
   defp drain_session_casts(request_id) do
     receive do
       {:"$gen_cast", {:respond, ^request_id, _}} ->
+        drain_session_casts(request_id)
+
+      {:phantom_exception, ^request_id, _exception, _stacktrace} ->
         drain_session_casts(request_id)
 
       {:"$gen_cast", {:send, payload}} ->

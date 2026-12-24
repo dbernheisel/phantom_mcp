@@ -97,6 +97,9 @@ defmodule Phantom.Router.CallTool do
       {:"$gen_cast", {:respond, ^request_id, _response}} ->
         drain(request_id)
 
+      {:phantom_exception, ^request_id, _exception, _stacktrace} ->
+        drain(request_id)
+
       {:"$gen_cast", msg} when msg in @session_casts ->
         drain(request_id)
 

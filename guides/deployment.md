@@ -202,5 +202,33 @@ For other tracers, the pattern is the same: attach to
 `:traceparent`, `:tracestate`, and `:baggage` keys (only the ones present in
 the request are included).
 
+### Durations and outcomes
+
+`[:phantom, :dispatch, :stop]` comes before a tool or prompt has run. To record
+how long a call took and how it went, attach to
+`[:phantom, :dispatch, :finished]`, which Phantom emits as it sends the response:
+
+```elixir
+:telemetry.attach(
+  "mcp-finished",
+  [:phantom, :dispatch, :finished],
+  &MyApp.Telemetry.handle_finished/4,
+  nil
+)
+
+def handle_finished(_event, %{duration: duration}, meta, _config) do
+  ms = System.convert_time_unit(duration, :native, :millisecond)
+  Logger.info("#{meta.method} #{meta.name} #{meta.outcome} in #{ms}ms trace_id=#{meta.trace_id}")
+end
+```
+
+Each event has a `trace_id` and a `span_id`. The trace ID is the client's when it
+sent a `traceparent`, or the current OpenTelemetry span's when your application
+uses OpenTelemetry. Otherwise Phantom generates one, which your tracing tool won't
+know; `trace_origin` tells them apart. Handlers run before the response is
+written, so hand slow work to another process.
+
+See `m:Phantom.Router#module-finished-requests` for everything the event holds.
+
 For every telemetry event, see `m:Phantom.Plug#module-telemetry` and
 `m:Phantom.Router#module-telemetry`.

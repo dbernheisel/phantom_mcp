@@ -298,7 +298,9 @@ defmodule Phantom.Stdio do
         state
 
       state, _id, _event, %{} = payload ->
-        IO.write(output, [encode_ascii(payload), ?\n])
+        json = encode_ascii(payload)
+        state = Phantom.Telemetry.finish(state, IO.iodata_length(json))
+        IO.write(output, [json, ?\n])
         state
 
       state, _id, _event, _payload ->
