@@ -49,6 +49,7 @@ defmodule Phantom.Dashboard.LiveTest do
           clients: "Clients",
           registry: "Registry",
           tasks: "Tasks",
+          a2a: "A2A",
           overview: "Overview",
           system: "System",
           os: "OS",
@@ -74,7 +75,7 @@ defmodule Phantom.Dashboard.LiveTest do
 
   test "only the pages with a map say where the script is that draws one" do
     for path <-
-          ~w[worth-a-look calls sessions clients registry tasks overview system os ets ports errors telemetry call-latency
+          ~w[worth-a-look calls sessions clients registry tasks a2a overview system os ets ports errors telemetry call-latency
              metrics trace phoenix db-pool db-stats oban] do
       refute has_element?(open("/runtime/#{path}"), "[data-script]")
     end

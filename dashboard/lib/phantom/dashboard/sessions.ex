@@ -64,7 +64,7 @@ defmodule Phantom.Dashboard.Sessions do
           <% recording_off?(sessions.histories) -> %>
             <.recording_off />
           <% sessions.total == 0 -> %>
-            <p>No live sessions{where(sessions)}.</p>
+            <p>No live sessions{on_nodes_read(sessions)}.</p>
             <p class="fine">
               Clients on protocol 2026-07-28 don't keep a session. They're under
               <.clients path={@clients_path} />.
@@ -80,10 +80,6 @@ defmodule Phantom.Dashboard.Sessions do
 
   defp clients(%{path: nil} = assigns), do: ~H"Clients"
   defp clients(assigns), do: ~H"<.link patch={@path}>Clients</.link>"
-
-  defp where(%{errors: [_ | _]}), do: " on the nodes that answered"
-  defp where(%{picked: "all"}), do: nil
-  defp where(%{picked: node}), do: " on #{node}"
 
   defp live(assigns) do
     ~H"""

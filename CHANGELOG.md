@@ -25,6 +25,10 @@
 - New: `[:phantom, :task, :sent]`, `[:phantom, :elicitation, :requested]` and
   `[:phantom, :elicitation, :resolved]` telemetry. See
   `m:Phantom.Router#module-telemetry`.
+- New: `[:phantom, :a2a, :push]` telemetry has the `attempt` and how many
+  `retries_left` there are, and `[:phantom, :a2a, :push, :dropped]` is emitted for a push
+  that Phantom drops without an attempt. An application that delivers pushes itself can
+  pass both to `Phantom.A2A.Push.deliver/3`. See `Phantom.A2A.Push`.
 - New: `Phantom.Session` has the `protocol_version` of a session negotiated with
   `initialize`.
 - New: `redact: true` on a tool or event `field` shows `**redacted**` instead of

@@ -4,6 +4,7 @@ defmodule Phantom.Dashboard.Live do
 
   import Phantom.Dashboard.Components
 
+  alias Phantom.Dashboard.A2A
   alias Phantom.Dashboard.Assets
   alias Phantom.Dashboard.CallLatency
   alias Phantom.Dashboard.Calls
@@ -47,6 +48,7 @@ defmodule Phantom.Dashboard.Live do
     %{path: "clients", title: "Clients", group: "MCP", component: Clients},
     %{path: "registry", title: "Registry", group: "MCP", component: Registry},
     %{path: "tasks", title: "Tasks", group: "MCP", component: Tasks, opens_on: "all"},
+    %{path: "a2a", title: "A2A", group: "MCP", component: A2A},
     %{path: "overview", title: "Overview", group: "Node", component: Overview},
     %{path: "system", title: "System", group: "Node", component: System},
     %{path: "os", title: "OS", group: "Node", component: OS},

@@ -39,9 +39,10 @@ defmodule Phantom.Dashboard.History do
       cancelled or raises.
     * A task's state that was pushed to a client, with the method
       `"notifications/tasks"`.
-    * An A2A request, named by its agent, and each attempt to deliver an A2A push,
-      with the method `"a2a/push"` and the webhook's host as its name. A retry is
-      another entry with the same `:task_id` and `:config_id`.
+    * An A2A request, named by its agent, which is its `:agent_id` too.
+    * Each attempt to deliver an A2A push, with the method `"a2a/push"` and the
+      webhook's host as its name. A retry is another entry with the same `:task_id`
+      and `:config_id`. A push that was dropped without an attempt is one entry.
 
   A question that a handler asks the client and waits for is an elicitation, listed
   by `elicitations/1` with the call's `:name` and `:request_id`. It has the question's
@@ -56,7 +57,7 @@ defmodule Phantom.Dashboard.History do
     * `:duration_us` - from when Phantom read the request, in microseconds.
     * `:outcome` - `:ok`, `:tool_error`, `:jsonrpc_error`, `:exception`,
       `:input_required` when it answered with a question, or `:cancelled`. For an A2A
-      push, `:delivery_failed`.
+      push, `:delivery_failed` or `:dropped`.
     * `:error_code` - of a JSON-RPC error, or a webhook's HTTP status.
     * `:params` and `:request_size` - its name and arguments, or a resource's template
       as its `"uri"`, and their bytes as JSON.
@@ -71,7 +72,12 @@ defmodule Phantom.Dashboard.History do
       `:function`, `:arity`, `:file` and `:line`.
 
   `m:Phantom.Router#module-the-end-of-a-request` says where they come from. An A2A
-  entry has no trace, client, session or params.
+  entry has no trace, client, session or params. An A2A push has these keys too:
+
+    * `:update` - what was pushed: `:status`, `:artifact`, `:task` or `:message`.
+    * `:attempt` and `:retries_left` - as `Phantom.A2A.Push` has them.
+    * `:error_class` - why an attempt failed, such as `"timeout"` or `"http_5xx"`, or why
+      the push was dropped: `"queue_full"` or `"not_started"`.
 
   ### Sensitive values
 

@@ -6,7 +6,8 @@ defmodule Phantom.Dashboard.TaskReader do
   # client that keeps no session can poll a task on any node, so each has only what it
   # sent itself, and they're merged here.
 
-  import Phantom.Dashboard.HistoryReader, only: [client: 2, cut: 1, cut: 2, end_of_session: 1]
+  import Phantom.Dashboard.HistoryReader,
+    only: [client: 2, cut: 1, cut: 2, end_of_session: 1, start_of_id: 1]
 
   alias Phantom.Dashboard.History
   alias Phantom.Dashboard.History.Capture
@@ -116,9 +117,6 @@ defmodule Phantom.Dashboard.TaskReader do
       asked_at: task[:asked_at]
     }
   end
-
-  defp start_of_id(id) when byte_size(id) > 8, do: :binary.copy(String.byte_slice(id, 0, 8))
-  defp start_of_id(_short), do: ""
 
   defp question(elicitation) do
     %{

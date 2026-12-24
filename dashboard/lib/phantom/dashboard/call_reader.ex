@@ -78,20 +78,14 @@ defmodule Phantom.Dashboard.CallReader do
       asked: count(row, :input_required),
       failed: Map.new(@failures, &{&1, count(row, &1)}),
       error_rate: HistoryReader.error_rate(row.outcomes),
-      p50: percentile(durations, 50, 1),
-      p95: percentile(durations, 95, 20),
-      p99: percentile(durations, 99, 100)
+      p50: HistoryReader.percentile(durations, 50),
+      p95: HistoryReader.percentile(durations, 95),
+      p99: HistoryReader.percentile(durations, 99)
     })
   end
 
   defp count(%{outcomes: outcomes}, outcome), do: Map.get(outcomes, outcome, 0)
   defp count(%{failed: failed}, outcome), do: Map.fetch!(failed, outcome)
-
-  # With fewer calls than `needed`, one slow call would read as a trend.
-  defp percentile(sorted, percent, needed) do
-    calls = length(sorted)
-    if calls >= needed, do: Enum.at(sorted, ceil(calls * percent / 100) - 1)
-  end
 
   @doc false
   # Called on each node.

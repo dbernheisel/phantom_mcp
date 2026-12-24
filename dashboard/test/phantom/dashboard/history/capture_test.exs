@@ -152,6 +152,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       assert Enum.sort(attached()) == [
                [:phantom, :a2a, :dispatch, :exception],
                [:phantom, :a2a, :dispatch, :stop],
+               [:phantom, :a2a, :push, :dropped],
                [:phantom, :a2a, :push, :exception],
                [:phantom, :a2a, :push, :stop],
                [:phantom, :dispatch, :exception],
@@ -910,6 +911,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       sync()
       assert [%{method: "SendMessage", name: "assistant", outcome: :ok} = entry] = History.list()
       assert entry.duration_us > 0
+      assert entry.agent_id == "assistant"
 
       a2a("Nope", "hello_s3cret")
       sync()
@@ -947,17 +949,54 @@ defmodule Phantom.Dashboard.History.CaptureTest do
         end)
 
       assert [
-               %{outcome: :delivery_failed, error_code: 404, error_class: "http_4xx"},
+               %{outcome: :delivery_failed, error_code: 404, error_class: "http_4xx"} = gave_up,
                %{outcome: :delivery_failed, error_code: nil, error_class: "timeout"},
-               %{outcome: :ok},
-               %{outcome: :delivery_failed, error_code: 503, error_class: "http_5xx"}
+               %{outcome: :ok} = delivered,
+               %{outcome: :delivery_failed, error_code: 503, error_class: "http_5xx"} = failed
              ] = entries = History.list(task_id: "t1")
 
+      assert %{attempt: 1, retries_left: 1} = failed
+      assert %{attempt: 2, retries_left: 0} = delivered
+      assert %{attempt: 2, retries_left: 0} = gave_up
+
       for entry <- entries,
-          do: assert(%{name: "127.0.0.1", config_id: "c1", duration_us: _} = entry)
+          do:
+            assert(%{name: "127.0.0.1", config_id: "c1", update: :status, duration_us: _} = entry)
 
       refute stored() =~ "s3cret"
       refute log =~ "History"
+    end
+
+    test "records an update that's dropped, and what each update is" do
+      config = %Phantom.A2A.PushConfig{
+        id: "c1",
+        task_id: "t1",
+        url: "https://hooks.example/hook_s3cret"
+      }
+
+      for {event, update} <- [
+            {%Phantom.A2A.Task{id: "t1", status: nil}, :task},
+            {%Phantom.A2A.Message{message_id: "m1", role: :agent}, :message},
+            {%Phantom.A2A.ArtifactUpdate{task_id: "t1", artifact: nil}, :artifact}
+          ] do
+        Phantom.A2A.Push.dropped(config, event, :queue_full)
+        sync()
+
+        assert [
+                 %{
+                   method: "a2a/push",
+                   name: "hooks.example",
+                   task_id: "t1",
+                   config_id: "c1",
+                   outcome: :dropped,
+                   error_class: "queue_full",
+                   update: ^update
+                 }
+                 | _
+               ] = History.list()
+      end
+
+      refute stored() =~ "s3cret"
     end
   end
 

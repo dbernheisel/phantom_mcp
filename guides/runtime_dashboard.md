@@ -89,6 +89,7 @@ shows.
 | Clients | Who connects, by name, version and protocol version, with their live sessions, how many calls they made and how often those fail |
 | Registry | The tools, prompts and resources each MCP router has now, who added each, how often it was called and when last, and the names clients called that no router has |
 | Tasks | The tasks that tools started, by the state a client was last told, and the questions waiting on a client or no longer waiting, with how each ended |
+| A2A | What other agents ask of yours, how often each method fails and how long it takes, and whether the updates pushed to their webhooks arrive, with the latest that failed |
 | Overview | Memory by kind and its change over 5 seconds, I/O, run queues, and on request the allocators |
 | System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
@@ -134,7 +135,7 @@ add when picked:
 your supervision tree, which keeps the latest 500 errors. Without one, the page
 has only the errors logged in the second it listens for.
 
-**Calls**, **Sessions**, **Clients** and **Tasks** are never dimmed either, but need
+**Calls**, **Sessions**, **Clients**, **Tasks** and **A2A** are never dimmed either, but need
 [`:capture`](#call-history), which is off until you turn it on. **Registry** needs it only for how often each item was called.
 
 ## Worth a look
@@ -294,6 +295,36 @@ The page opens on all nodes, since a client on protocol `2026-07-28` can ask any
 task. With one node picked, it has only what that node sent, and another may have sent a newer
 state.
 
+## A2A
+
+A2A shows the traffic of your [A2A agents](a2a.md), from the [call history](#call-history).
+
+**Requests** has each agent and method that other agents asked for. One failed when it was
+answered with a protocol error, or raised. It counts neither a task that your agent answers as
+failed nor an error after a stream started, and a request turned away before it reached an
+agent, such as one without authorization, isn't here. A streamed request takes as long as its
+stream stays open.
+
+**Pushes, by webhook** counts the updates about tasks that Phantom sent to clients' webhooks:
+
+- **Gave up**: every try failed, or the first one did in a way that isn't retried, such as with
+  a 404. See `Phantom.A2A.Push` for when it retries.
+- **Dropped**: Phantom never tried, mostly because 100 updates of the same task were already
+  waiting for that webhook.
+- An update that may be tried again is only in **Updates**. Updates that wait when a node stops
+  are lost, and nothing records that.
+
+**Recent failed pushes** has each update with a failed try: when it was last tried, what the
+webhook answered to the last try that failed, and whether Phantom gave up, delivered it on a
+later try, or may try again.
+
+If your agent delivers its pushes itself with `Phantom.A2A.Push.deliver/3`, give that
+`:attempt` and `:retries_left`. Without them, each try counts as an update of its own.
+
+What a message or an update says is never stored. A webhook shows as its host only, since the
+rest of its URL can hold a secret, and a task's ID as its first 8 characters, since the whole
+one can give access to the task.
+
 ## Processes
 
 Pick a process to see it in detail. One with a registered name has a column for
@@ -385,7 +416,7 @@ Supervisors has a tab for each node instead, and a process has a column for
 each. The dashboard keeps the node picked from page to page, in the address. A
 node that doesn't answer in time is named on the page, beside what the others
 returned. A node must run `phantom_mcp` to be read, and `phantom_mcp_dashboard`
-too for Calls, Sessions, Clients, Registry and Tasks.
+too for Calls, Sessions, Clients, Registry, Tasks and A2A.
 
 ## LiveDashboard pages
 
@@ -449,8 +480,8 @@ The dashboard keeps a bounded history of MCP calls on each node that runs
 | `Phantom.Dashboard.History.ETSStore` (default) | In memory | Lost |
 | `Phantom.Dashboard.History.DETSStore` | In memory and in a file | Loaded from the file |
 
-The Calls, Sessions, Clients, Registry and Tasks pages show it. Recording is off until you turn on
-`:capture`:
+The Calls, Sessions, Clients, Registry, Tasks and A2A pages show it. Recording is off until
+you turn on `:capture`:
 
 ```elixir
 config :phantom_mcp_dashboard, :history,
@@ -507,7 +538,7 @@ Each page is a LiveComponent that works without the rest of the dashboard:
 
 The pages are `Phantom.Dashboard.WorthALook`, `Phantom.Dashboard.Calls`,
 `Phantom.Dashboard.Sessions`, `Phantom.Dashboard.Clients`, `Phantom.Dashboard.Registry`,
-`Phantom.Dashboard.Tasks`,
+`Phantom.Dashboard.Tasks`, `Phantom.Dashboard.A2A`,
 `Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`, `Phantom.Dashboard.OS`,
 `Phantom.Dashboard.Processes`, `Phantom.Dashboard.Supervisors`,
 `Phantom.Dashboard.ETS`, `Phantom.Dashboard.Ports`, `Phantom.Dashboard.Errors`,

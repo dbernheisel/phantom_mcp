@@ -24,8 +24,25 @@ defmodule Phantom.A2A.Push do
 
   Phantom doesn't read the body of a 200 answer.
 
-  Each delivery emits a `[:phantom, :a2a, :push]` telemetry span, with
-  metadata `~w[config_id task_id url event]a` and, on `:stop`, `:result`.
+  ## Telemetry
+
+  Each attempt to deliver an event is a `[:phantom, :a2a, :push]` span, with this
+  metadata:
+
+    * `:config_id`, `:task_id`, `:url` and `:event`
+    * `:attempt` - 1 for the first, 2 for its first retry
+    * `:retries_left` - how many times the event is still retried if this attempt
+      fails. On `:stop` it's 0 after a 2xx answer, or a failure that Phantom doesn't
+      retry.
+    * `:result` - only on `:stop`: `:ok` or `{:error, reason}`
+
+  `:attempt` and `:retries_left` are `nil` when your application calls `deliver/3`
+  without them.
+
+  An event that is dropped without an attempt emits `[:phantom, :a2a, :push, :dropped]`,
+  with the measurement `:system_time` and the metadata `:config_id`, `:task_id`, `:url`,
+  `:event` and `:reason`: `:queue_full` when 100 events wait for the webhook, or
+  `:not_started` when Phantom delivers to too many webhooks at once.
   """
 
   alias Phantom.A2A.{PushConfig, TaskRef}
@@ -43,16 +60,47 @@ defmodule Phantom.A2A.Push do
 
   @doc """
   Deliver an event to a webhook and wait for the answer. Returns `:ok` for a
-  2xx answer. Takes the options of `validate_url/2`.
+  2xx answer.
+
+  ## Options
+
+    * `:allow_private_networks` - as in `validate_url/2`
+    * `:attempt` and `:retries_left` - for telemetry, when your application retries
   """
   def deliver(%PushConfig{} = config, event, opts \\ []) do
-    meta = %{config_id: config.id, task_id: config.task_id, url: config.url, event: event}
+    meta =
+      Map.merge(meta(config, event), %{
+        attempt: opts[:attempt],
+        retries_left: opts[:retries_left]
+      })
 
     :telemetry.span([:phantom, :a2a, :push], meta, fn ->
       result = post(config, event, opts)
-      {result, %{}, Map.put(meta, :result, result)}
+      retries_left = retries_left(result, meta.retries_left, opts[:retryable?])
+      {result, %{}, Map.merge(meta, %{result: result, retries_left: retries_left})}
     end)
   end
+
+  @doc false
+  def dropped(config, event, reason) do
+    :telemetry.execute(
+      [:phantom, :a2a, :push, :dropped],
+      %{system_time: System.system_time()},
+      Map.put(meta(config, event), :reason, reason)
+    )
+  end
+
+  defp meta(config, event),
+    do: %{config_id: config.id, task_id: config.task_id, url: config.url, event: event}
+
+  defp retries_left(_result, nil, _retryable?), do: nil
+  defp retries_left(:ok, _left, _retryable?), do: 0
+
+  # An application that retries by itself decides which failures it retries.
+  defp retries_left({:error, _reason}, left, nil), do: left
+
+  defp retries_left({:error, reason}, left, retryable?),
+    do: if(retryable?.(reason), do: left, else: 0)
 
   defp post(config, event, opts) do
     body = JSON.encode!(Phantom.A2A.event_to_json(event))
