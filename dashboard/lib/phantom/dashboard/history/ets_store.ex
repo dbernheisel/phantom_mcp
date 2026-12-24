@@ -7,15 +7,15 @@ defmodule Phantom.Dashboard.History.ETSStore do
 
   ## Options
 
-    * `:max_entries` - entries kept. Past it, the oldest are dropped. Default
-      `1_000`.
+    * `:max_entries` - entries kept, and as many elicitations. Past it, the
+      oldest are dropped. Default `1_000`.
 
   The store's process only owns the table. Recording and reading go straight to
   ETS:
 
   ```mermaid
   flowchart LR
-    caller[Process handling a call] -- record --> ets[(ETS)]
+    caller[Capture, or your code] -- record --> ets[(ETS)]
     reader[Reader] -- list, counts --> ets
     store[ETSStore process] -. owns .-> ets
   ```
@@ -44,6 +44,15 @@ defmodule Phantom.Dashboard.History.ETSStore do
 
   @impl Phantom.Dashboard.History.Store
   defdelegate trim(name, keep), to: Table
+
+  @impl Phantom.Dashboard.History.Store
+  defdelegate record_elicitation(name, elicitation), to: Table
+
+  @impl Phantom.Dashboard.History.Store
+  defdelegate resolve_elicitation(name, id, resolution), to: Table
+
+  @impl Phantom.Dashboard.History.Store
+  defdelegate elicitations(name), to: Table
 
   @impl GenServer
   def init(opts) do

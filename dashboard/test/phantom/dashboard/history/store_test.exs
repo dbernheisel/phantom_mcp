@@ -11,7 +11,8 @@ defmodule Phantom.Dashboard.History.StoreTest do
 
   setup %{store: store} = ctx do
     name = Module.concat(store, ctx.test)
-    start_supervised!({store, [name: name, max_entries: @max_entries] ++ store_options(ctx)})
+    opts = [name: name, max_entries: ctx[:max_entries] || @max_entries]
+    start_supervised!({store, opts ++ store_options(ctx)})
     %{name: name}
   end
 
@@ -62,6 +63,113 @@ defmodule Phantom.Dashboard.History.StoreTest do
     assert recorded_at(store.list(name, until: 3)) == [2, 1]
     assert recorded_at(store.list(name, since: 2, until: 4, session_id: "s1")) == [3, 2]
     assert store.list(name, method: "tools/call", name: "missing") == []
+  end
+
+  test "filters by trace, client and task", %{store: store, name: name} = ctx do
+    record_all(ctx, [
+      entry(1),
+      entry(2, %{trace_id: "t1", trace_origin: :client, client_name: "a", client_version: "1"}),
+      entry(3, %{trace_id: "t1", trace_origin: :generated, client_name: "a", client_version: "2"}),
+      entry(4, %{client_name: nil, task_id: "task-1"})
+    ])
+
+    assert recorded_at(store.list(name, trace_id: "t1")) == [3, 2]
+    assert recorded_at(store.list(name, trace_origin: :client)) == [2]
+    assert recorded_at(store.list(name, client_name: "a", client_version: "2")) == [3]
+    assert recorded_at(store.list(name, client_name: nil)) == [4, 1]
+    assert recorded_at(store.list(name, task_id: "task-1")) == [4]
+    assert store.counts(name, trace_id: "t1") == %{{"tools/call", "greet"} => 2}
+  end
+
+  defp elicitation(id, attrs \\ %{}) do
+    Map.merge(
+      %{id: id, requested_at: id, expires_at: nil, outcome: nil, resolved_at: nil},
+      attrs
+    )
+  end
+
+  defp ids(elicitations), do: Enum.map(elicitations, & &1.id)
+
+  defp in_an_hour, do: System.system_time(:microsecond) + 3_600_000_000
+
+  test "keeps one record for each elicitation, newest first",
+       %{store: store, name: name} = ctx do
+    assert store.elicitations(name) == []
+
+    for id <- 1..2, do: :ok = store.record_elicitation(name, elicitation(id))
+    :ok = store.resolve_elicitation(name, 1, %{outcome: :accepted, resolved_at: 5})
+    :ok = store.resolve_elicitation(name, :missing, %{outcome: :accepted, resolved_at: 5})
+
+    assert store.elicitations(name) ==
+             [elicitation(2), elicitation(1, %{outcome: :accepted, resolved_at: 5})]
+
+    record_all(ctx, [entry(1)])
+    assert recorded_at(store.list(name, [])) == [1]
+    assert store.counts(name, []) == %{{"tools/call", "greet"} => 1}
+  end
+
+  test "past the bound, drops the oldest elicitations that aren't waiting",
+       %{store: store, name: name} = ctx do
+    waiting = %{expires_at: in_an_hour()}
+    :ok = store.record_elicitation(name, elicitation(1, waiting))
+    :ok = store.record_elicitation(name, elicitation(2, waiting))
+    :ok = store.record_elicitation(name, elicitation(3, %{expires_at: 1}))
+    :ok = store.resolve_elicitation(name, 2, %{outcome: :declined, resolved_at: 5})
+
+    for id <- 4..(@max_entries + 3),
+        do: :ok = store.record_elicitation(name, elicitation(id))
+
+    # Calls have a bound of their own.
+    record_all(ctx, Enum.map(1..(@max_entries * 2), &entry/1))
+
+    assert ids(store.elicitations(name)) == Enum.to_list((@max_entries + 3)..4//-1) ++ [1]
+    assert length(store.list(name, [])) == @max_entries
+  end
+
+  @tag max_entries: 1
+  test "is back within the bound once elicitations stop waiting", %{store: store, name: name} do
+    :ok = store.record_elicitation(name, elicitation(1, %{expires_at: in_an_hour()}))
+    :ok = store.record_elicitation(name, elicitation(2, %{expires_at: in_an_hour()}))
+    :ok = store.record_elicitation(name, elicitation(3, %{expires_at: in_an_hour()}))
+    assert ids(store.elicitations(name)) == [3, 2, 1]
+
+    for id <- [2, 3], do: resolve(store, name, id)
+    assert kept_ids(name) == [1, 3]
+
+    resolve(store, name, 1)
+    assert kept_ids(name) == [3]
+  end
+
+  @tag max_entries: 1
+  test "is back within the bound once elicitations lapse", %{store: store, name: name} do
+    soon = System.system_time(:microsecond) + 50_000
+    :ok = store.record_elicitation(name, elicitation(1, %{expires_at: soon}))
+    :ok = store.record_elicitation(name, elicitation(2, %{expires_at: soon}))
+    assert ids(store.elicitations(name)) == [2, 1]
+
+    receive do
+    after
+      60 -> :ok
+    end
+
+    assert ids(store.elicitations(name)) == [2]
+    assert kept_ids(name) == [2]
+  end
+
+  # A read drops some too, so this doesn't go through the store.
+  defp kept_ids(name), do: for({{:elicitation, id}, _, _} <- :ets.tab2list(name), do: id)
+
+  defp resolve(store, name, id),
+    do: :ok = store.resolve_elicitation(name, id, %{outcome: :accepted, resolved_at: 5})
+
+  test "trims elicitations too, even waiting ones", %{store: store, name: name} do
+    for id <- 1..3,
+        do: :ok = store.record_elicitation(name, elicitation(id, %{expires_at: in_an_hour()}))
+
+    :ok = store.trim(name, 1)
+    assert ids(store.elicitations(name)) == [3]
+    :ok = store.trim(name, 0)
+    assert store.elicitations(name) == []
   end
 
   test "refuses a filter it doesn't know", %{store: store, name: name} do

@@ -18,16 +18,81 @@ defmodule Phantom.Dashboard.History do
 
   Past `:max_entries`, each new entry drops the oldest one. The bound counts
   entries, not bytes, so what each entry holds decides how much memory the
-  history takes.
+  history takes. As many elicitations are kept beside them, and those that still
+  wait for an answer are kept past the bound.
 
   Each node keeps its own history, and nothing is shared between nodes. To read
   another node's, call it there, if it runs `phantom_mcp_dashboard` too:
 
       :erpc.call(node, Phantom.Dashboard.History, :list, [[method: "tools/call"]])
 
-  Nothing records calls by itself yet: the history holds what your application
-  gives `record/1`. Entries are stored as they are, so leave out or
-  mask sensitive values first.
+  ## Capture
+
+  Nothing is recorded until you turn capture on:
+
+      config :phantom_mcp_dashboard, :history, capture: true
+
+  This is read when the application starts too. The history then has an entry for
+  each of these, newest first:
+
+    * A `tools/call`, `prompts/get` or `resources/read` request, once it's answered,
+      cancelled or raises.
+    * A task's state that was pushed to a client, with the method
+      `"notifications/tasks"`.
+    * An A2A request, named by its agent, and each attempt to deliver an A2A push,
+      with the method `"a2a/push"` and the webhook's host as its name. A retry is
+      another entry with the same `:task_id` and `:config_id`.
+
+  A question that a handler asks the client and waits for is an elicitation, listed
+  by `elicitations/1` with the call's `:name` and `:request_id`. It has the question's
+  message as the handler wrote it.
+
+  A call has these keys besides the ones of `t:Phantom.Dashboard.History.Store.entry/0`:
+
+    * `:duration_us` - from when Phantom read the request, in microseconds.
+    * `:outcome` - `:ok`, `:tool_error`, `:jsonrpc_error`, `:exception`,
+      `:input_required` when it answered with a question, or `:cancelled`. For an A2A
+      push, `:delivery_failed`.
+    * `:error_code` - of a JSON-RPC error, or a webhook's HTTP status.
+    * `:params` and `:request_size` - its name and arguments, or a resource's template
+      as its `"uri"`, and their bytes as JSON.
+    * `:response_size` - in bytes, or `nil` when there was no response.
+    * `:protocol_version`, and `:client_name` and `:client_version`, which nothing
+      verifies.
+    * `:task_id` and `:task_status` - of the task it answered with.
+    * `:trace_id`, `:span_id`, `:parent_span_id` and `:trace_origin`. Your tracing tool
+      doesn't know a trace whose origin is `:generated`. Under MCP `2026-07-28` each
+      request has a session of its own, so group its calls by `:trace_id`.
+    * `:error_class` and `:stacktrace` - only for an exception.
+
+  `m:Phantom.Router#module-the-end-of-a-request` says where they come from. An A2A
+  entry has no trace, client, session or params.
+
+  ### Sensitive values
+
+  Capture never stores:
+
+    * The value of a field declared with `redact: true`.
+    * A resource's URI, whose parameters can't be redacted, only its template, such as
+      `myapp://orders/{id}`.
+    * A client's answer to an elicitation, or the request's `_meta`.
+    * An A2A message, or more of a webhook's URL than its host.
+    * An exception's text, which can hold any of these, or the arguments in its stack
+      trace.
+
+  It does store the other arguments of a tool or prompt, up to the size of a request. A
+  task's ID acts as a bearer token, so protect the history as you do your logs.
+
+  ### A slow or failing store
+
+  A call never waits for the store. One process per node records what happened, in
+  order and shortly after, so an entry can show up a moment after its answer. When the
+  store raises or returns an error, that entry is lost and the error is logged. When
+  1,000 are waiting for a slow store, further ones are dropped until it catches up, and
+  that's logged too.
+
+  You can also record entries of your own with `record/1`. They're stored as they are,
+  so leave out or mask sensitive values first.
   """
 
   alias Phantom.Dashboard.History.Store
@@ -37,6 +102,7 @@ defmodule Phantom.Dashboard.History do
     {store, opts} = Keyword.pop(config, :store, Phantom.Dashboard.History.ETSStore)
 
     opts
+    |> Keyword.delete(:capture)
     |> Keyword.put(:name, __MODULE__)
     |> store.child_spec()
     |> Supervisor.child_spec(id: __MODULE__)
@@ -50,7 +116,7 @@ defmodule Phantom.Dashboard.History do
         method: "tools/call",
         name: "greet",
         session_id: session.id,
-        duration_ms: 12
+        duration_us: 12_000
       })
   """
   def record(entry), do: store().record(__MODULE__, entry)
@@ -63,6 +129,11 @@ defmodule Phantom.Dashboard.History do
     * `:method` - the MCP method, such as `"tools/call"`.
     * `:name` - what was called, such as a tool's name.
     * `:session_id` - the session that called it.
+    * `:trace_id` - the trace it's part of.
+    * `:trace_origin` - `:client`, `:opentelemetry` or `:generated`.
+    * `:client_name` and `:client_version` - the client's application, as it reports
+      itself.
+    * `:task_id` - the task it answered with, or whose state was sent.
     * `:since` - at this time or later, in microseconds of system time.
     * `:until` - before this time, in microseconds of system time.
   """
@@ -78,8 +149,50 @@ defmodule Phantom.Dashboard.History do
   """
   def counts(filters \\ []), do: store().counts(__MODULE__, filters)
 
-  @doc "Drop all but the newest `keep` entries. `trim(0)` clears the history."
+  @doc """
+  Drop all but the newest `keep` entries, and all but as many elicitations, waiting or
+  not. `trim(0)` clears the history.
+  """
   def trim(keep), do: store().trim(__MODULE__, keep)
+
+  @doc """
+  Record a question that a handler asked the client, replacing one with the same `:id`.
+  See `t:Phantom.Dashboard.History.Store.elicitation/0`.
+
+  Past the bound, the oldest is dropped, but not one that's still waiting.
+  """
+  def record_elicitation(elicitation),
+    do: store().record_elicitation(__MODULE__, elicitation)
+
+  @doc "Record how an elicitation ended, with its `:outcome` and `:resolved_at`."
+  def resolve_elicitation(id, resolution),
+    do: store().resolve_elicitation(__MODULE__, id, resolution)
+
+  @doc """
+  The elicitations, newest first, each with a `:status`:
+
+    * `:waiting` - it has no outcome yet.
+    * `:resolved` - it has an `:outcome`, at `:resolved_at`.
+    * `:lapsed` - it has no outcome, and is past its `:expires_at`. Its call was
+      cancelled, the node stopped, or its outcome couldn't be recorded.
+
+  Give a `:status` to list only those:
+
+      Phantom.Dashboard.History.elicitations(status: :waiting)
+  """
+  def elicitations(filters \\ []) do
+    filters = Keyword.validate!(filters, [:status])
+    now = System.system_time(:microsecond)
+
+    for elicitation <- store().elicitations(__MODULE__),
+        status = status(elicitation, now),
+        filters[:status] in [nil, status],
+        do: Map.put(elicitation, :status, status)
+  end
+
+  defp status(%{outcome: outcome}, _now) when not is_nil(outcome), do: :resolved
+  defp status(%{expires_at: at}, now) when is_integer(at) and at <= now, do: :lapsed
+  defp status(_elicitation, _now), do: :waiting
 
   @typedoc "See `t:Phantom.Dashboard.History.Store.entry/0`."
   @type entry :: Store.entry()

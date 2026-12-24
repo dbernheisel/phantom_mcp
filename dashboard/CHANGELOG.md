@@ -6,7 +6,13 @@
 - New: `Phantom.Dashboard.History`, a bounded history of MCP calls on each node.
   `Phantom.Dashboard.History.ETSStore`, the default, keeps the latest 1,000
   entries in memory, and `Phantom.Dashboard.History.DETSStore` also keeps them
-  in a file across restarts. Nothing records calls to it yet.
+  in a file across restarts.
+- New: `config :phantom_mcp_dashboard, :history, capture: true` records each tool,
+  prompt and resource call in the history, with its duration, outcome, client, trace
+  ID and span ID, and also the states of tasks, elicitations, A2A requests and A2A
+  pushes. It's off by default. Values declared with `redact: true`, resource URIs,
+  answers to elicitations and the text of exceptions are never stored. See
+  `Phantom.Dashboard.History`.
 - New: the System, OS and Errors pages. OS says how to add `os_mon` when it
   isn't running, and is dimmed in the sidebar.
 - New: every page has Refresh, says when it was read, and names the nodes that
