@@ -100,7 +100,8 @@ defmodule Phantom.Router do
 
   A notification, a cancelled request, a `subscriptions/listen`, and a call whose
   handler throws or exits instead of raising have no response, so they have no
-  event.
+  event. Neither does a request that's refused before it reaches your router, such
+  as one that reuses the ID of a call that's still running.
 
   The `:trace_origin` says where the trace ID comes from:
 
