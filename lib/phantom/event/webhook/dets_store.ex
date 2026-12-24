@@ -76,16 +76,21 @@ defmodule Phantom.Event.Webhook.DETSStore do
 
   @impl GenServer
   def init(opts) do
-    path = Keyword.fetch!(opts, :path)
-
-    with {:error, reason} <- Phantom.Utils.create_private_folder(path) do
-      raise File.Error, reason: reason, action: "make directory", path: Path.dirname(path)
-    end
-
+    path = opts |> Keyword.fetch!(:path) |> create_folder!()
     Process.flag(:trap_exit, true)
     {:ok, @table} = :dets.open_file(@table, file: String.to_charlist(path), type: :set)
     File.chmod!(path, 0o600)
     {:ok, nil}
+  end
+
+  defp create_folder!(path) do
+    case Phantom.Utils.create_private_folder(path) do
+      {:ok, path} ->
+        path
+
+      {:error, reason} ->
+        raise File.Error, reason: reason, action: "make directory", path: Path.dirname(path)
+    end
   end
 
   @impl GenServer

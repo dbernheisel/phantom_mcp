@@ -38,7 +38,8 @@ defmodule Phantom.Utils do
   def resolve_url(nil), do: nil
 
   @doc """
-  Create the folder of a private file, for the application's user only.
+  Create the folder of a private file, for the application's user only, and return
+  the path to open the file with.
 
   Call it before opening the file: until its mode is set, the file and any
   temporary files beside it are only as private as their folder. A folder that
@@ -50,12 +51,23 @@ defmodule Phantom.Utils do
   `Phantom.Dashboard.History.DETSStore`, in `phantom_mcp_dashboard`, calls it too.
   """
   def create_private_folder(path) do
-    folder = Path.dirname(path)
+    expanded = Path.expand(path)
+    lock = {{__MODULE__, Path.dirname(expanded)}, self()}
 
-    :global.trans({{__MODULE__, folder}, self()}, fn -> ensure_folder(folder, path) end, [node()])
+    :global.trans(lock, fn -> ensure_folder(path, expanded) end, [node()])
   end
 
-  defp ensure_folder(folder, path) do
+  # Expanding `..` can lead elsewhere when the path goes through a link, so a
+  # folder that exists is used as it was given.
+  defp ensure_folder(path, expanded) do
+    path = if path |> Path.dirname() |> File.exists?(), do: path, else: expanded
+
+    with :ok <- ensure_folder(path), do: {:ok, path}
+  end
+
+  defp ensure_folder(path) do
+    folder = Path.dirname(path)
+
     with {:error, :enoent} <- File.stat(folder),
          :ok <- File.mkdir_p(Path.dirname(folder)),
          :ok <- make_private_dir(folder) do
@@ -71,9 +83,13 @@ defmodule Phantom.Utils do
   # folder. It's for when there's no shell, and says why the folder can't be
   # created.
   defp make_private_dir(folder) do
-    case run("sh", ["-c", ~S(umask 077 && mkdir -m 700 -- "$1"), "sh", folder]) do
-      :ok -> :ok
-      :error -> with :ok <- File.mkdir(folder), do: File.chmod(folder, 0o700)
+    script = ~S(PATH="${PATH:+$PATH:}/bin:/usr/bin"; umask 077 && mkdir -m 700 -- "$1")
+
+    with :error <- run("/bin/sh", ["-c", script, "sh", folder]),
+         :ok <- File.mkdir(folder),
+         {:error, reason} <- File.chmod(folder, 0o700) do
+      File.rmdir(folder)
+      {:error, reason}
     end
   end
 

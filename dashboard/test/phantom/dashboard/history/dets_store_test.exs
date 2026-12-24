@@ -246,6 +246,13 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
     refute capture_log(fn -> start_store(ctx) end) =~ "#{Path.dirname(ctx.path)} is open"
   end
 
+  test "creates a private folder for a path with dots in it", %{tmp_dir: tmp_dir} = ctx do
+    start_store(ctx, path: Path.join(tmp_dir, "dots/missing/../history.dets"))
+
+    assert mode(Path.join(tmp_dir, "dots")) == 0o700
+    assert mode(Path.join(tmp_dir, "dots/history.dets")) == 0o600
+  end
+
   @tag :capture_log
   test "repairs its file in that folder", %{name: name, path: path} = ctx do
     start_store(ctx)

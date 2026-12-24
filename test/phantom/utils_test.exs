@@ -14,7 +14,7 @@ defmodule Phantom.UtilsTest do
       folder = Path.join([tmp_dir, "parent", "#{round}"])
       watchers = for _ <- 1..2, do: Task.async(fn -> first_mode(folder) end)
 
-      assert Utils.create_private_folder(Path.join(folder, "store.dets")) == :ok
+      assert {:ok, _path} = Utils.create_private_folder(Path.join(folder, "store.dets"))
       assert [mode(folder) | Task.await_many(watchers)] |> Enum.uniq() == [0o700]
     end
 
@@ -31,7 +31,7 @@ defmodule Phantom.UtilsTest do
             for n <- 1..4 do
               Task.async(fn ->
                 path = Path.join(folder, "#{n}.dets")
-                :ok = Utils.create_private_folder(path)
+                {:ok, ^path} = Utils.create_private_folder(path)
                 File.write!(path, "")
                 mode(folder)
               end)
@@ -49,17 +49,16 @@ defmodule Phantom.UtilsTest do
     log =
       capture_log(fn ->
         kept =
-          for round <- 1..200, reduce: 0 do
+          for round <- 1..200, reduce: [] do
             kept ->
               folder = Path.join(tmp_dir, "#{round}")
-              other = Task.async(fn -> create_shared(folder) end)
-              :ok = Utils.create_private_folder(Path.join(folder, "store.dets"))
+              other = Task.async(fn -> create_folder(folder) end)
+              {:ok, _path} = Utils.create_private_folder(Path.join(folder, "store.dets"))
 
               case Task.await(other) do
-                {:ok, inode} ->
-                  assert %{inode: ^inode} = File.stat!(folder)
-                  assert mode(folder) == 0o755
-                  kept + 1
+                {:ok, created} ->
+                  assert Map.take(File.stat!(folder), [:inode, :mode]) == created
+                  [created.mode | kept]
 
                 {:error, :eexist} ->
                   assert mode(folder) == 0o700
@@ -70,20 +69,47 @@ defmodule Phantom.UtilsTest do
         send(self(), {:kept, kept})
       end)
 
-    assert_received {:kept, kept}
-    assert length(String.split(log, "is open to other users (mode 755)")) == kept + 1
+    assert_received {:kept, [_ | _] = kept}
+    shared = Enum.count(kept, &(Bitwise.band(&1, 0o077) != 0))
+    assert length(String.split(log, "is open to other users")) == shared + 1
   end
 
   # Not through a shell, so it's the quicker of the two about as often as not.
-  defp create_shared(folder) do
+  defp create_folder(folder) do
     Process.sleep(Enum.random(0..4))
-    with :ok <- File.mkdir(folder), do: {:ok, File.stat!(folder).inode}
+
+    with :ok <- File.mkdir(folder),
+         do: {:ok, Map.take(File.stat!(folder), [:inode, :mode])}
+  end
+
+  test "creates a private folder for a path with dots in it", %{tmp_dir: tmp_dir} do
+    for {dots, folder} <- [{"a/.", "a"}, {"b/missing/..", "b"}, {"c/./d/../e", "c/e"}] do
+      path = Path.join([tmp_dir, dots, "store.dets"])
+      folder = Path.join(tmp_dir, folder)
+
+      assert {:ok, opened} = Utils.create_private_folder(path)
+      assert opened == Path.join(folder, "store.dets")
+      assert mode(folder) == 0o700
+      assert Utils.create_private_folder(path) |> elem(1) |> File.write("") == :ok
+      assert File.exists?(opened)
+    end
+  end
+
+  test "keeps a path that works, whatever its dots and links lead to", %{tmp_dir: tmp_dir} do
+    File.mkdir_p!(Path.join(tmp_dir, "elsewhere/sub"))
+    File.chmod!(Path.join(tmp_dir, "elsewhere"), 0o700)
+    File.ln_s!(Path.join(tmp_dir, "elsewhere/sub"), Path.join(tmp_dir, "link"))
+    path = Path.join(tmp_dir, "link/../store.dets")
+
+    assert Utils.create_private_folder(path) == {:ok, path}
+    File.write!(path, "")
+    assert File.exists?(Path.join(tmp_dir, "elsewhere/store.dets"))
   end
 
   test "creates a folder with as long a name as a folder can have", %{tmp_dir: tmp_dir} do
     folder = Path.join(tmp_dir, String.duplicate("a", 255))
 
-    assert Utils.create_private_folder(Path.join(folder, "store.dets")) == :ok
+    assert {:ok, _path} = Utils.create_private_folder(Path.join(folder, "store.dets"))
     assert mode(folder) == 0o700
   end
 
@@ -93,7 +119,7 @@ defmodule Phantom.UtilsTest do
       {_, 0} = System.cmd("/bin/chmod", ["+a", rule, tmp_dir])
       folder = Path.join(tmp_dir, "new")
 
-      assert Utils.create_private_folder(Path.join(folder, "store.dets")) == :ok
+      assert {:ok, _path} = Utils.create_private_folder(Path.join(folder, "store.dets"))
       assert {rules, 0} = System.cmd("/bin/ls", ["-lde", folder])
       refute rules =~ "allow"
     end

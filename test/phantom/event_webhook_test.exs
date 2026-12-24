@@ -547,6 +547,14 @@ defmodule Phantom.EventWebhookTest do
       refute capture_log(fn -> start_dets_store(path) end) =~ "open to other users"
     end
 
+    test "creates a private folder for a path with dots in it", context do
+      GenServer.stop(DETSStore)
+      start_dets_store(Path.join(context.tmp_dir, "dots/missing/../webhooks.dets"))
+
+      assert mode(Path.join(context.tmp_dir, "dots")) == 0o700
+      assert mode(Path.join(context.tmp_dir, "dots/webhooks.dets")) == 0o600
+    end
+
     @tag :capture_log
     test "repairs its file in that folder", %{path: path} do
       :ok = DETSStore.put(DurableRouter, %Webhook{id: "sub_kept"})
