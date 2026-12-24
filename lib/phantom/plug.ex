@@ -116,6 +116,39 @@ defmodule Phantom.Plug do
   - `[:phantom, :plug, :request, :disconnect]` with meta: `~w[session router conn]a`
   - `[:phantom, :plug, :request, :terminate]` with meta: `~w[session router conn]a`
   - `[:phantom, :plug, :request, :exception]` with meta: `~w[session router conn stacktrace request exception]a`
+  - `[:phantom, :plug, :request, :rejected]` with meta: `~w[reason status router path origin]a`
+
+  ### Rejected requests
+
+  The last one is emitted for a request that's refused because of where it's from, who sent
+  it or its size, with one of these as its `:reason`:
+
+  | Reason | Status | When |
+  | --- | --- | --- |
+  | `:host_not_allowed` | 403 | Its `Host` isn't in `:hosts` |
+  | `:origin_not_allowed` | 403 | Its `Origin` isn't in `:origins` |
+  | `:request_too_large` | 413 | Its `Content-Length` is over `:max_request_size` |
+  | `:unauthorized` | 401 | `c:Phantom.Router.connect/2` answered `{:unauthorized, _}` |
+  | `:forbidden` | 403 | `c:Phantom.Router.connect/2` answered `{:forbidden, _}` |
+
+  It never has the request itself, a token or a header's value, except for the `:origin` that
+  was refused, which is `nil` for any other reason. An origin is any text that the client sent,
+  so escape it where you show it.
+
+  `:path` is where your router forwards to the plug, such as `"/mcp"`. The rest of a request's
+  path can hold a token, so it isn't there, and `…` stands for each part that isn't in your
+  routes as it is, such as `"/orgs/…/mcp"` for `/orgs/:org/mcp`. It's `nil` when nothing
+  forwards to the plug.
+
+  Phantom has no rate limiter. When yours refuses an MCP request, emit the event from it, so
+  that whatever listens for it, such as the
+  [Runtime Dashboard](runtime_dashboard.md#auth-failures), has those too:
+
+      :telemetry.execute(
+        [:phantom, :plug, :request, :rejected],
+        %{system_time: System.system_time()},
+        %{reason: :rate_limited, status: 429, router: MyApp.MCP.Router, path: "/mcp", origin: nil}
+      )
   """
 
   @behaviour Plug
@@ -135,6 +168,9 @@ defmodule Phantom.Plug do
 
   # Protocol versions that allow JSON-RPC batches. 2025-06-18 removed them.
   @batch_protocols ~w[2024-11-05 2025-03-26]
+
+  # Only called for a request that a Phoenix router forwarded.
+  @compile {:no_warn_undefined, Phoenix.Router}
 
   import Plug.Conn
 
@@ -254,13 +290,12 @@ defmodule Phantom.Plug do
               else: www_authenticate
 
           conn
-          |> put_status(401)
           |> put_resp_header("www-authenticate", www_authenticate)
-          |> request_error(Request.closed("Unauthorized"))
+          |> reject(:unauthorized, 401, Request.closed("Unauthorized"))
 
         {forbidden, message}
         when forbidden in [403, :forbidden] and is_binary(message) ->
-          conn |> put_status(403) |> request_error(Request.closed(message))
+          reject(conn, :forbidden, 403, Request.closed(message))
 
         {not_found, message}
         when not_found in [404, :not_found] and is_binary(message) ->
@@ -323,19 +358,13 @@ defmodule Phantom.Plug do
   defp validate_request(conn, opts) do
     cond do
       not valid_host?(conn.host, opts[:hosts]) ->
-        conn
-        |> put_status(403)
-        |> request_error(Request.closed("Host not allowed"))
+        reject(conn, :host_not_allowed, 403, Request.closed("Host not allowed"))
 
       opts[:validate_origin] && not valid_origin?(get_origin(conn), opts) ->
-        conn
-        |> put_status(403)
-        |> request_error(Request.closed("Origin not allowed"))
+        reject(conn, :origin_not_allowed, 403, Request.closed("Origin not allowed"))
 
       reported_content_length_exceeded?(conn, opts) ->
-        conn
-        |> put_status(413)
-        |> request_error(Request.invalid("Request too large"))
+        reject(conn, :request_too_large, 413, Request.invalid("Request too large"))
 
       conn.method not in ~w[DELETE GET OPTIONS POST] ->
         conn
@@ -488,6 +517,51 @@ defmodule Phantom.Plug do
   end
 
   defp request_error(conn, error), do: json_error(conn, Request.error(error))
+
+  defp reject(conn, reason, status, error) do
+    :telemetry.execute(
+      [:phantom, :plug, :request, :rejected],
+      %{system_time: System.system_time()},
+      %{
+        reason: reason,
+        status: status,
+        router: conn.private.phantom.router,
+        path: mounted_at(conn),
+        origin: refused_origin(conn, reason)
+      }
+    )
+
+    conn |> put_status(status) |> request_error(error)
+  end
+
+  # Copied, as a header refers to the whole request it was read from.
+  defp refused_origin(conn, :origin_not_allowed), do: conn |> get_origin() |> :binary.copy()
+  defp refused_origin(_conn, _reason), do: nil
+
+  # Any part of the path can be a token that the client sent, except for the words of the
+  # routes that forward here.
+  defp mounted_at(%Plug.Conn{script_name: []}), do: nil
+
+  defp mounted_at(conn) do
+    words = conn |> routes() |> Enum.flat_map(&String.split(&1, "/"))
+    Enum.map_join(conn.script_name, &if(&1 in words, do: "/#{&1}", else: "/…"))
+  end
+
+  defp routes(conn), do: plug_route(conn.private) ++ phoenix_route(conn)
+
+  defp plug_route(%{plug_route: {route, _fun}}), do: [route]
+  defp plug_route(_private), do: []
+
+  defp phoenix_route(%Plug.Conn{private: %{phoenix_router: router} = private} = conn) do
+    path = Enum.drop(conn.script_name ++ conn.path_info, length(private[router] || []))
+
+    case Phoenix.Router.route_info(router, conn.method, path, conn.host) do
+      %{route: route} -> [route]
+      :error -> []
+    end
+  end
+
+  defp phoenix_route(_conn), do: []
 
   defp dispatch(%Plug.Conn{halted: true} = conn, _opts), do: conn
 
@@ -1060,9 +1134,7 @@ defmodule Phantom.Plug do
       |> send_resp(204, "")
       |> halt()
     else
-      conn
-      |> put_status(403)
-      |> json_error(Request.error(Request.invalid("Origin not allowed")))
+      reject(conn, :origin_not_allowed, 403, Request.invalid("Origin not allowed"))
     end
   end
 
