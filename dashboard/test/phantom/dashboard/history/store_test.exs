@@ -176,7 +176,7 @@ defmodule Phantom.Dashboard.History.StoreTest do
     do: :ok = store.update_task(name, id, fn _previous -> task(id, sent_at) end)
 
   defp task(id, sent_at),
-    do: %{id: id, status: :working, sent_at: sent_at, changed_at: sent_at}
+    do: %{id: id, status: :working, sent_at: sent_at, states: [{sent_at, :working}]}
 
   test "keeps one record for each task, the last sent first", %{store: store, name: name} = ctx do
     assert store.tasks(name) == []

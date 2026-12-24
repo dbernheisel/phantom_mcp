@@ -270,6 +270,7 @@ has the state before.
 
 - **Stuck** is a task that's still working, with no change for 10 minutes. Phantom has no such
   state: the page works it out. **Last asked about** says whether its client is still polling.
+  When nodes sent different states, or a client polled for hours, it can show some minutes late.
 - A client that cancels a task is told the new state only when it asks again, so until then the
   page has the old one.
 - **Tool** and **Started** are missing for a task that started before the history did.
@@ -479,7 +480,8 @@ arguments are, so protect the history as you do your logs. The docs of
 `Phantom.Dashboard.History` list all it stores.
 
 A client can poll a task every few seconds, so those requests aren't entries. The history
-has one record for each task instead, with the state that was last sent.
+has one record for each task instead, with the last 30 states that were sent and when. Of
+many polls that were told the same, it keeps only some.
 
 Past `:max_entries`, 1,000 by default, each new entry drops the oldest one, in
 memory and in the file. As many tasks and as many elicitations are kept beside the

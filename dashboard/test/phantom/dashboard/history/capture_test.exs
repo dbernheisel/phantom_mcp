@@ -633,8 +633,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
                name: "start_task",
                started_at: at,
                sent_at: at,
-               changed_at: at,
-               other_sent_at: nil
+               states: [{at, :working}]
              }
 
       assert_in_delta at, System.system_time(:microsecond), 5_000_000
@@ -643,25 +642,25 @@ defmodule Phantom.Dashboard.History.CaptureTest do
     test "has what a client that polls it was last told, without an entry for each poll",
          %{id: id} do
       modern("start #{id}", "tools/call", tool("start_task"))
-      %{changed_at: started_at} = task("task-1")
+      assert_receive {:conn, _conn}, @wait
+      %{started_at: started_at} = task("task-1")
       for n <- 1..3, do: poll("#{n} #{id}", "task-1")
 
-      assert [%{status: :working, name: "start_task", changed_at: ^started_at} = task] =
-               History.tasks()
-
+      assert [%{status: :working, name: "start_task"} = task] = History.tasks()
+      assert length(task.states) == 4
+      assert List.last(task.states) == {started_at, :working}
       assert task.asked_at == task.sent_at
       assert task.asked_at > started_at
       assert [%{method: "tools/call"}] = History.list()
     end
 
-    test "has when its state changed", %{id: id} do
+    test "has when each state was sent", %{id: id} do
       :ok = History.record_task(%{id: "completed-1", status: :working, sent_at: 1})
       :ok = History.record_task(%{id: "completed-1", status: :working, sent_at: 2})
       poll(id, "completed-1")
 
-      assert [%{status: :completed, sent_at: at, changed_at: at, asked_at: at, other_sent_at: 2}] =
-               History.tasks()
-
+      assert [%{status: :completed, sent_at: at, asked_at: at} = task] = History.tasks()
+      assert task.states == [{at, :completed}, {2, :working}, {1, :working}]
       refute stored() =~ "task_s3cret"
     end
 
@@ -671,30 +670,19 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       start = %{id: "t1", status: :working, sent_at: 10, name: "start_task", started_at: 10}
       for sent <- [poll, start], do: :ok = History.record_task(sent)
 
-      task =
-        Map.merge(poll, %{changed_at: 20, other_sent_at: 10, name: "start_task", started_at: 10})
+      task = Map.merge(start, poll)
+      assert History.tasks() == [Map.put(task, :states, [{20, :completed}, {10, :working}])]
 
-      assert History.tasks() == [task]
-
-      # An even older one changes nothing.
-      :ok = History.record_task(%{id: "t1", status: :input_required, sent_at: 5, asked_at: 5})
-      assert History.tasks() == [task]
+      :ok = History.record_task(%{id: "t1", status: :input_required, sent_at: 15, asked_at: 15})
+      states = [{20, :completed}, {15, :input_required}, {10, :working}]
+      assert History.tasks() == [Map.put(task, :states, states)]
     end
 
-    test "has had its state since the earliest time it was sent, whichever is recorded first" do
-      :ok = History.record_task(%{id: "t1", status: :working, sent_at: 20})
+    test "has when a client last asked, when that's recorded after a state that was pushed" do
+      :ok = History.record_task(%{id: "t1", status: :completed, sent_at: 20})
       :ok = History.record_task(%{id: "t1", status: :working, sent_at: 10, asked_at: 10})
-      assert [%{sent_at: 20, changed_at: 10, other_sent_at: nil, asked_at: 10}] = History.tasks()
-
-      # It had another state in between, so it changed after that.
-      :ok = History.record_task(%{id: "t1", status: :input_required, sent_at: 15})
-
-      assert [%{status: :working, sent_at: 20, changed_at: 20, other_sent_at: 15}] =
-               History.tasks()
-
-      # From before that other state, which says nothing about this one.
-      :ok = History.record_task(%{id: "t1", status: :working, sent_at: 12, asked_at: 12})
-      assert [%{sent_at: 20, changed_at: 20, other_sent_at: 15, asked_at: 12}] = History.tasks()
+      :ok = History.record_task(%{id: "t1", status: :working, sent_at: 5, asked_at: 5})
+      assert [%{status: :completed, sent_at: 20, asked_at: 10}] = History.tasks()
     end
 
     test "has a state that was pushed, which no client asked for" do

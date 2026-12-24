@@ -10,6 +10,7 @@ defmodule Phantom.Dashboard.TaskReader do
 
   alias Phantom.Dashboard.History
   alias Phantom.Dashboard.History.Capture
+  alias Phantom.Dashboard.History.TaskStates
   alias Phantom.Dashboard.HistoryReader
 
   # In the order the page has them, the ones that need someone first.
@@ -58,28 +59,16 @@ defmodule Phantom.Dashboard.TaskReader do
 
   # What each node sent of one task.
   defp merge(sent) do
-    last = Enum.max_by(sent, & &1.sent_at)
+    [{_sent_at, status} | _] = states = sent |> Enum.map(& &1.states) |> TaskStates.merge()
 
     %{
-      id: last.id,
-      status: last.status,
+      id: hd(sent).id,
+      status: status,
       name: Enum.find_value(sent, & &1.name),
       started_at: sent |> times(:started_at) |> Enum.min(fn -> nil end),
       asked_at: sent |> times(:asked_at) |> Enum.max(fn -> nil end),
-      changed_at: changed_at(last.status, sent)
+      changed_at: TaskStates.since(states)
     }
-  end
-
-  # A node doesn't know that another one sent a different state since.
-  defp changed_at(status, sent) do
-    {same, others} = Enum.split_with(sent, &(&1.status == status))
-    before = times(same, :other_sent_at) ++ times(others, :sent_at)
-    other_sent_at = Enum.max(before, fn -> 0 end)
-
-    same
-    |> times(:changed_at)
-    |> Enum.filter(&(&1 >= other_sent_at))
-    |> Enum.min(fn -> other_sent_at end)
   end
 
   defp times(sent, key), do: for(%{^key => at} when at != nil <- sent, do: at)
@@ -111,7 +100,7 @@ defmodule Phantom.Dashboard.TaskReader do
 
   defp oldest_at(tasks, questions) do
     tasks
-    |> Enum.map(&(&1.started_at || &1.changed_at))
+    |> Enum.map(fn %{states: states} -> states |> List.last() |> elem(0) end)
     |> Enum.concat(Enum.map(questions, & &1.requested_at))
     |> Enum.min(fn -> nil end)
   end
@@ -121,11 +110,8 @@ defmodule Phantom.Dashboard.TaskReader do
       # In place of the whole ID, which gives access to the task.
       key: :crypto.hash(:sha256, task.id),
       id: start_of_id(task.id),
-      status: task.status,
+      states: task.states,
       name: cut(task[:name]),
-      sent_at: task.sent_at,
-      changed_at: task.changed_at,
-      other_sent_at: task.other_sent_at,
       started_at: task[:started_at],
       asked_at: task[:asked_at]
     }

@@ -104,6 +104,7 @@ defmodule Phantom.Dashboard.History do
   alias Phantom.Dashboard.History.ETSStore
   alias Phantom.Dashboard.History.Store
   alias Phantom.Dashboard.History.Table
+  alias Phantom.Dashboard.History.TaskStates
 
   @doc false
   def child_spec(config) do
@@ -218,38 +219,17 @@ defmodule Phantom.Dashboard.History do
   def record_task(%{id: id, status: _status, sent_at: _at} = sent),
     do: store().update_task(__MODULE__, id, &sent_again(&1, sent))
 
-  defp sent_again(nil, sent),
-    do: Map.merge(%{changed_at: sent.sent_at, other_sent_at: nil}, sent)
+  defp sent_again(nil, sent), do: Map.put(sent, :states, [{sent.sent_at, sent.status}])
 
   # The process that sends a state times it, and records it later, so one can come after a
   # newer one.
-  defp sent_again(%{sent_at: last} = task, %{sent_at: at} = sent) when at < last do
-    sent
-    |> Map.merge(task)
-    |> Map.merge(sent_before(task, sent))
-    |> Map.merge(last_asked(task, sent))
-  end
-
-  defp sent_again(%{status: status} = task, %{status: status} = sent), do: Map.merge(task, sent)
-
   defp sent_again(task, sent) do
-    task
-    |> Map.merge(%{changed_at: sent.sent_at, other_sent_at: task.sent_at})
-    |> Map.merge(sent)
-  end
+    {older, newer} = if sent.sent_at < task.sent_at, do: {sent, task}, else: {task, sent}
 
-  defp sent_before(%{status: status} = task, %{status: status, sent_at: at}) do
-    if task.other_sent_at == nil or at > task.other_sent_at,
-      do: %{changed_at: min(at, task.changed_at)},
-      else: %{}
-  end
-
-  # Its status was sent again after this one, at the latest when it was sent last.
-  defp sent_before(task, %{sent_at: at}) do
-    %{
-      other_sent_at: max(at, task.other_sent_at || at),
-      changed_at: if(at < task.changed_at, do: task.changed_at, else: task.sent_at)
-    }
+    older
+    |> Map.merge(newer)
+    |> Map.merge(last_asked(task, sent))
+    |> Map.put(:states, TaskStates.add(task.states, {sent.sent_at, sent.status}))
   end
 
   defp last_asked(%{asked_at: one}, %{asked_at: other}), do: %{asked_at: max(one, other)}
@@ -260,8 +240,8 @@ defmodule Phantom.Dashboard.History do
   has the state that it last sent to a client from this node:
 
     * `:id` and `:status`, and `:sent_at`, when it was sent.
-    * `:changed_at` - when that status was first sent, and `:other_sent_at` - when another
-      one last was, or `nil`.
+    * `:states` - each state that was sent, as `{sent_at, status}`, the last first. Of many
+      polls that were told the same, only some are kept.
     * `:name` and `:started_at` - the tool that answered with the task, and when.
     * `:asked_at` - when a client last asked for it, with `tasks/get`.
 

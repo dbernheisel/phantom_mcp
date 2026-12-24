@@ -353,6 +353,15 @@ defmodule Phantom.Dashboard.TasksTest do
     end
   end
 
+  # Working again for 11 minutes, whichever is recorded last.
+  test "a task is stuck since it went back to working, also when that's recorded late" do
+    start_task("late-state", minutes(25))
+    for ago <- [11, 1], do: poll_task("late-state", :working, minutes(ago))
+    poll_task("late-state", :input_required, minutes(13))
+
+    assert tasks(open()) == ["late-sta… export_report Stuck 25 min ago 11 min ago 1 min ago"]
+  end
+
   describe "on several nodes" do
     setup do
       {peer, other} = Peer.start(:dashboard_tasks)
@@ -401,6 +410,15 @@ defmodule Phantom.Dashboard.TasksTest do
       assert [question] = waiting(view)
       assert question =~ " there Request 12 "
       refute has_element?(view, "#tasks", "Another node may have sent")
+    end
+
+    test "say together when a task went back to working", %{other: other} do
+      start_dashboard(other)
+      start_task("back-to-work", minutes(25))
+      send_from(other, "back-to-work", :input_required, minutes(12))
+      poll_task("back-to-work", :working, minutes(1))
+
+      assert tasks(open()) == ["back-to-… export_report Working 25 min ago 1 min ago 1 min ago"]
     end
 
     test "says that another may know more, with one picked", %{other: other} do
