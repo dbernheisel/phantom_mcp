@@ -141,6 +141,7 @@ defmodule Phantom.Plug do
   alias Phantom.Cache
   alias Phantom.Request
   alias Phantom.Session
+  alias Phantom.Telemetry
 
   @type opts :: [
           router: module(),
@@ -221,6 +222,7 @@ defmodule Phantom.Plug do
         tracked: true,
         transport_pid: conn.owner,
         pid: self(),
+        protocol_version: mcp_header(conn, "mcp-protocol-version"),
         router: router,
         endpoint: conn.private[:phoenix_endpoint]
       )
@@ -927,7 +929,8 @@ defmodule Phantom.Plug do
       state.conn.private.phantom.session
       |> hydrate_from_meta(request)
 
-    put_in(state.session, session)
+    # Earlier calls of a batch may still be running.
+    put_in(state.session, %{session | requests: state.session.requests})
   end
 
   defp put_request_log_level(state, %Request{} = request) do
@@ -1014,7 +1017,7 @@ defmodule Phantom.Plug do
     result = Request.normalize_result(result, request, session)
     request = Request.result(request, "message", result)
     state = put_in(state.session, session)
-    state = state.stream_fun.(state, request.id, request.type, request.response)
+    state = Session.write_response(state, request, request.response)
     release_in_flight(state.session.id, request)
     {state, exceptions}
   end
@@ -1022,21 +1025,21 @@ defmodule Phantom.Plug do
   defp handle_dispatch_result({:error, error, %Session{} = session}, state, request, exceptions) do
     error = Request.error(request.id, error)
     state = put_in(state.session, session)
-    state = state.stream_fun.(state, error[:id], "message", error)
+    state = Session.write_response(state, request, error)
     release_in_flight(state.session.id, request)
     {state, exceptions}
   end
 
   defp handle_dispatch_result({:error, error}, state, request, exceptions) do
     error = Request.error(request.id, error)
-    state = state.stream_fun.(state, error[:id], "message", error)
+    state = Session.write_response(state, request, error)
     release_in_flight(state.session.id, request)
     {state, exceptions}
   end
 
   defp handle_dispatch_result(_response, state, request, exceptions) do
     error = Request.error(request.id, Request.internal_error())
-    state = state.stream_fun.(state, error[:id], "message", error)
+    state = Session.write_response(state, request, error)
     release_in_flight(state.session.id, request)
     {state, exceptions}
   end
@@ -1122,12 +1125,14 @@ defmodule Phantom.Plug do
   defp stream_fun(%{conn: %{halted: false, state: :unset} = conn} = state, id, event, payload) do
     case payload do
       %{error: %{code: code}} when is_map_key(@error_http_statuses, code) ->
+        json = JSON.encode!(payload)
+
         conn =
           conn
           |> put_resp_content_type("application/json")
-          |> send_resp(Map.fetch!(@error_http_statuses, code), JSON.encode!(payload))
+          |> send_resp(Map.fetch!(@error_http_statuses, code), json)
 
-        put_in(state.conn, conn)
+        Telemetry.finish(put_in(state.conn, conn), byte_size(json))
 
       _ ->
         stream_fun(put_in(state.conn, send_chunked(conn, 200)), id, event, payload)
@@ -1135,6 +1140,11 @@ defmodule Phantom.Plug do
   end
 
   defp stream_fun(%{conn: %{state: :sent}} = state, _id, _event, _payload), do: state
+
+  defp stream_fun(%{conn: %{halted: false}} = state, id, event, %{} = payload) do
+    json = JSON.encode!(payload)
+    state |> stream_fun(id, event, json) |> Telemetry.finish(byte_size(json))
+  end
 
   defp stream_fun(%{conn: %{halted: false} = conn} = state, _id, event, payload) do
     conn = send_sse_event(conn, event, payload)
@@ -1240,10 +1250,6 @@ defmodule Phantom.Plug do
         disconnect(conn)
         exit({:shutdown, {:stream_closed, reason}})
     end
-  end
-
-  defp send_sse_event(conn, event_type, %{} = data) do
-    send_sse_event(conn, event_type, JSON.encode!(data))
   end
 
   defp send_sse_event(conn, event_type, data) when is_binary(data) do
@@ -1419,8 +1425,13 @@ defmodule Phantom.Plug do
 
   defp inherit_session_meta(%Session{} = session) do
     case Phantom.SessionMeta.get(session.id) do
-      %{client_capabilities: caps, client_info: info} ->
-        %{session | client_capabilities: caps, client_info: info || session.client_info}
+      %{client_capabilities: caps, client_info: info} = meta ->
+        %{
+          session
+          | client_capabilities: caps,
+            client_info: info || session.client_info,
+            protocol_version: meta[:protocol_version] || session.protocol_version
+        }
 
       nil ->
         session

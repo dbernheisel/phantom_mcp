@@ -1,6 +1,6 @@
 defmodule Phantom.Request do
   @moduledoc "Standard requests and responses for the MCP protocol"
-  defstruct [:id, :type, :method, :params, :response, :error, :spec, :router, meta: %{}]
+  defstruct [:id, :type, :method, :params, :response, :error, :spec, :router, :call, meta: %{}]
 
   @opaque t :: %__MODULE__{
             id: String.t(),
@@ -11,6 +11,7 @@ defmodule Phantom.Request do
             error: map() | nil,
             spec: Phantom.ResourceTemplate.t() | Phantom.Tool.t() | Phantom.Prompt.t(),
             router: module() | nil,
+            call: map() | nil,
             meta: map()
           }
 
@@ -241,9 +242,11 @@ defmodule Phantom.Request do
   end
 
   @doc false
-  # The router says which arguments to redact when the request is inspected.
+  # The router says which arguments to redact when the request is inspected, and
+  # `:call` is what `Phantom.Telemetry` keeps to say how the request went.
   def build(raw_request, router) do
-    with {:ok, request} <- build(raw_request), do: {:ok, %{request | router: router}}
+    with {:ok, request} <- build(raw_request),
+         do: {:ok, %{request | router: router, call: Phantom.Telemetry.start_call(request)}}
   end
 
   @doc false

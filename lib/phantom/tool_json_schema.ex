@@ -533,11 +533,16 @@ defmodule Phantom.Tool.JSONSchema do
   # where it failed is kept.
   def reraise(kind, reason, stacktrace, schema_or_field) do
     if redacts?(schema_or_field) do
-      reason = redact_reason(kind, reason, stacktrace)
-      :erlang.raise(kind, reason, Plug.Crypto.prune_args_from_stacktrace(stacktrace))
+      {reason, stacktrace} = redact_failure(kind, reason, stacktrace)
+      :erlang.raise(kind, reason, stacktrace)
     else
       :erlang.raise(kind, reason, stacktrace)
     end
+  end
+
+  @doc false
+  def redact_failure(kind, reason, stacktrace) do
+    {redact_reason(kind, reason, stacktrace), Plug.Crypto.prune_args_from_stacktrace(stacktrace)}
   end
 
   defp redacts?(nil), do: false

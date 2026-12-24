@@ -36,8 +36,15 @@ defmodule Phantom.Router do
   Telemetry is provided with these events:
 
   - `[:phantom, :dispatch, :start]` with meta: `~w[method params request session trace_context]a`
-  - `[:phantom, :dispatch, :stop]` with meta: `~w[method params request result session trace_context]a`
-  - `[:phantom, :dispatch, :exception]` with meta: `~w[method kind reason stacktrace params request session]a`
+  - `[:phantom, :dispatch, :stop]`, when the request is answered. See
+    [below](#module-the-end-of-a-request).
+  - `[:phantom, :dispatch, :exception]`, when its handler raises, throws or exits,
+    or its response can't be encoded as JSON, with the same meta and:
+    `~w[kind reason stacktrace request session]a`
+  - `[:phantom, :task, :sent]`, when a task's state is pushed to a client that
+    subscribed to it, with meta: `~w[task_id status session_id trace_id trace_origin]a`
+  - `[:phantom, :elicitation, :requested]` and
+    `[:phantom, :elicitation, :resolved]`. See [below](#module-elicitations).
 
   The `:trace_context` value is a map of the W3C `traceparent`,
   `tracestate`, and `baggage` the client provided in the request's `_meta`.
@@ -47,6 +54,88 @@ defmodule Phantom.Router do
   `[:phantom, :dispatch, :exception]`, a tool with such fields has a `reason`
   without its message and a `stacktrace` without arguments. `request.params`
   keeps the real values, and shows them masked when inspected.
+
+  ### The end of a request
+
+  Each request ends in one `[:phantom, :dispatch, :stop]` or
+  `[:phantom, :dispatch, :exception]`, with the same `:telemetry_span_context` as
+  its `[:phantom, :dispatch, :start]`. A request stops once its response is written,
+  whether the handler returned it or sent it later with
+  `Phantom.Session.respond/2`. A request that has no response, such as a
+  notification, stops once it's dispatched. The `duration` is from when Phantom read
+  the request.
+
+  Only a tool or prompt whose handler raises when its request has already stopped
+  has both events: after it answered, or when it was called without a request ID.
+
+  Both events have this meta:
+
+  - `:method` and `:name` — the tool, prompt or resource template, or `nil` for
+    other methods.
+  - `:params` — as in `[:phantom, :dispatch, :start]`, but without `_meta`, and
+    with a `requestState`, the client's answers to elicitations and a webhook's
+    secret masked, and only the host of its URL. When a tool or prompt raises,
+    they're the arguments it was given, and for other methods they're the ones of
+    `[:phantom, :dispatch, :start]`.
+  - `:outcome` — `:ok`, `:tool_error` for a result with `isError`,
+    `:jsonrpc_error`, `:input_required` when the client must answer an elicitation
+    first, or `:cancelled` when the call was cancelled or the client was gone before
+    its response, which is also how a `subscriptions/listen` ends. It's `:exception` in
+    `[:phantom, :dispatch, :exception]`.
+  - `:error_code` — the code of a JSON-RPC error, or `nil`.
+  - `:request_id`, `:session_id` and `:protocol_version`. Under MCP `2026-07-28`
+    each request has a session of its own, so group those by `:trace_id`.
+  - `:client_info` — `%{name: name, version: version}` of the client's application,
+    as it reports itself, which nothing verifies, or `nil` when it gave no name.
+  - `:response_size` — the bytes of the JSON-RPC response, without what frames it
+    in a stream, or `nil` in `[:phantom, :dispatch, :exception]` and when there's
+    no response.
+  - `:task` — `%{id: id, status: status}` when a tool answered with a
+    `Phantom.Tasks`, and for `tasks/get`, `tasks/update` and `tasks/cancel`, or
+    `nil`. For the last two it's the status before the request changed it. A
+    task's ID acts as a bearer token, so protect the events you store.
+  - `:trace_id`, `:span_id`, `:parent_span_id` and `:trace_origin` — see below.
+
+  In `[:phantom, :dispatch, :stop]`, a resource is recorded as its template, such as
+  `myapp://orders/{id}`, in both `:name` and the `"uri"` of `:params`, because the
+  parameters in a URI can't be declared with `redact: true`. For a URI that matches
+  no template, only the scheme is kept, such as `myapp://`. The other two events
+  have the URI itself in `:params`.
+
+  The `:trace_origin` says where the trace ID comes from:
+
+  - `:client` — the `traceparent` in the request's `_meta`, whose span is the
+    `:parent_span_id`.
+  - `:opentelemetry` — the span that was current when the request arrived, if
+    your application uses OpenTelemetry and the client sent no `traceparent`.
+  - `:generated` — Phantom made it, so your tracing tool doesn't know it.
+
+  The `:span_id` is the current OpenTelemetry span's when that span is part of the
+  trace, or else a new one.
+
+  ### Elicitations
+
+  These events cover an elicitation that a handler waits for, with
+  `Phantom.Session.elicit/3`. One that runs the handler again instead, under MCP
+  `2026-07-28`, is only a request that stops with the outcome `:input_required`.
+
+  `[:phantom, :elicitation, :requested]` has this meta:
+
+  - `:elicitation_id`
+  - `:mode` — `:form` or `:url`
+  - `:message`
+  - `:fields` — the `:name` and `:type` of each field in a form
+  - `:url_host` — only the host, since a URL can hold a token
+  - `:timeout_ms` and `:expires_at` — when the handler stops waiting
+  - `:call` — the `:request_id` and `:name` of the call that asked
+  - `:session_id`, `:client_info`, `:protocol_version`, `:trace_id` and
+    `:trace_origin`, as above
+
+  `[:phantom, :elicitation, :resolved]` has the measurement `duration` and the
+  meta `:elicitation_id` and `:outcome`, which is `:accepted`, `:declined`,
+  `:cancelled`, `:timeout` or `:error`. The client's answer is in neither event.
+  It isn't emitted when the call is cancelled or the node stops, so treat an
+  elicitation past its `:expires_at` as over.
   """
 
   import Plug.Router.Utils, only: [build_path_match: 1]
@@ -60,6 +149,7 @@ defmodule Phantom.Router do
   alias Phantom.Session
   alias Phantom.Skill
   alias Phantom.Tasks
+  alias Phantom.Telemetry
   alias Phantom.Tool
   alias Phantom.Tool.JSONSchema
 
@@ -550,20 +640,11 @@ defmodule Phantom.Router do
       end
 
       @doc false
-      def dispatch_method([method, params, request, session] = args) do
-        :telemetry.span(
-          [:phantom, :dispatch],
-          %{
-            method: method,
-            params: Phantom.Request.redact_params(method, params, __MODULE__),
-            request: request,
-            session: session,
-            trace_context: Phantom.Request.trace_context(request)
-          },
-          fn ->
-            result = apply(__MODULE__, :dispatch_method, args)
-            {result, %{}, %{result: result}}
-          end
+      def dispatch_method([method, params, request, session]) do
+        Phantom.Telemetry.dispatch(
+          __MODULE__,
+          [method, params, request, session],
+          &dispatch_method(method, params, &1, session)
         )
       end
 
@@ -619,7 +700,7 @@ defmodule Phantom.Router do
                |> Phantom.Router.skill_capability(__MODULE__, session),
              serverInfo: server_info,
              instructions: instructions
-           }, session}
+           }, %{session | protocol_version: protocol_version}}
         end
       end
 
@@ -1888,6 +1969,23 @@ defmodule Phantom.Router do
 
   def resolve_resource(_router, _session, _uri), do: :error
 
+  @doc false
+  # The template a URI matches, found without `Plug.Router`'s dispatch, which
+  # emits telemetry as if the resource was read.
+  def match_resource(router, session, %URI{scheme: scheme} = uri) do
+    if resource_router = get_resource_router(router, session, scheme) do
+      fake_conn = %Plug.Conn{
+        method: "GET",
+        path_info: Phantom.ResourceTemplate.path_info(uri)
+      }
+
+      resource_router.match(fake_conn, []).assigns[:resource_template]
+    end
+  rescue
+    # The path isn't validly encoded.
+    _ -> nil
+  end
+
   defp normalize_authorized_resources(_resources, nil), do: []
 
   defp normalize_authorized_resources(resources, allowed) when is_list(allowed) do
@@ -2356,28 +2454,39 @@ defmodule Phantom.Router do
         # result to the transport process that owns the current request.
         Process.put(:phantom_adopter, parent_pid)
         Process.put(:phantom_tool_request_id, request_id)
+        Process.put(:phantom_tool_call, request.call)
 
         try do
           call_handler(kind, spec, params, task_session)
         rescue
           exception ->
-            :telemetry.execute([:phantom, :dispatch, :exception], %{}, %{
-              kind: :error,
-              reason: exception,
-              stacktrace: __STACKTRACE__,
-              method: telemetry_method(kind),
-              params: redact_handler_params(spec, params, request),
-              request: request,
-              session: task_session
-            })
-
+            handler_raised(:error, exception, __STACKTRACE__, params, task_session)
             respond_error_to_caller(Request.internal_error(Exception.message(exception)))
+        catch
+          kind, reason ->
+            handler_raised(kind, reason, __STACKTRACE__, params, task_session)
+            :erlang.raise(kind, reason, __STACKTRACE__)
         end
       end)
 
     send(parent_pid, {:phantom_worker_started, request_id, worker})
 
     {:noreply, session}
+  end
+
+  # The request that ends is the one the handler now answers, which is a
+  # follow-up call's once an elicitation has resumed.
+  defp handler_raised(kind, reason, stacktrace, params, %{request: request} = session) do
+    request_id = Process.get(:phantom_tool_request_id)
+    answered = %{request | id: request_id, call: Process.get(:phantom_tool_call)}
+
+    Telemetry.exception(answered, session, kind, reason, stacktrace, %{
+      params: redact_handler_params(request.spec, params, request),
+      request: request,
+      session: session
+    })
+
+    send(Process.get(:phantom_adopter), {:phantom_ended, request_id})
   end
 
   # An elicitation's answer is masked before it's merged in, as in the request:
@@ -2400,9 +2509,6 @@ defmodule Phantom.Router do
 
   defp input_schema(%Tool{input_schema: schema}), do: schema
   defp input_schema(%Prompt{}), do: nil
-
-  defp telemetry_method(:tool), do: "tools/call"
-  defp telemetry_method(:prompt), do: "prompts/get"
 
   # Stateless handlers serialize the supplied state into `requestState` and exit.
   # A retry decrypts that state and re-enters the handler. Legacy transports keep
@@ -2648,6 +2754,8 @@ defmodule Phantom.Router do
 
     spawn(fn ->
       monitor = Process.monitor(pid)
+      # On its own, as a node with an older version ignores it.
+      send(pid, {:phantom_resume_call, ref, request.call})
       send(pid, {:phantom_resume, ref, response, next})
 
       receive do
@@ -2734,6 +2842,7 @@ defmodule Phantom.Router do
          :ok <- validate_tasks_supported(session),
          {:ok, task_id} <- fetch_task_id(params),
          {:ok, task} <- fetch_task(router, task_id, session) do
+      session = Telemetry.put_task(session, task)
       run_task_method(method, router, task, params, session)
     else
       {:error, error} -> {:error, error, session}

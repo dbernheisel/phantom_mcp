@@ -119,6 +119,14 @@ defmodule Phantom.Tasks do
   def to_create_result(%__MODULE__{} = task),
     do: task |> revalidate() |> base_json() |> Map.put(:resultType, "task")
 
+  @doc false
+  # The task that a tool's result starts, or `nil` for any other result.
+  def created(%{resultType: "task", taskId: id, status: status})
+      when is_map_key(@status_strings, status),
+      do: %{id: id, status: Map.fetch!(@status_strings, status)}
+
+  def created(_result), do: nil
+
   defp revalidate(task), do: task |> Map.from_struct() |> new()
 
   defp base_json(task) do

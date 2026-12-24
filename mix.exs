@@ -58,6 +58,7 @@ defmodule Phantom.MixProject do
       {:group, "~> 0.3.2"},
       {:req, "~> 0.5", optional: true},
       {:ecto, "~> 3.12", optional: true},
+      {:opentelemetry_api, "~> 1.4", optional: true},
       ## Test
       {:phoenix_live_view, "~> 1.0", only: [:dev, :test, :stdio]},
       {:ex_doc, "~> 0.31", only: :dev, warn_if_outdated: true, runtime: false},

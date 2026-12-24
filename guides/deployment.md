@@ -202,5 +202,33 @@ For other tracers, the pattern is the same: attach to
 `:traceparent`, `:tracestate`, and `:baggage` keys (only the ones present in
 the request are included).
 
+### Durations and outcomes
+
+Attach to `[:phantom, :dispatch, :stop]`, which Phantom emits once it has sent a
+response, and to `[:phantom, :dispatch, :exception]`, which it emits instead when
+a handler raises:
+
+```elixir
+:telemetry.attach_many(
+  "mcp-calls",
+  [[:phantom, :dispatch, :stop], [:phantom, :dispatch, :exception]],
+  &MyApp.Telemetry.handle_call/4,
+  nil
+)
+
+def handle_call(_event, %{duration: duration}, meta, _config) do
+  ms = System.convert_time_unit(duration, :native, :millisecond)
+  Logger.info("#{meta.method} #{meta.name} #{meta.outcome} in #{ms}ms trace_id=#{meta.trace_id}")
+end
+```
+
+Both events have a `trace_id` and a `span_id`. The trace ID is the client's when it
+sent a `traceparent`, or the current OpenTelemetry span's when your application
+uses OpenTelemetry. Otherwise Phantom generates one, which your tracing tool won't
+know; `trace_origin` tells them apart. Handlers run in the request's process, so
+hand slow work to another one.
+
+See `m:Phantom.Router#module-the-end-of-a-request` for everything they hold.
+
 For every telemetry event, see `m:Phantom.Plug#module-telemetry` and
 `m:Phantom.Router#module-telemetry`.

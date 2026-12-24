@@ -3,7 +3,7 @@ defmodule Phantom.Router.CallTool do
   # Calls a router's tool in the calling process, which stands in for the
   # session the tool would answer, like `Phantom.Test.call_tool/4` does.
 
-  alias Phantom.{Cache, Request, Session}
+  alias Phantom.{Cache, Request, Session, Telemetry}
 
   # Casts a tool may send its session (see `Phantom.Session.handle_cast/2`).
   @session_casts [:finish, :ping, :tools_updated, :prompts_updated, :resources_updated]
@@ -37,6 +37,7 @@ defmodule Phantom.Router.CallTool do
       router: router
     }
 
+    request = %{request | call: Telemetry.start_call(request)}
     session = %{session | pid: self(), request: request}
     timeout = Keyword.get(opts, :timeout, :timer.seconds(60))
 
@@ -48,11 +49,16 @@ defmodule Phantom.Router.CallTool do
         {:error, error, _session} -> {:error, error}
         {:error, error} -> {:error, error}
       end
+      |> tap(&Telemetry.answered(request, session, payload(&1)))
       |> fetch_task(router, session)
     after
       drain(request.id)
     end
   end
+
+  defp payload({:ok, result}), do: %{result: result}
+  defp payload({:error, :timeout}), do: :cancelled
+  defp payload({:error, error}), do: %{error: error}
 
   # A stateless request that declares the Tasks extension, so a tool may
   # answer with a `Phantom.Tasks`.
