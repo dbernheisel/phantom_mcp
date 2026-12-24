@@ -204,6 +204,20 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
     assert :dets.info(name, :size) == 1
   end
 
+  test "saves what is added to a task without its state being sent again", ctx do
+    %{name: name} = ctx
+    start_store(ctx)
+    task = %{id: "t1", sent_at: 2}
+    :ok = DETSStore.update_task(name, "t1", fn nil -> task end)
+    save(name)
+    :ok = DETSStore.update_task(name, "t1", &Map.put(&1, :name, "start_task"))
+    save(name)
+
+    :ok = stop_supervised(DETSStore)
+    start_store(ctx)
+    assert DETSStore.tasks(name) == [Map.put(task, :name, "start_task")]
+  end
+
   test "saves an elicitation that was asked again since the last save", %{name: name} = ctx do
     start_store(ctx)
 

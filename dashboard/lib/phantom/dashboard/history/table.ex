@@ -134,7 +134,7 @@ defmodule Phantom.Dashboard.History.Table do
     key = {:task, id}
 
     case :ets.lookup(name, key) do
-      [{^key, _sent_at, previous}] ->
+      [{^key, _version, previous}] ->
         insert_task(name, key, fun.(previous))
 
       [] ->
@@ -144,8 +144,9 @@ defmodule Phantom.Dashboard.History.Table do
     end
   end
 
+  # What's added to a task without its state being sent again is a new version too.
   defp insert_task(name, key, %{sent_at: at} = task) when is_integer(at) do
-    :ets.insert(name, {key, at, task})
+    :ets.insert(name, {key, {at, :erlang.phash2(task)}, task})
     :ok
   end
 
@@ -160,13 +161,13 @@ defmodule Phantom.Dashboard.History.Table do
     |> :ets.select([{{{:task, :"$1"}, :"$2", :_}, [], [{{:"$2", :"$1"}}]}])
     |> Enum.sort(:desc)
     |> Enum.drop(keep)
-    |> Enum.each(fn {_sent_at, id} -> :ets.delete(name, {:task, id}) end)
+    |> Enum.each(fn {_version, id} -> :ets.delete(name, {:task, id}) end)
   end
 
   @doc """
   Each row's key, with what tells its versions apart: when an elicitation was asked,
   as the same question can be asked again, and its outcome, or when a task's state was
-  last sent. An entry has one version.
+  last sent, and a hash of the task. An entry has one version.
   """
   def versions(name) do
     name

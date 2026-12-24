@@ -211,14 +211,24 @@ defmodule Phantom.Dashboard.History do
         sent_at: System.system_time(:microsecond)
       })
 
-  Any other key is kept too, until it's given again. Past the bound, the task that was
-  sent longest ago is dropped.
+  Any other key is kept too, until it's given again. One that was sent before what's
+  already recorded only adds what that doesn't have. Past the bound, the task that was sent
+  longest ago is dropped.
   """
   def record_task(%{id: id, status: _status, sent_at: _at} = sent),
     do: store().update_task(__MODULE__, id, &sent_again(&1, sent))
 
   defp sent_again(nil, sent),
     do: Map.merge(%{changed_at: sent.sent_at, other_sent_at: nil}, sent)
+
+  # The process that sends a state times it, and records it later, so one can come after a
+  # newer one.
+  defp sent_again(%{sent_at: last} = task, %{sent_at: at} = sent) when at < last do
+    sent
+    |> Map.merge(task)
+    |> Map.merge(sent_before(task, sent))
+    |> Map.merge(last_asked(task, sent))
+  end
 
   defp sent_again(%{status: status} = task, %{status: status} = sent), do: Map.merge(task, sent)
 
@@ -227,6 +237,23 @@ defmodule Phantom.Dashboard.History do
     |> Map.merge(%{changed_at: sent.sent_at, other_sent_at: task.sent_at})
     |> Map.merge(sent)
   end
+
+  defp sent_before(%{status: status} = task, %{status: status, sent_at: at}) do
+    if task.other_sent_at == nil or at > task.other_sent_at,
+      do: %{changed_at: min(at, task.changed_at)},
+      else: %{}
+  end
+
+  # Its status was sent again after this one, at the latest when it was sent last.
+  defp sent_before(task, %{sent_at: at}) do
+    %{
+      other_sent_at: max(at, task.other_sent_at || at),
+      changed_at: if(at < task.changed_at, do: task.changed_at, else: task.sent_at)
+    }
+  end
+
+  defp last_asked(%{asked_at: one}, %{asked_at: other}), do: %{asked_at: max(one, other)}
+  defp last_asked(_task, _sent), do: %{}
 
   @doc """
   The tasks, the one whose state was sent last first. Phantom doesn't store tasks, so each

@@ -665,6 +665,38 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       refute stored() =~ "task_s3cret"
     end
 
+    # Each is recorded from the process that sent it, so a quick poll can come first.
+    test "keeps its newest state when what was sent before that is recorded late" do
+      poll = %{id: "t1", status: :completed, sent_at: 20, asked_at: 20}
+      start = %{id: "t1", status: :working, sent_at: 10, name: "start_task", started_at: 10}
+      for sent <- [poll, start], do: :ok = History.record_task(sent)
+
+      task =
+        Map.merge(poll, %{changed_at: 20, other_sent_at: 10, name: "start_task", started_at: 10})
+
+      assert History.tasks() == [task]
+
+      # An even older one changes nothing.
+      :ok = History.record_task(%{id: "t1", status: :input_required, sent_at: 5, asked_at: 5})
+      assert History.tasks() == [task]
+    end
+
+    test "has had its state since the earliest time it was sent, whichever is recorded first" do
+      :ok = History.record_task(%{id: "t1", status: :working, sent_at: 20})
+      :ok = History.record_task(%{id: "t1", status: :working, sent_at: 10, asked_at: 10})
+      assert [%{sent_at: 20, changed_at: 10, other_sent_at: nil, asked_at: 10}] = History.tasks()
+
+      # It had another state in between, so it changed after that.
+      :ok = History.record_task(%{id: "t1", status: :input_required, sent_at: 15})
+
+      assert [%{status: :working, sent_at: 20, changed_at: 20, other_sent_at: 15}] =
+               History.tasks()
+
+      # From before that other state, which says nothing about this one.
+      :ok = History.record_task(%{id: "t1", status: :working, sent_at: 12, asked_at: 12})
+      assert [%{sent_at: 20, changed_at: 20, other_sent_at: 15, asked_at: 12}] = History.tasks()
+    end
+
     test "has a state that was pushed, which no client asked for" do
       execute([:phantom, :task, :sent], %{system_time: 1}, %{
         task_id: "t1",
