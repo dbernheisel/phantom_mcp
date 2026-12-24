@@ -13,6 +13,9 @@
   pushes. It's off by default. Values declared with `redact: true`, resource URIs,
   answers to elicitations and the text of exceptions are never stored. See
   `Phantom.Dashboard.History`.
+- New: the Calls page, from the history: each tool, prompt and resource called, with
+  how often it fails, how, and its p50, p95 and p99, and the latest failures with
+  their masked request and stack trace.
 - New: the System, OS and Errors pages. OS says how to add `os_mon` when it
   isn't running, and is dimmed in the sidebar.
 - New: every page has Refresh, says when it was read, and names the nodes that

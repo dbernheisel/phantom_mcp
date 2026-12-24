@@ -83,6 +83,7 @@ shows.
 
 | Page | Shows |
 | --- | --- |
+| Calls | The tools, prompts and resources that clients call, how often each fails and how long it takes, and the latest failures with their request and stack trace |
 | Overview | Memory by kind and its change over 5 seconds, I/O, run queues, and on request the allocators |
 | System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
@@ -121,6 +122,43 @@ add when picked:
 **Errors** is never dimmed, but needs a `Phantom.Tools.Runtime.ErrorBuffer` in
 your supervision tree, which keeps the latest 500 errors. Without one, the page
 has only the errors logged in the second it listens for.
+
+**Calls** is never dimmed either, but needs [`:capture`](#call-history), which is off
+until you turn it on.
+
+## Calls
+
+Calls has a row for each tool, prompt and resource template that was called, the
+ones that fail most first, 100 at a time. A call fails in one of three ways:
+
+- **Protocol**: Phantom answered with a JSON-RPC error, such as for arguments that
+  don't match the tool's schema.
+- **Tool**: the tool answered with an error, which has `isError`.
+- **Exception**: the handler raised, threw or exited.
+
+**Failed** is the share of answered calls that failed, in red from 10%. A call that
+asked the client a question instead of answering is counted under **Calls**, but it's
+neither failed nor answered, so it isn't part of that share. Its row says "Asked the
+client a question". A cancelled call counts as one that didn't fail.
+
+p50 is the duration that half of the calls took at most, and p95 and p99 are the same
+for 95% and 99% of them. p95 needs 20 calls and p99 needs 100, so that one slow call
+doesn't look like a trend.
+
+Pick a recent failure to see its client, the end of its session's ID, its trace ID, its
+request, and an exception's stack trace:
+
+- The request has `**redacted**` in place of the values of fields declared with
+  `redact: true`, and leaves out `_meta`. A resource's has its template, not the URI.
+  A request over 10 KB is cut short.
+- An exception has its module and stack trace, never its text, which can quote what
+  the client sent.
+- The trace ID says where it's from. Phantom makes one only when the client sent none
+  and no OpenTelemetry span was current, and your tracing tool doesn't know that one.
+
+The page counts what the history still has. At the end it says how far back that goes
+on each node, and whether the history is full. Other traffic, such as A2A requests,
+shares the history's bound, so a lot of it can push calls out.
 
 ## Processes
 
@@ -169,7 +207,8 @@ Each page opens on the node that serves it. Pick another connected node, or
 all of them, in its header. Supervisors has a tab for each node instead, and a
 process has a column for each. The dashboard keeps the node picked from page to
 page, in the address. A node that doesn't answer in time is named on the page,
-beside what the others returned. A node must run `phantom_mcp` to be read.
+beside what the others returned. A node must run `phantom_mcp` to be read, and
+`phantom_mcp_dashboard` too for Calls.
 
 ## Options for reading
 
@@ -198,7 +237,7 @@ The dashboard keeps a bounded history of MCP calls on each node that runs
 | `Phantom.Dashboard.History.ETSStore` (default) | In memory | Lost |
 | `Phantom.Dashboard.History.DETSStore` | In memory and in a file | Loaded from the file |
 
-Recording is off until you turn on `:capture`, and no page shows the history yet:
+The Calls page shows it. Recording is off until you turn on `:capture`:
 
 ```elixir
 config :phantom_mcp_dashboard, :history,
@@ -243,8 +282,8 @@ Each page is a LiveComponent that works without the rest of the dashboard:
 <.live_component module={Phantom.Dashboard.Overview} id="overview" />
 ```
 
-The pages are `Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`,
-`Phantom.Dashboard.OS`, `Phantom.Dashboard.Processes`,
+The pages are `Phantom.Dashboard.Calls`, `Phantom.Dashboard.Overview`,
+`Phantom.Dashboard.System`, `Phantom.Dashboard.OS`, `Phantom.Dashboard.Processes`,
 `Phantom.Dashboard.Supervisors`, `Phantom.Dashboard.ETS`,
 `Phantom.Dashboard.Ports`, `Phantom.Dashboard.Errors`,
 `Phantom.Dashboard.Phoenix`, `Phantom.Dashboard.DBPool`,

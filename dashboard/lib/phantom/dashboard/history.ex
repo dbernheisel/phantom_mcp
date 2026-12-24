@@ -63,7 +63,8 @@ defmodule Phantom.Dashboard.History do
     * `:trace_id`, `:span_id`, `:parent_span_id` and `:trace_origin`. Your tracing tool
       doesn't know a trace whose origin is `:generated`. Under MCP `2026-07-28` each
       request has a session of its own, so group its calls by `:trace_id`.
-    * `:error_class` and `:stacktrace` - only for an exception.
+    * `:error_class` and `:stacktrace` - only for an exception. A frame has a `:module`,
+      `:function`, `:arity`, `:file` and `:line`.
 
   `m:Phantom.Router#module-the-end-of-a-request` says where they come from. An A2A
   entry has no trace, client, session or params.
@@ -95,11 +96,14 @@ defmodule Phantom.Dashboard.History do
   so leave out or mask sensitive values first.
   """
 
+  alias Phantom.Dashboard.History.DETSStore
+  alias Phantom.Dashboard.History.ETSStore
   alias Phantom.Dashboard.History.Store
+  alias Phantom.Dashboard.History.Table
 
   @doc false
   def child_spec(config) do
-    {store, opts} = Keyword.pop(config, :store, Phantom.Dashboard.History.ETSStore)
+    {store, opts} = Keyword.pop(config, :store, ETSStore)
 
     opts
     |> Keyword.delete(:capture)
@@ -197,9 +201,15 @@ defmodule Phantom.Dashboard.History do
   @typedoc "See `t:Phantom.Dashboard.History.Store.entry/0`."
   @type entry :: Store.entry()
 
-  defp store do
-    :phantom_mcp_dashboard
-    |> Application.get_env(:history, [])
-    |> Keyword.get(:store, Phantom.Dashboard.History.ETSStore)
+  @doc false
+  # How many entries the store keeps. `:infinity` for another store that doesn't say.
+  def max_entries do
+    default =
+      if store() in [ETSStore, DETSStore], do: Table.default_max_entries(), else: :infinity
+
+    Keyword.get(config(), :max_entries, default)
   end
+
+  defp store, do: Keyword.get(config(), :store, ETSStore)
+  defp config, do: Application.get_env(:phantom_mcp_dashboard, :history, [])
 end

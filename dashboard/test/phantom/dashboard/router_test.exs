@@ -36,15 +36,18 @@ defmodule Phantom.Dashboard.RouterTest do
 
   test "keeps its paths on a page of its own" do
     assert {:ok, _view, html} = live(build_conn(), "/runtime/overview")
-    assert %{css: ["/runtime/css-" <> _], links: ["/runtime/overview" | _]} = paths(html)
+    assert %{css: ["/runtime/css-" <> _], links: links} = paths(html)
+    assert "/runtime/overview" in links
   end
 
   test "mounts at the root of a host" do
     for path <- ["/", "/overview"] do
       conn = get(%{build_conn() | host: "runtime.example.com"}, path)
 
-      assert %{css: ["/css-" <> _], js: ["/js-" <> _], links: ["/overview" | _]} =
+      assert %{css: ["/css-" <> _], js: ["/js-" <> _], links: links} =
                conn |> html_response(200) |> paths()
+
+      assert "/overview" in links
     end
   end
 

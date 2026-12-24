@@ -5,13 +5,22 @@ defmodule Phantom.DashboardTest.PageLive do
 
   def mount(_params, session, socket) do
     runtime_opts = Map.get(session, "runtime_opts", max_window_ms: 20)
-    {:ok, assign(socket, page: session["page"], runtime_opts: runtime_opts)}
+
+    {:ok,
+     assign(socket,
+       page: session["page"],
+       runtime_opts: runtime_opts,
+       tasks_path: session["tasks_path"]
+     )}
   end
+
+  def handle_info({:runtime_opts, runtime_opts}, socket),
+    do: {:noreply, assign(socket, runtime_opts: runtime_opts)}
 
   def render(assigns) do
     ~H"""
     <h1>Admin</h1>
-    <.live_component module={@page} id="page" runtime_opts={@runtime_opts} />
+    <.live_component module={@page} id="page" runtime_opts={@runtime_opts} tasks_path={@tasks_path} />
     """
   end
 end

@@ -284,6 +284,31 @@ defmodule Phantom.Dashboard.Components do
   def format_duration(ms), do: "#{round(ms / 1_000)} s"
 
   @doc """
+  Microseconds as people read them.
+
+      iex> Enum.map([340, 1_000, 319_600, 999_600, 1_940_000], &Phantom.Dashboard.Components.format_microseconds/1)
+      ["340 µs", "1 ms", "320 ms", "1.0 s", "1.9 s"]
+  """
+  def format_microseconds(us) when us < 1_000, do: "#{us} µs"
+  def format_microseconds(us) when us < 999_500, do: "#{round(us / 1_000)} ms"
+  def format_microseconds(us), do: "#{one_decimal(us / 1_000_000)} s"
+
+  @doc """
+  A time, with its date when that isn't the day the page was read.
+
+      iex> Phantom.Dashboard.Components.format_time(~U[2026-12-23 14:01:37Z], ~U[2026-12-23 15:00:00Z])
+      "14:01:37"
+
+      iex> Phantom.Dashboard.Components.format_time(~U[2026-12-22 14:01:37Z], ~U[2026-12-23 15:00:00Z])
+      "2026-12-22 14:01:37"
+  """
+  def format_time(at, read_at) do
+    if DateTime.to_date(at) == DateTime.to_date(read_at),
+      do: Calendar.strftime(at, "%H:%M:%S"),
+      else: Calendar.strftime(at, "%Y-%m-%d %H:%M:%S")
+  end
+
+  @doc """
   A number with its noun.
 
       iex> Phantom.Dashboard.Components.count(1, "node", "nodes")

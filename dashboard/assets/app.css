@@ -200,7 +200,7 @@ code {
   content: " ·";
 }
 
-.page header button {
+.page :is(header, .seg) button {
   padding: 4px 10px;
   border: 1px solid var(--accent);
   border-radius: 5px;
@@ -212,7 +212,7 @@ code {
   cursor: pointer;
 }
 
-.page header button:hover {
+.page :is(header, .seg) button:hover {
   background: var(--sel);
 }
 
@@ -352,7 +352,21 @@ code {
 }
 
 .page button.link {
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.page button.link + button.link {
+  margin-left: 8px;
+}
+
+.page button.link:disabled {
+  color: var(--mute);
+  cursor: default;
 }
 
 .page :is(th, td) button:hover {
@@ -377,26 +391,148 @@ code {
   display: inline-flex;
 }
 
-.page header .seg button {
+.page .seg button {
   border-color: var(--line);
   border-radius: 0;
   color: var(--ink);
   font-weight: 400;
 }
 
-.page header .seg button:first-child {
+.page .seg button:first-child {
   border-radius: 5px 0 0 5px;
 }
 
-.page header .seg button:last-child {
-  border-left: 0;
+.page .seg button:last-child {
   border-radius: 0 5px 5px 0;
 }
 
-.page header .seg button[aria-pressed="true"] {
+.page .seg button + button {
+  border-left: 0;
+}
+
+.page .seg button[aria-pressed="true"] {
   background: var(--sel);
   color: var(--accent);
   font-weight: 600;
+}
+
+/* A heading over a table, with what picks its rows. */
+.page h2.title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 26px 0 8px;
+  color: var(--ink);
+  font-size: 0.9375rem;
+}
+
+.page h2.title .seg {
+  margin: 0;
+}
+
+.page h3 {
+  margin: 14px 0 6px;
+  font-size: 0.875rem;
+}
+
+.page :is(td, th) small {
+  display: block;
+  color: var(--mute);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.page td a {
+  color: var(--accent);
+}
+
+.page .last {
+  min-width: 118px;
+  padding-left: 16px;
+  white-space: normal;
+}
+
+.page thead .over th {
+  padding-bottom: 0;
+  border-bottom: 0;
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.page thead .over th:not(:empty) {
+  border-bottom: 1px solid var(--line);
+}
+
+/* A row that opens to more about it. */
+.page button.row {
+  color: var(--accent);
+  text-decoration: underline;
+  font-variant-numeric: tabular-nums;
+}
+
+.page button.row::before {
+  content: "▸";
+  display: inline-block;
+  width: 1.1em;
+  color: var(--mute);
+}
+
+.page button.row[aria-expanded="true"]::before {
+  content: "▾";
+}
+
+.page tr.open td {
+  border-bottom: 0;
+}
+
+.page tr.more td {
+  padding: 4px 0 18px 1.1em;
+  background: none;
+  white-space: normal;
+}
+
+.page dl.facts {
+  gap: 4px 20px;
+}
+
+.page .facts dd {
+  text-align: left;
+}
+
+.page pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--side);
+  font: 0.8125rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.page .fine {
+  margin: 8px 0 0;
+  padding: 0;
+  color: var(--mute);
+  font-size: 0.8125rem;
+  list-style: none;
+}
+
+.page mark {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--sel);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.page summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.page details pre {
+  margin-top: 8px;
 }
 
 /* One process, with a column for each node. */
@@ -547,6 +683,13 @@ code {
 }
 
 @media (max-width: 720px) {
+  /* What a row opens to stays in view while its table scrolls. */
+  .page .detail {
+    position: sticky;
+    left: 0;
+    width: calc(100vw - 60px);
+  }
+
   .dashboard {
     grid-template-columns: 1fr;
     grid-template-rows: auto 1fr;
