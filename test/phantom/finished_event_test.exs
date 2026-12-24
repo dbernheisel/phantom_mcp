@@ -682,6 +682,29 @@ defmodule Phantom.FinishedEventTest do
       end)
     end
 
+    test "is recorded without routing the read again", %{ref: ref, id: id} do
+      start = [:plug, :router_dispatch, :start]
+      stop = [:plug, :router_dispatch, :stop]
+      exception = [:plug, :router_dispatch, :exception]
+      plug_ref = :telemetry_test.attach_event_handlers(self(), [start, stop, exception])
+      on_exit(fn -> :telemetry.detach(plug_ref) end)
+
+      capture_log(fn ->
+        for {kind, last} <- [{"orders", stop}, {"async", stop}, {"broken", exception}] do
+          uri = "myapp://#{kind}/#{System.unique_integer([:positive])}"
+          id = "#{kind} #{id}"
+          post(id, "resources/read", %{"uri" => uri})
+          finished(ref, id)
+
+          for event <- [start, last] do
+            assert_receive {^event, ^plug_ref, _, %{conn: %{assigns: %{uri: ^uri}}}}
+          end
+
+          refute_received {_event, ^plug_ref, _, %{conn: %{assigns: %{uri: ^uri}}}}
+        end
+      end)
+    end
+
     test "is recorded as declared when it has no parameters", %{ref: ref, id: id} do
       post(id, "resources/read", %{"uri" => "myapp://settings"})
 

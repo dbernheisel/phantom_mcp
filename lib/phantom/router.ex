@@ -98,8 +98,9 @@ defmodule Phantom.Router do
   reading a resource with parameters raises, or a handler that asked the client
   something does.
 
-  A notification, a cancelled request, and a `subscriptions/listen` have no
-  response, so they have no event.
+  A notification, a cancelled request, a `subscriptions/listen`, and a call whose
+  handler throws or exits instead of raising have no response, so they have no
+  event.
 
   The `:trace_origin` says where the trace ID comes from:
 
@@ -1976,6 +1977,23 @@ defmodule Phantom.Router do
   end
 
   def resolve_resource(_router, _session, _uri), do: :error
+
+  @doc false
+  # The template a URI matches, found without `Plug.Router`'s dispatch, which
+  # emits telemetry as if the resource was read.
+  def match_resource(router, session, %URI{scheme: scheme} = uri) do
+    if resource_router = get_resource_router(router, session, scheme) do
+      fake_conn = %Plug.Conn{
+        method: "GET",
+        path_info: Phantom.ResourceTemplate.path_info(uri)
+      }
+
+      resource_router.match(fake_conn, []).assigns[:resource_template]
+    end
+  rescue
+    # The path isn't validly encoded.
+    _ -> nil
+  end
 
   defp normalize_authorized_resources(_resources, nil), do: []
 

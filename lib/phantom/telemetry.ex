@@ -121,12 +121,13 @@ defmodule Phantom.Telemetry do
   # `redact: true` can't mark a part of a URI, so its template stands in for it.
   # The URI of an unknown resource is whatever the client sent.
   defp recorded_uri(%{params: %{"uri" => uri}}, session) do
-    with :error <- Phantom.Router.resolve_resource(session.router, session, uri),
-         true <- is_binary(uri),
-         {:ok, %URI{scheme: scheme}} when is_binary(scheme) <- URI.new(uri) do
-      scheme <> "://"
+    with true <- is_binary(uri),
+         {:ok, %URI{scheme: scheme} = uri} when is_binary(scheme) <- URI.new(uri) do
+      case Phantom.Router.match_resource(session.router, session, uri) do
+        %ResourceTemplate{uri_template: uri_template} -> uri_template
+        nil -> scheme <> "://"
+      end
     else
-      {:ok, {_uri, _params, %ResourceTemplate{uri_template: uri_template}}} -> uri_template
       _ -> nil
     end
   end
