@@ -18,6 +18,8 @@ defmodule Phantom.DashboardTest.OrdersRouter do
       field(:holder, :string)
       field(:number, :string, redact: true)
     end
+
+    field(:payers, {:array, Phantom.DashboardTest.PayerSchema})
   end
 
   @description "Summarizes an order"

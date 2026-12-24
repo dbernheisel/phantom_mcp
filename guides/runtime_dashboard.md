@@ -255,9 +255,9 @@ some of them sees fewer.
 called last. Each was removed, or a client has it wrong. A resource that no template
 matches has only its scheme, such as `myapp://`.
 
-Most routers load on their first request, on each node. Until then, the page doesn't have
-what they declare. After a restart with a history kept in a file, that shows calls to such
-a router under **Called, but not here**.
+Most routers load on their first request, on each node. Until one has, the page says so and
+shows no tables. Once one has, calls to a router that hasn't yet, which a history kept in a
+file can have after a restart, are under **Called, but not here**.
 
 ## Processes
 

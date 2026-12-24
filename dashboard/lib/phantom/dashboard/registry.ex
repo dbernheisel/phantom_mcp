@@ -33,19 +33,20 @@ defmodule Phantom.Dashboard.Registry do
   @rows_per_page 100
 
   @impl true
-  def mount(socket), do: {:ok, assign(socket, kind: :tools, page: 1)}
+  def mount(socket), do: {:ok, assign(socket, kind: :tools, page: nil)}
 
   @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
   @impl true
   def handle_event("show_kind", %{"kind" => kind}, socket) when kind in @kind_names,
-    do: {:noreply, assign(socket, kind: String.to_existing_atom(kind), page: 1)}
+    do: {:noreply, assign(socket, kind: String.to_existing_atom(kind), page: nil)}
 
   def handle_event("turn_page", %{"to" => to}, socket) when to in ["previous", "next"] do
-    %{registry: registry, kind: kind, page: page} = socket.assigns
-    page = if registry.ok?, do: page(page, registry.result.kinds[kind].items), else: 1
-    {:noreply, assign(socket, page: if(to == "next", do: page + 1, else: page - 1))}
+    %{registry: registry, kind: kind, page: page, selected: selected} = socket.assigns
+    items = if registry.ok?, do: registry.result.kinds[kind].items, else: []
+    page = page(page, selected, items)
+    {:noreply, assign(socket, page: {selected, if(to == "next", do: page + 1, else: page - 1)})}
   end
 
   def handle_event(event, params, socket),
@@ -53,9 +54,12 @@ defmodule Phantom.Dashboard.Registry do
 
   defp read(socket), do: Page.read(socket, :registry, &RegistryReader.read/2)
 
-  # A read can have fewer rows than the one before.
-  defp page(page, items),
+  # Of the node picked, as another's rows start at the first page. A read can have
+  # fewer rows than the one before.
+  defp page({node, page}, node, items),
     do: page |> min(ceil(length(items) / @rows_per_page)) |> max(1)
+
+  defp page(_first, _node, _items), do: 1
 
   @impl true
   def render(assigns) do
@@ -88,7 +92,7 @@ defmodule Phantom.Dashboard.Registry do
               id={@id}
               registry={registry}
               kind={@kind}
-              page={page(@page, registry.kinds[@kind].items)}
+              page={page(@page, @selected, registry.kinds[@kind].items)}
               myself={@myself}
             />
             <.not_here id={@id} registry={registry} kind={@kind} />

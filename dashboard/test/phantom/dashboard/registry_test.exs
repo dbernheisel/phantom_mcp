@@ -31,7 +31,8 @@ defmodule Phantom.Dashboard.RegistryTest do
 
   # As on a node that has just started.
   defp forget_routers do
-    for {{Phantom, router, _type} = key, _value} when is_atom(router) <- :persistent_term.get(),
+    for {key, _value} <- :persistent_term.get(),
+        is_tuple(key) and tuple_size(key) in 3..4 and elem(key, 0) == Phantom,
         do: :persistent_term.erase(key)
   end
 
@@ -83,7 +84,7 @@ defmodule Phantom.Dashboard.RegistryTest do
 
       assert rows(view) == [
                "lookup_sku The running app – 0 Not in history",
-               "refund_order The router approval_code, card.number 0 Not in history",
+               "refund_order The router approval_code, card.number, payers[].iban 0 Not in history",
                "search_orders The router – 2 5 s ago"
              ]
 
@@ -169,20 +170,38 @@ defmodule Phantom.Dashboard.RegistryTest do
     end
   end
 
+  test "starts another node, or all of them, at the first page" do
+    Cache.register(OrdersRouter)
+    Cache.add_tool(OrdersRouter, for(n <- 100..198, do: runtime_tool("a_tool_#{n}")))
+    view = open()
+
+    for node <- ["all", to_string(node())] do
+      click(view, "#registry-rows button", "Next")
+      assert has_element?(view, "#registry-rows", "Showing 101–101 of 101 tools")
+      # The page stays on Refresh.
+      click(view, "#registry header button", "Refresh")
+      assert has_element?(view, "#registry-rows", "Showing 101–101 of 101 tools")
+
+      view |> element("#registry-nodes") |> render_change(%{"node" => node})
+      render_async(view, @timeout)
+      assert has_element?(view, "#registry-rows", "Showing 1–100 of 101 tools")
+    end
+  end
+
   describe "called, but not here" do
     setup do: Cache.register(OrdersRouter)
 
     test "has what isn't in the registry, the last called first" do
       for _call <- 1..3, do: record(name: "find_order", seconds_ago: 22 * 60)
       record(name: "search_order", seconds_ago: 5)
-      record(name: nil)
+      for blank <- [nil, "", " \n"], do: record(name: blank)
       record(method: "resources/read", name: "orders://")
       record(method: "a2a/push", name: "example.com")
       view = open()
 
       assert not_here(view) == [
                "search_order 1 5 s ago Removed, or a client has the name wrong",
-               "No name 1 1 min ago A client sent none",
+               "No name 3 1 min ago A client sent none",
                "find_order 3 22 min ago Removed, or a client has the name wrong"
              ]
 
@@ -224,7 +243,9 @@ defmodule Phantom.Dashboard.RegistryTest do
              )
 
       assert has_element?(view, "#registry details", "config :phantom_mcp_dashboard, :history")
-      assert ["refund_order The router approval_code, card.number – –", _] = rows(view)
+
+      assert ["refund_order The router approval_code, card.number, payers[].iban – –", _] =
+               rows(view)
     end
 
     test "calls, says that they aren't in the history" do
@@ -261,7 +282,11 @@ defmodule Phantom.Dashboard.RegistryTest do
       assert ["Tools 3, one not on every node" | _] = tabs(view)
       assert has_element?(view, "#registry .tabs span.warn", "one not on every node")
 
-      assert [lookup, "refund_order The router approval_code, card.number All 2 0" <> _, search] =
+      assert [
+               lookup,
+               "refund_order The router approval_code, card.number, payers[].iban All 2 0" <> _,
+               search
+             ] =
                rows(view)
 
       assert lookup == "lookup_sku The running app – Only #{other} 0 Not in history"
@@ -300,7 +325,10 @@ defmodule Phantom.Dashboard.RegistryTest do
       assert ["Tools 2" | _] = tabs(view)
       refute has_element?(view, "#registry-items .warn")
       assert [refund, _search] = rows(view)
-      assert refund == "refund_order The router approval_code, card.number #{node()} – –"
+
+      assert refund ==
+               "refund_order The router approval_code, card.number, payers[].iban #{node()} – –"
+
       assert has_element?(view, "#registry-not-loaded", to_string(other))
     end
 

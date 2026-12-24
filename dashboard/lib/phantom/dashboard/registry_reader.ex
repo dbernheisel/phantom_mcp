@@ -6,7 +6,7 @@ defmodule Phantom.Dashboard.RegistryReader do
   # The tools, prompts and resources are from `Phantom.Cache`, which each node has a list
   # of its own in, and their calls from its history.
 
-  import Phantom.Dashboard.HistoryReader, only: [cut: 1]
+  import Phantom.Dashboard.HistoryReader, only: [cut: 1, given: 1]
 
   alias Phantom.Cache
   alias Phantom.Dashboard.HistoryReader
@@ -64,7 +64,7 @@ defmodule Phantom.Dashboard.RegistryReader do
       |> Enum.group_by(fn {item, _node} -> {item.router, item.name} end)
       |> Enum.sort()
       |> Enum.map(fn {{router, _name}, [{item, _node} | _] = same} ->
-        on = Enum.map(same, &elem(&1, 1))
+        on = same |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
 
         item
         |> Map.merge(%{on: on, missing_on: nodes[router] -- on})
@@ -149,7 +149,7 @@ defmodule Phantom.Dashboard.RegistryReader do
 
   defp calls(calls) do
     calls
-    |> Enum.group_by(&{@methods[&1.method], &1[:name]})
+    |> Enum.group_by(&{@methods[&1.method], given(&1[:name])})
     |> Enum.map(fn {{kind, name}, [last | _] = calls} ->
       %{id: id(kind, name), kind: kind, name: cut(name), calls: length(calls), last_at: last.at}
     end)
