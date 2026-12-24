@@ -122,8 +122,7 @@ defmodule Phantom.Dashboard.RegistryReader do
         kind: kind,
         router: inspect(router),
         name: name,
-        by_router?: spec.name in by_router,
-        redacts: redacts(spec)
+        by_router?: spec.name in by_router
       }
     end
   end
@@ -131,21 +130,6 @@ defmodule Phantom.Dashboard.RegistryReader do
   # What the history has as the name of its calls.
   defp called_as(%Phantom.ResourceTemplate{uri_template: uri_template}), do: uri_template
   defp called_as(%{name: name}), do: name
-
-  defp redacts(%Phantom.Tool{input_schema: %{redacted: redacted}}),
-    do: redacted |> fields() |> Enum.sort()
-
-  # Only a tool's fields can be.
-  defp redacts(_spec), do: []
-
-  # Each field is there by its name as an atom too.
-  defp fields(redacted) do
-    for {name, inner} <- redacted, is_binary(name), field <- field(name, inner), do: field
-  end
-
-  defp field(name, :mask), do: [name]
-  defp field(name, {:each, inner}), do: field(name <> "[]", inner)
-  defp field(name, inner), do: Enum.map(fields(inner), &"#{name}.#{&1}")
 
   defp calls(calls) do
     calls

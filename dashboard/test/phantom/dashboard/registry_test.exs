@@ -72,7 +72,7 @@ defmodule Phantom.Dashboard.RegistryTest do
   defp tabs(view), do: texts(view, "#registry .tabs button")
 
   describe "the registry" do
-    test "has every tool by name, with who added it, what it redacts, its calls and the last" do
+    test "has every tool by name, with who added it, its calls and the last" do
       Cache.register(OrdersRouter)
       Cache.add_tool(OrdersRouter, runtime_tool("lookup_sku"))
       record(seconds_ago: 150)
@@ -83,9 +83,9 @@ defmodule Phantom.Dashboard.RegistryTest do
       assert tabs(view) == ["Tools 3", "Prompts 1", "Resources 1"]
 
       assert rows(view) == [
-               "lookup_sku The running app – 0 Not in history",
-               "refund_order The router approval_code, card.number, payers[].iban 0 Not in history",
-               "search_orders The router – 2 5 s ago"
+               "lookup_sku The running app 0 Not in history",
+               "refund_order The router 0 Not in history",
+               "search_orders The router 2 5 s ago"
              ]
 
       refute has_element?(view, "#registry-not-here")
@@ -101,10 +101,10 @@ defmodule Phantom.Dashboard.RegistryTest do
 
       click(view, "#registry .tabs button", "Prompts")
       assert has_element?(view, "#registry .tabs button[aria-pressed=true]", "Prompts")
-      assert rows(view) == ["summarize The router – 1 5 s ago"]
+      assert rows(view) == ["summarize The router 1 5 s ago"]
 
       click(view, "#registry .tabs button", "Resources")
-      assert rows(view) == ["orders://list/{id} The router – 1 1 min ago"]
+      assert rows(view) == ["orders://list/{id} The router 1 1 min ago"]
     end
 
     test "is what exists when it's read, as the running app adds and removes" do
@@ -141,7 +141,7 @@ defmodule Phantom.Dashboard.RegistryTest do
       assert orders =~ inspect(OrdersRouter)
 
       # The history doesn't have a call's router.
-      assert ["search_orders The running app – 1" <> _, "search_orders The router – 1" <> _] =
+      assert ["search_orders The running app 1" <> _, "search_orders The router 1" <> _] =
                Enum.filter(rows(view), &(&1 =~ "search_orders"))
 
       assert has_element?(view, "#registry", "shows the calls of every router that has it")
@@ -244,7 +244,7 @@ defmodule Phantom.Dashboard.RegistryTest do
 
       assert has_element?(view, "#registry details", "config :phantom_mcp_dashboard, :history")
 
-      assert ["refund_order The router approval_code, card.number, payers[].iban – –", _] =
+      assert ["refund_order The router – –", _] =
                rows(view)
     end
 
@@ -252,7 +252,7 @@ defmodule Phantom.Dashboard.RegistryTest do
       start_supervised!(Recorder)
       Cache.register(OrdersRouter)
       view = open()
-      assert ["refund_order" <> _, "search_orders The router – 0 Not in history"] = rows(view)
+      assert ["refund_order" <> _, "search_orders The router 0 Not in history"] = rows(view)
       refute has_element?(view, "#registry", "isn't recording")
     end
   end
@@ -284,13 +284,13 @@ defmodule Phantom.Dashboard.RegistryTest do
 
       assert [
                lookup,
-               "refund_order The router approval_code, card.number, payers[].iban All 2 0" <> _,
+               "refund_order The router All 2 0" <> _,
                search
              ] =
                rows(view)
 
-      assert lookup == "lookup_sku The running app – Only #{other} 0 Not in history"
-      assert "search_orders The router – All 2 2 " <> _ = search
+      assert lookup == "lookup_sku The running app Only #{other} 0 Not in history"
+      assert "search_orders The router All 2 2 " <> _ = search
       assert has_element?(view, "#registry-items td.warn", "Only")
 
       # Which nodes have it isn't known from one of them.
@@ -312,7 +312,7 @@ defmodule Phantom.Dashboard.RegistryTest do
 
       view = open("/runtime/registry?node=all")
       assert ["Tools 4, 2 not on every node" | _] = tabs(view)
-      assert ["lookup_sku The running app – Not on " <> lacks, refund | _] = rows(view)
+      assert ["lookup_sku The running app Not on " <> lacks, refund | _] = rows(view)
       assert lacks =~ to_string(third)
       refute lacks =~ to_string(other)
       assert refund =~ "All 3"
@@ -327,7 +327,7 @@ defmodule Phantom.Dashboard.RegistryTest do
       assert [refund, _search] = rows(view)
 
       assert refund ==
-               "refund_order The router approval_code, card.number, payers[].iban #{node()} – –"
+               "refund_order The router #{node()} – –"
 
       assert has_element?(view, "#registry-not-loaded", to_string(other))
     end
@@ -348,7 +348,7 @@ defmodule Phantom.Dashboard.RegistryTest do
     end
   end
 
-  test "a field marked redact: true shows its name, and never its value" do
+  test "a field marked redact: true never appears" do
     Cache.register(MCPRouter)
     start_supervised!(Recorder)
     MCP.modern("1", "tools/call", MCP.tool("secret", %{"token" => "s3cret"}))
@@ -356,7 +356,7 @@ defmodule Phantom.Dashboard.RegistryTest do
     :sys.get_state(Recorder)
 
     view = open()
-    assert Enum.any?(rows(view), &(&1 =~ ~r/^secret The router token 1 /))
+    assert Enum.any?(rows(view), &(&1 =~ ~r/^secret The router 1 /))
     refute render(view) =~ "s3cret"
   end
 

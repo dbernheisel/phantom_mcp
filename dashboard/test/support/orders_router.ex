@@ -8,19 +8,7 @@ defmodule Phantom.DashboardTest.OrdersRouter do
   alias Phantom.Tool
 
   tool(:search_orders, description: "Finds orders")
-
-  @description "Refunds an order"
-  tool :refund_order do
-    field(:order_id, :string)
-    field(:approval_code, :string, redact: true)
-
-    field :card, :map do
-      field(:holder, :string)
-      field(:number, :string, redact: true)
-    end
-
-    field(:payers, {:array, Phantom.DashboardTest.PayerSchema})
-  end
+  tool(:refund_order, description: "Refunds an order")
 
   @description "Summarizes an order"
   prompt(:summarize, arguments: [])

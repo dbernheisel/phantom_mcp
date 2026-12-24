@@ -22,8 +22,8 @@
   took their last call, and the Clients page, with who connects by name, version and
   protocol version, how many live sessions and calls each has, and how often those fail.
 - New: the Registry page, with the tools, prompts and resources each MCP router has now,
-  on which nodes, whether the running application added them, the fields they redact,
-  how often each was called and when last, and the names called that no router has.
+  on which nodes, whether the running application added them, how often each was called
+  and when last, and the names called that no router has.
 - New: the System, OS and Errors pages. OS says how to add `os_mon` when it
   isn't running, and is dimmed in the sidebar.
 - New: every page has Refresh, says when it was read, and names the nodes that

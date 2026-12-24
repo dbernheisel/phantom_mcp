@@ -1,9 +1,8 @@
 defmodule Phantom.Dashboard.Registry do
   @moduledoc """
   The dashboard's Registry page: the tools, prompts and resources that each MCP router
-  has now, with whether the router or the running application added it, the fields it
-  redacts, how often it was called and when last. It also has the names that clients
-  called and no router has.
+  has now, with whether the router or the running application added it, how often it was
+  called and when last. It also has the names that clients called and no router has.
 
   What exists is from `Phantom.Cache`, on each node. The calls are from
   `Phantom.Dashboard.History`, which records nothing until you turn on `:capture`.
@@ -174,7 +173,6 @@ defmodule Phantom.Dashboard.Registry do
           <tr>
             <th>{elem(@words, 0)}</th>
             <th>Added by</th>
-            <th>Redacts</th>
             <th :if={@all_nodes?}>Nodes</th>
             <th class="num">Calls</th>
             <th class="num">Last called</th>
@@ -182,12 +180,11 @@ defmodule Phantom.Dashboard.Registry do
         </thead>
         <tbody :for={[%{router: router} | _] = rows <- Enum.chunk_by(@rows, & &1.router)}>
           <tr :if={length(@registry.routers) > 1} class="group">
-            <th colspan={if @all_nodes?, do: 6, else: 5} scope="rowgroup"><code>{router}</code></th>
+            <th colspan={if @all_nodes?, do: 5, else: 4} scope="rowgroup"><code>{router}</code></th>
           </tr>
           <tr :for={item <- rows}>
             <td class="wrap"><code>{item.name}</code></td>
             <td>{if item.by_router?, do: "The router", else: "The running app"}</td>
-            <td class="wrap"><.redacts fields={item.redacts} /></td>
             <.on :if={@all_nodes?} item={item} />
             <td class="num"><.value text={if @recorded?, do: format_number(item.calls)} /></td>
             <td class="num">
@@ -221,9 +218,6 @@ defmodule Phantom.Dashboard.Registry do
 
   defp none([_router], {_, _, _, many}), do: "This router has no #{many}."
   defp none(_routers, {_, _, _, many}), do: "These routers have no #{many}."
-
-  defp redacts(%{fields: []} = assigns), do: ~H"<.value text={nil} />"
-  defp redacts(assigns), do: ~H|<code>{Enum.join(@fields, ", ")}</code>|
 
   # Among the nodes that have its router.
   defp on(%{item: %{on: [_node], missing_on: []}} = assigns),

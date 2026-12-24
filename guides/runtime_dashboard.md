@@ -87,7 +87,7 @@ shows.
 | Calls | The tools, prompts and resources that clients call, how often each fails and how long it takes, and the latest failures with their request and stack trace |
 | Sessions | The live sessions on each node, with their client, age, last call, whether their stream is open, and how many calls they made |
 | Clients | Who connects, by name, version and protocol version, with their live sessions, how many calls they made and how often those fail |
-| Registry | The tools, prompts and resources each MCP router has now, who added each, which fields it redacts, how often it was called and when last, and the names clients called that no router has |
+| Registry | The tools, prompts and resources each MCP router has now, who added each, how often it was called and when last, and the names clients called that no router has |
 | Overview | Memory by kind and its change over 5 seconds, I/O, run queues, and on request the allocators |
 | System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
@@ -243,8 +243,6 @@ some of them sees fewer.
 
 - **Added by** is the router for what's declared in it, and the running app for what was
   added later, such as with `Phantom.Cache.add_tool/2`.
-- **Redacts** has the names of the fields declared with `redact: true`, never a value. A
-  field in another is `card.number`, and one in each item of a list is `payers[].iban`.
 - **Nodes** shows with **All nodes** picked. `Phantom.Cache` changes one node at a time, so
   a tool can be missing on some.
 - **Calls** and **Last called** are from the [call history](#call-history), and count what
