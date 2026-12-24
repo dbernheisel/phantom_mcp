@@ -55,6 +55,8 @@ end
 defmodule Phantom.EventWebhookTest do
   use ExUnit.Case
 
+  import ExUnit.CaptureLog
+
   alias Phantom.Event
   alias Phantom.Event.Webhook
   alias Phantom.Event.Webhook.Delivery
@@ -166,6 +168,16 @@ defmodule Phantom.EventWebhookTest do
   defp start_dets_store(path) do
     {:ok, pid} = DETSStore.start_link(path: path)
     Process.unlink(pid)
+  end
+
+  defp mode(path), do: Bitwise.band(File.stat!(path).mode, 0o777)
+
+  # What a node killed during a write leaves: the third word of a DETS file
+  # says whether it was closed.
+  defp mark_not_closed(path) do
+    {:ok, file} = :file.open(path, [:read, :write, :raw, :binary])
+    :ok = :file.pwrite(file, 8, <<0::32>>)
+    :ok = :file.close(file)
   end
 
   defp eventually(fun) do
@@ -484,7 +496,7 @@ defmodule Phantom.EventWebhookTest do
     @describetag :tmp_dir
 
     setup %{tmp_dir: tmp_dir} do
-      path = Path.join(tmp_dir, "webhooks.dets")
+      path = Path.join([tmp_dir, "new", "webhooks.dets"])
       start_dets_store(path)
 
       on_exit(fn ->
@@ -522,10 +534,48 @@ defmodule Phantom.EventWebhookTest do
       start_dets_store(context.path)
 
       assert [%Webhook{id: ^id}] = DETSStore.list(DurableRouter)
-      assert File.stat!(context.path).mode |> Bitwise.band(0o777) == 0o600
+      assert mode(context.path) == 0o600
 
       :ok = DETSStore.delete(DurableRouter, id)
       assert DETSStore.list(DurableRouter) == []
+    end
+
+    test "creates a folder only the application's user can enter", %{path: path} do
+      assert mode(Path.dirname(path)) == 0o700
+
+      GenServer.stop(DETSStore)
+      refute capture_log(fn -> start_dets_store(path) end) =~ "open to other users"
+    end
+
+    @tag :capture_log
+    test "repairs its file in that folder", %{path: path} do
+      :ok = DETSStore.put(DurableRouter, %Webhook{id: "sub_kept"})
+      GenServer.stop(DETSStore)
+      mark_not_closed(path)
+      %{inode: inode} = File.stat!(path)
+
+      start_dets_store(path)
+
+      # A repair replaces the file with its temporary one.
+      assert File.stat!(path).inode != inode
+      assert [%Webhook{id: "sub_kept"}] = DETSStore.list(DurableRouter)
+      assert mode(Path.dirname(path)) == 0o700
+      assert mode(path) == 0o600
+    end
+
+    test "warns about a folder that others can enter, and keeps its mode", context do
+      GenServer.stop(DETSStore)
+      folder = Path.join(context.tmp_dir, "shared")
+      File.mkdir!(folder)
+      File.chmod!(folder, 0o755)
+      path = Path.join(folder, "webhooks.dets")
+
+      log = capture_log(fn -> start_dets_store(path) end)
+
+      assert log =~ "#{folder} is open to other users (mode 755)"
+      assert log =~ "webhooks.dets"
+      assert mode(folder) == 0o755
+      assert mode(path) == 0o600
     end
   end
 end

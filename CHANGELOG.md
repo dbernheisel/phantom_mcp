@@ -10,6 +10,11 @@
 - New: `runtime_oban`'s `queues` says how much of its limit each queue uses and
   how many of its producers are paused. With Oban Met, it also says how many
   jobs finish and fail per minute, and the p95 of how long they run and wait.
+- Security: `Phantom.Event.Webhook.DETSStore` creates its file's folder so that only
+  the application's user can enter it, when the folder doesn't exist. Other users
+  could read clients' signing secrets while DETS repaired the file. A folder that
+  exists isn't changed, including one an earlier version created: the store logs a
+  warning when others have access to it, and `chmod 700` closes it.
 - **Breaking**: `[:phantom, :dispatch, :stop]` no longer has the `result` metadata,
   which was `{:noreply, session}` for every tool and prompt. `Phantom.Router`'s docs
   listed other metadata that it didn't have.

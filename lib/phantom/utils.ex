@@ -1,6 +1,10 @@
 defmodule Phantom.Utils do
   @moduledoc false
 
+  import Bitwise
+
+  require Logger
+
   def remove_nils(map) do
     for {k, v} when not is_nil(v) <- map, into: %{}, do: {k, v}
   end
@@ -32,6 +36,41 @@ defmodule Phantom.Utils do
 
   def resolve_url(url) when is_binary(url), do: url
   def resolve_url(nil), do: nil
+
+  @doc """
+  Create the folder of a private file, for the application's user only.
+
+  Call it before opening the file: until its mode is set, the file and any
+  temporary files beside it are only as private as their folder. A folder that
+  exists keeps its mode, and a warning is logged when other users have access.
+
+  `Phantom.Dashboard.History.DETSStore`, in `phantom_mcp_dashboard`, calls it too.
+  """
+  def create_private_folder(path) do
+    folder = Path.dirname(path)
+
+    with :ok <- File.mkdir_p(Path.dirname(folder)),
+         :ok <- File.mkdir(folder) do
+      File.chmod(folder, 0o700)
+    else
+      {:error, :eexist} -> warn_when_shared(folder, path)
+      error -> error
+    end
+  end
+
+  defp warn_when_shared(folder, path) do
+    with {:ok, %{mode: mode}} <- File.stat(folder) do
+      if (mode &&& 0o077) != 0 do
+        Logger.warning(
+          "#{folder} is open to other users (mode #{Integer.to_string(mode &&& 0o777, 8)}). " <>
+            "They may be able to read #{Path.basename(path)} while it's created or repaired. " <>
+            "Keep it in a folder only the application's user can enter (mode 700)."
+        )
+      end
+
+      :ok
+    end
+  end
 
   @doc false
   def get_var(attrs, field, keypath, env, default \\ nil) do
