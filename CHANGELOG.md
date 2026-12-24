@@ -1,18 +1,22 @@
 ## Unreleased
 
-- New: `[:phantom, :dispatch, :finished]` telemetry, emitted as each request is
-  answered, with its duration, outcome, client, response size, trace ID and span
-  ID. `[:phantom, :dispatch, :stop]` can't tell how a tool or prompt went,
-  because it comes before the handler has run. The trace ID is the client's or
-  OpenTelemetry's when there is one. See the
+- Fix: `[:phantom, :dispatch, :stop]` telemetry is emitted when a request is
+  answered, so its `duration` covers the tool or prompt. It was emitted before the
+  handler had run. A request that raises emits only
+  `[:phantom, :dispatch, :exception]`, now with a `duration`, and one whose handler
+  throws or exits emits it too.
+- **Breaking**: `[:phantom, :dispatch, :stop]` no longer has the `result` metadata,
+  which was `{:noreply, session}` for every tool and prompt. `Phantom.Router`'s docs
+  listed other metadata that it didn't have.
+- New: `[:phantom, :dispatch, :stop]` and `[:phantom, :dispatch, :exception]` have the
+  request's outcome, client, response size, trace ID and span ID. The trace ID is the
+  client's or OpenTelemetry's when there is one. See the
   [Deployment](guides/deployment.md#durations-and-outcomes) guide.
 - New: `[:phantom, :task, :sent]`, `[:phantom, :elicitation, :requested]` and
   `[:phantom, :elicitation, :resolved]` telemetry. See
   `m:Phantom.Router#module-telemetry`.
 - New: `Phantom.Session` has the `protocol_version` of a session negotiated with
   `initialize`.
-- Fix: `Phantom.Router` documented metadata that `[:phantom, :dispatch, :stop]`
-  doesn't have. It has only `result`.
 - New: `redact: true` on a tool or event `field` shows `**redacted**` instead of
   its value in `inspect/1`, logs, `[:phantom, :dispatch]` telemetry `params`,
   validation errors and crash reports. Handlers receive the real value, and

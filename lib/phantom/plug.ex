@@ -986,8 +986,7 @@ defmodule Phantom.Plug do
       error =
         Request.error(request.id, Request.internal_error(Exception.message(exception)))
 
-      failed = Telemetry.put_failure(request, :error, exception, __STACKTRACE__)
-      state = Session.write_response(state, failed, error)
+      state = state.stream_fun.(state, request.id, "message", error)
       release_in_flight(state.session.id, request)
       {state, [{request, exception, __STACKTRACE__} | exceptions]}
   end

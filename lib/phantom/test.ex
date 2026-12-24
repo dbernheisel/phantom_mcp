@@ -468,6 +468,8 @@ defmodule Phantom.Test do
         router: session.router
     }
 
+    request = %{request | call: Phantom.Telemetry.start_call(request)}
+
     session = %{
       session
       | pid: self(),
@@ -479,8 +481,16 @@ defmodule Phantom.Test do
     Phantom.Tracker.subscribe_session(session.id)
 
     try do
-      result = session.router.dispatch_method([method, params, request, session])
-      handle_dispatch_result(result, request.id, timeout)
+      dispatched = session.router.dispatch_method([method, params, request, session])
+      result = handle_dispatch_result(dispatched, request.id, timeout)
+
+      payload =
+        with {:jsonrpc_error, error} <- result,
+             do: %{error: error},
+             else: (_ -> %{result: result})
+
+      Phantom.Telemetry.answered(request, session, payload)
+      result
     after
       drain_session_casts(request.id)
     end
@@ -647,9 +657,6 @@ defmodule Phantom.Test do
   defp drain_session_casts(request_id) do
     receive do
       {:"$gen_cast", {:respond, ^request_id, _}} ->
-        drain_session_casts(request_id)
-
-      {:phantom_exception, ^request_id, _exception, _stacktrace} ->
         drain_session_casts(request_id)
 
       {:"$gen_cast", {:send, payload}} ->

@@ -276,7 +276,7 @@ defmodule Phantom.Session do
       result =
         receive do
           {:phantom_resume, ^ref, response, next} ->
-            continue_request(session, next)
+            continue_request(session, next, ref)
             if is_map(response), do: {:ok, response}, else: :error
         after
           timeout -> :timeout
@@ -291,12 +291,18 @@ defmodule Phantom.Session do
 
   # Replies, progress, and logs for the session's request now go to the
   # follow-up call.
-  defp continue_request(%__MODULE__{request: request}, {pid, request_id, _token} = next) do
+  defp continue_request(%__MODULE__{request: request}, {pid, request_id, _token} = next, ref) do
     Process.put({:phantom_route, request.id}, next)
 
     if Process.get(:phantom_adopter) do
       Process.put(:phantom_adopter, pid)
       Process.put(:phantom_tool_request_id, request_id)
+
+      receive do
+        {:phantom_resume_call, ^ref, call} -> Process.put(:phantom_tool_call, call)
+      after
+        0 -> :ok
+      end
     end
   end
 
@@ -785,11 +791,6 @@ defmodule Phantom.Session do
       |> Map.update(:pending_elicit_ids, %{request.id => ref}, &Map.put(&1, request.id, ref))
       |> state.stream_fun.(request.id, "message", Request.to_json(request))
 
-    state =
-      if is_map_key(state.session.requests, tool_call_id),
-        do: update_in(state.session.requests[tool_call_id], &Telemetry.put_asked/1),
-        else: state
-
     Telemetry.elicitation_requested(telemetry, request.id)
     # The caller says how it ends, as only it knows when it stops waiting.
     send(pid, {:phantom_elicitation_requested, telemetry.ref, request.id})
@@ -939,7 +940,8 @@ defmodule Phantom.Session do
       Process.exit(pid, :shutdown)
     end
 
-    requests = Map.delete(state.session.requests, request_id)
+    {request, requests} = Map.pop(state.session.requests, request_id)
+    if request, do: Telemetry.cancelled(request, state.session)
     state = %{state | session: %{state.session | requests: requests}}
     maybe_finish(Map.put(state, :workers, workers))
   end
@@ -1233,16 +1235,18 @@ defmodule Phantom.Session do
   @doc false
   # Send the final response to a request. The transport tells telemetry that the
   # request finished, because it knows the response's size once it's encoded.
-  def write_response(state, %Request{id: id, method: method, call: %{}} = request, payload)
-      when not is_nil(id) and is_binary(method) do
-    state
-    |> Map.put(:finishing, {request, payload})
-    |> state.stream_fun.(id, "message", payload)
-  end
+  def write_response(state, request, payload) do
+    # No request is waiting for some responses, or it's a notification.
+    state =
+      if request && Telemetry.answerable?(request),
+        do: Map.put(state, :finishing, {request, payload}),
+        else: state
 
-  # No request is waiting for this one, or it's a notification.
-  def write_response(state, _request, payload),
-    do: state.stream_fun.(state, payload.id, "message", payload)
+    state
+    |> state.stream_fun.(payload.id, "message", payload)
+    # In case the transport had nowhere left to write it.
+    |> Telemetry.finish(nil)
+  end
 
   defp maybe_finish(state) do
     if Enum.any?(Map.keys(state.session.requests)) or not state.session.close_after_complete do
@@ -1262,13 +1266,10 @@ defmodule Phantom.Session do
     {:noreply, Map.put(state, :workers, workers)}
   end
 
-  # The worker's error response comes next.
-  def handle_info({:phantom_exception, request_id, exception, stacktrace}, state)
+  # The worker's error response comes next, unless its handler threw or exited.
+  def handle_info({:phantom_raised, request_id}, state)
       when is_map_key(state.session.requests, request_id) do
-    failed =
-      Telemetry.put_failure(state.session.requests[request_id], :error, exception, stacktrace)
-
-    {:noreply, put_in(state.session.requests[request_id], failed)}
+    {:noreply, update_in(state.session.requests[request_id], &Telemetry.put_raised/1)}
   end
 
   def handle_info({:DOWN, monitor_ref, :process, _pid, _reason}, state) do
@@ -1405,6 +1406,9 @@ defmodule Phantom.Session do
       Process.exit(pid, :shutdown)
     end)
 
+    for {_id, request} <- state.session.requests,
+        do: Telemetry.cancelled(request, state.session)
+
     # The HTTP transport runs this loop in its own process and returns the
     # conn as it was last sent.
     if conn = Map.get(state, :conn), do: send(self(), {:phantom_final_conn, conn})
@@ -1523,11 +1527,10 @@ defmodule Phantom.Session do
         )
 
         error = Request.error(request.id, Request.internal_error(Exception.message(exception)))
-        failed = Telemetry.put_failure(request, :error, exception, __STACKTRACE__)
 
         state
         |> release_in_flight(request.id)
-        |> write_response(failed, error)
+        |> state.stream_fun.(request.id, "message", error)
     end
   end
 

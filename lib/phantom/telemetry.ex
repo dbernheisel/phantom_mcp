@@ -14,15 +14,17 @@ defmodule Phantom.Telemetry do
 
   @url_elicitation_required -32042
 
-  @doc "When a request arrived, and its trace."
+  @doc "What a request's events share: when it arrived, its span and its trace."
   def start_call(%Request{} = request) do
     request
     |> trace()
-    |> Map.merge(%{started_at: System.monotonic_time(), failure: nil, task: nil, asked: false})
+    |> Map.merge(%{
+      started_at: System.monotonic_time(),
+      span_context: make_ref(),
+      task: nil,
+      raised: false
+    })
   end
-
-  @doc "Record that a request's handler asked the client something."
-  def put_asked(%Request{call: %{}} = request), do: put_in(request.call.asked, true)
 
   @doc "Record the task a request is about, which its response may leave out."
   def put_task(%Session{request: %Request{call: %{}}} = session, %Tasks{} = task),
@@ -30,59 +32,148 @@ defmodule Phantom.Telemetry do
 
   def put_task(session, _task), do: session
 
-  @doc "Record the failure that a request's error response stands for."
-  def put_failure(%Request{call: %{}} = request, kind, reason, stacktrace),
-    do: put_in(request.call.failure, unwrap(kind, reason, stacktrace))
-
-  # `Plug.Router` wraps what a resource raises, with the conn.
-  defp unwrap(_kind, %Plug.Conn.WrapperError{} = wrapper, _stacktrace),
-    do: {wrapper.kind, wrapper.reason, wrapper.stack}
-
-  defp unwrap(kind, reason, stacktrace), do: {kind, reason, stacktrace}
+  @doc "Record that a request's `[:phantom, :dispatch, :exception]` is out, so it doesn't stop."
+  def put_raised(%Request{call: %{}} = request), do: put_in(request.call.raised, true)
 
   @doc """
-  Emit `[:phantom, :dispatch, :finished]` for the response that
+  Run a request's dispatch. This is `:telemetry.span/3`, except that a tool or a
+  prompt is still running when it's dispatched, so `[:phantom, :dispatch, :stop]`
+  waits for the response. A request that won't get one stops here.
+  """
+  def dispatch(router, [method, params, request, session], fun) do
+    request = %{request | call: request.call || start_call(request)}
+
+    metadata = %{
+      method: method,
+      params: Request.redact_params(method, params, router),
+      request: request,
+      session: session,
+      trace_context: Request.trace_context(request)
+    }
+
+    :telemetry.execute(
+      [:phantom, :dispatch, :start],
+      %{monotonic_time: System.monotonic_time(), system_time: System.system_time()},
+      Map.put(metadata, :telemetry_span_context, request.call.span_context)
+    )
+
+    try do
+      fun.(request)
+    catch
+      kind, reason ->
+        exception(request, session, kind, reason, __STACKTRACE__, metadata)
+        :erlang.raise(kind, reason, __STACKTRACE__)
+    else
+      result ->
+        if not answerable?(request), do: stop(request, session, payload(result), nil)
+        result
+    end
+  end
+
+  @doc "Whether a request gets a response, unlike a notification or a client's response."
+  def answerable?(%Request{id: id, method: method}), do: not is_nil(id) and is_binary(method)
+
+  defp payload({:reply, result, _session}), do: %{result: result}
+  defp payload({:error, error, _session}), do: %{error: error}
+  defp payload({:error, error}), do: %{error: error}
+  defp payload(_result), do: %{}
+
+  @doc """
+  Emit `[:phantom, :dispatch, :exception]`. `metadata` is what the event has always
+  had, so it wins over what `[:phantom, :dispatch, :stop]` has under the same key.
+  """
+  def exception(request, session, kind, reason, stacktrace, metadata) do
+    execute(
+      :exception,
+      request,
+      request
+      |> call_metadata(session)
+      |> Map.merge(%{
+        outcome: :exception,
+        error_code: if(kind == :error, do: Request.internal_error().code),
+        response_size: nil,
+        task: nil
+      })
+      |> Map.merge(metadata)
+      |> Map.merge(%{kind: kind, reason: reason, stacktrace: stacktrace})
+    )
+  end
+
+  @doc """
+  Emit `[:phantom, :dispatch, :stop]` for the response that
   `Phantom.Session.write_response/3` is sending, if it's sending one. The
   transport calls this once it has encoded the response, to pass its size.
   """
   def finish(%{finishing: {request, payload}, session: session} = state, response_size) do
-    :telemetry.execute(
-      [:phantom, :dispatch, :finished],
-      %{duration: System.monotonic_time() - request.call.started_at},
-      finished_metadata(request, payload, session, response_size)
-    )
-
+    stop(request, session, payload, response_size)
     Map.delete(state, :finishing)
   end
 
   def finish(state, _response_size), do: state
 
-  defp finished_metadata(request, payload, session, response_size) do
+  @doc "Emit `[:phantom, :dispatch, :stop]` for a request that won't be answered any more."
+  def cancelled(%Request{} = request, session), do: stop(request, session, :cancelled, nil)
+
+  @doc """
+  Emit `[:phantom, :dispatch, :stop]` for a request that the calling process
+  dispatched and awaited, in place of a session.
+  """
+  def answered(%Request{id: id} = request, session, payload) do
+    receive do
+      {:phantom_raised, ^id} -> :ok
+    after
+      0 -> stop(request, session, payload, nil)
+    end
+  end
+
+  defp stop(%{call: %{raised: true}}, _session, _payload, _response_size), do: :ok
+
+  defp stop(request, session, payload, response_size) do
+    execute(
+      :stop,
+      request,
+      request
+      |> call_metadata(session)
+      |> Map.merge(%{
+        outcome: outcome(payload),
+        error_code: error_code(payload),
+        response_size: response_size,
+        task: task(request, payload, session)
+      })
+    )
+  end
+
+  defp execute(event, %{call: call}, metadata) do
+    now = System.monotonic_time()
+
+    :telemetry.execute(
+      [:phantom, :dispatch, event],
+      %{duration: now - call.started_at, monotonic_time: now},
+      Map.put(metadata, :telemetry_span_context, call.span_context)
+    )
+  end
+
+  defp call_metadata(request, session) do
     uri = recorded_uri(request, session)
 
-    request
-    |> failure_metadata(uri)
-    |> Map.merge(Map.take(request.call, [:trace_id, :span_id, :parent_span_id, :trace_origin]))
+    request.call
+    |> Map.take([:trace_id, :span_id, :parent_span_id, :trace_origin])
     |> Map.merge(%{
       method: request.method,
       name: name(request) || uri,
       params: params(request, uri),
-      outcome: outcome(request, payload),
-      error_code: error_code(payload),
       request_id: request.id,
       session_id: session.id,
       client_info: client_info(request, session),
-      protocol_version: protocol_version(request, session),
-      response_size: response_size,
-      task: task(request, payload, session)
+      protocol_version: protocol_version(request, session)
     })
   end
 
-  defp outcome(%{call: %{failure: {_kind, _reason, _stacktrace}}}, _payload), do: :exception
-  defp outcome(_request, %{error: %{code: @url_elicitation_required}}), do: :input_required
-  defp outcome(_request, %{error: _error}), do: :jsonrpc_error
+  defp outcome(:cancelled), do: :cancelled
+  defp outcome(%{error: %{code: @url_elicitation_required}}), do: :input_required
+  defp outcome(%{error: _error}), do: :jsonrpc_error
 
-  defp outcome(_request, %{result: %{} = result}) do
+  defp outcome(%{result: %{} = result}) do
     cond do
       field(result, :resultType) in ["input_required", "inputRequired"] -> :input_required
       field(result, :isError) == true -> :tool_error
@@ -90,26 +181,13 @@ defmodule Phantom.Telemetry do
     end
   end
 
-  defp outcome(_request, _payload), do: :ok
+  defp outcome(_payload), do: :ok
 
   defp error_code(%{error: %{} = error}), do: field(error, :code)
   defp error_code(_payload), do: nil
 
   # Handlers build results and errors with either kind of key.
   defp field(map, key), do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
-
-  # What a handler raises can hold the parameters of a resource's URI, or the
-  # client's answer to an elicitation. The arguments in a stacktrace can also hold
-  # the whole session.
-  defp failure_metadata(%{call: %{failure: {kind, reason, stacktrace}} = call} = request, uri) do
-    {redacted, stacktrace} = JSONSchema.redact_failure(kind, reason, stacktrace)
-    params = request.params
-    redact? = call.asked or params["uri"] != uri or is_map_key(params, "inputResponses")
-
-    %{kind: kind, reason: if(redact?, do: redacted, else: reason), stacktrace: stacktrace}
-  end
-
-  defp failure_metadata(_request, _uri), do: %{}
 
   defp name(%{method: method, params: %{"name" => name}})
        when method in ["tools/call", "prompts/get"] and is_binary(name),
@@ -135,6 +213,9 @@ defmodule Phantom.Telemetry do
   defp recorded_uri(_request, _session), do: nil
 
   # Stricter than `Phantom.Request.redact_params/3`, because these are for keeping.
+  # A client's response has none.
+  defp params(%{params: params}, _uri) when not is_map(params), do: nil
+
   defp params(request, uri) do
     request.method
     |> Request.redact_params(request.params, request.router)

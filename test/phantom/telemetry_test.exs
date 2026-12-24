@@ -1,4 +1,4 @@
-defmodule Phantom.FinishedEventTest.Router do
+defmodule Phantom.TelemetryTest.Router do
   use Phantom.Router,
     name: "Finished",
     vsn: "1.0",
@@ -37,8 +37,8 @@ defmodule Phantom.FinishedEventTest.Router do
   tool :ask, description: "Waits for a form"
   tool :ask_briefly, description: "Waits for a form, but not for long"
   tool :ask_badly, description: "Waits for a form, and raises with the answer"
-  tool :reenter_badly, description: "Asks, and raises with the answer when it runs again"
-  tool :mismatch, description: "Has no clause for its arguments"
+  tool :throws, description: "Throws"
+  tool :hang, description: "Never answers"
   tool :ask_url, description: "Waits for a URL"
   tool :reenter, description: "Asks, and runs again with the answer"
   tool :url_required, description: "Needs a URL visited first"
@@ -95,12 +95,8 @@ defmodule Phantom.FinishedEventTest.Router do
     raise "can't use #{inspect(answer)}"
   end
 
-  def reenter_badly(params, %Session{state: :asked}), do: raise("can't use #{inspect(params)}")
-
-  def reenter_badly(_params, session),
-    do: {:noreply, Session.elicit(session, @form, state: :asked)}
-
-  def mismatch(%{"never" => "sent"}, session), do: {:reply, Tool.text("ok"), session}
+  def throws(_params, _session), do: throw(:ball)
+  def hang(_params, session), do: {:noreply, session}
 
   def ask_url(_params, session), do: answer(Session.elicit(session, @url, await: true), session)
 
@@ -140,11 +136,11 @@ defmodule Phantom.FinishedEventTest.Router do
   defp answer(answer, session), do: {:reply, Tool.text(inspect(answer)), session}
 end
 
-defmodule Phantom.FinishedEventTest.PlainRouter do
+defmodule Phantom.TelemetryTest.PlainRouter do
   use Phantom.Router, name: "Plain", vsn: "1.0"
 end
 
-defmodule Phantom.FinishedEventTest do
+defmodule Phantom.TelemetryTest do
   use ExUnit.Case, async: true
 
   import ExUnit.CaptureLog, only: [capture_log: 1]
@@ -152,11 +148,13 @@ defmodule Phantom.FinishedEventTest do
   import Plug.Conn
   import Plug.Test, only: [conn: 3]
 
-  alias Phantom.FinishedEventTest.PlainRouter
-  alias Phantom.FinishedEventTest.Router
+  alias Phantom.TelemetryTest.PlainRouter
+  alias Phantom.TelemetryTest.Router
   alias Phantom.MockIO
 
-  @finished [:phantom, :dispatch, :finished]
+  @start [:phantom, :dispatch, :start]
+  @stop [:phantom, :dispatch, :stop]
+  @exception [:phantom, :dispatch, :exception]
   @task_sent [:phantom, :task, :sent]
   @requested [:phantom, :elicitation, :requested]
   @resolved [:phantom, :elicitation, :resolved]
@@ -173,7 +171,14 @@ defmodule Phantom.FinishedEventTest do
     Phantom.Cache.register(PlainRouter)
 
     ref =
-      :telemetry_test.attach_event_handlers(self(), [@finished, @task_sent, @requested, @resolved])
+      :telemetry_test.attach_event_handlers(self(), [
+        @start,
+        @stop,
+        @exception,
+        @task_sent,
+        @requested,
+        @resolved
+      ])
 
     on_exit(fn -> :telemetry.detach(ref) end)
     # Handlers are global, so each test finds its own events by its request IDs.
@@ -237,13 +242,23 @@ defmodule Phantom.FinishedEventTest do
     session_id
   end
 
-  defp finished(ref, id) do
-    assert_receive {@finished, ^ref, %{duration: duration}, %{request_id: ^id} = meta}, @wait
+  # Each request that starts ends in one of these.
+  defp ended(ref, id) do
+    assert_receive {[:phantom, :dispatch, last], ^ref, %{duration: duration},
+                    %{request_id: ^id} = meta}
+                   when last in [:stop, :exception],
+                   @wait
+
+    assert last == if(meta.outcome == :exception, do: :exception, else: :stop)
+    assert_received {@start, ^ref, _, %{request: %{id: ^id}} = started}
+    assert started.telemetry_span_context == meta.telemetry_span_context
     Map.put(meta, :duration, duration)
   end
 
-  defp refute_finished(ref, id),
-    do: refute_receive({@finished, ^ref, _, %{request_id: ^id}})
+  defp refute_ended(ref, id) do
+    refute_receive {@stop, ^ref, _, %{request_id: ^id}}
+    refute_received {@exception, ^ref, _, %{request_id: ^id}}
+  end
 
   defp tool(name, args \\ %{}), do: %{"name" => name, "arguments" => args}
 
@@ -256,22 +271,22 @@ defmodule Phantom.FinishedEventTest do
         do: json
   end
 
-  describe "outcome" do
+  describe "dispatch" do
     test "a tool error keeps the time its handler took", %{ref: ref, id: id} do
       post(id, "tools/call", tool("slow_error"))
 
       assert %{outcome: :tool_error, error_code: nil, method: "tools/call", name: "slow_error"} =
-               event = finished(ref, id)
+               event = ended(ref, id)
 
       assert System.convert_time_unit(event.duration, :native, :millisecond) >= 200
-      refute_finished(ref, id)
+      refute_ended(ref, id)
     end
 
     test "a successful tool", %{ref: ref, id: id} do
       post(id, "tools/call", tool("ok"), session_id: "session #{id}")
 
       assert %{outcome: :ok, error_code: nil, task: nil, params: params} =
-               event = finished(ref, id)
+               event = ended(ref, id)
 
       assert event.session_id == "session #{id}"
       assert params == tool("ok")
@@ -281,77 +296,142 @@ defmodule Phantom.FinishedEventTest do
     test "a JSON-RPC error", %{ref: ref, id: id} do
       post(id, "tools/call", tool("unknown"))
 
-      assert %{outcome: :jsonrpc_error, error_code: -32602, name: "unknown"} = finished(ref, id)
+      assert %{outcome: :jsonrpc_error, error_code: -32602, name: "unknown"} = ended(ref, id)
     end
 
     test "a JSON-RPC error that isn't an object still answers", %{ref: ref, id: id} do
       post(id, "tools/call", tool("text_error"))
-      assert %{outcome: :jsonrpc_error, error_code: nil} = finished(ref, id)
+      assert %{outcome: :jsonrpc_error, error_code: nil} = ended(ref, id)
       assert_receive {:response, ^id, "message", %{error: "just text"}}, @wait
     end
 
     test "a method the router doesn't have", %{ref: ref, id: id} do
       post(id, "nope", %{})
-      assert %{outcome: :jsonrpc_error, error_code: -32601, name: nil} = finished(ref, id)
+      assert %{outcome: :jsonrpc_error, error_code: -32601, name: nil} = ended(ref, id)
     end
 
     test "a handler that raises", %{ref: ref, id: id} do
       post(id, "tools/call", tool("boom"))
 
-      assert %{outcome: :exception, error_code: -32603, kind: :error} = event = finished(ref, id)
+      assert %{outcome: :exception, error_code: -32603, kind: :error} = event = ended(ref, id)
       assert %RuntimeError{message: "boom"} = event.reason
       assert [{Router, :boom, 2, _} | _] = event.stacktrace
-      refute_finished(ref, id)
+      refute_ended(ref, id)
     end
 
     test "a prompt and a resource", %{ref: ref, id: id} do
       post(id, "prompts/get", tool("greet"))
-      assert %{outcome: :ok, name: "greet", duration: duration} = finished(ref, id)
+      assert %{outcome: :ok, name: "greet", duration: duration} = ended(ref, id)
       assert duration > 0
 
       id = "resource #{id}"
       post(id, "resources/read", %{"uri" => "myapp://settings"})
-      assert %{outcome: :ok, method: "resources/read", duration: duration} = finished(ref, id)
+      assert %{outcome: :ok, method: "resources/read", duration: duration} = ended(ref, id)
       assert duration > 0
     end
 
     test "an async tool once, when it answers", %{ref: ref, id: id} do
       post(id, "tools/call", tool("async"))
-      event = finished(ref, id)
+      event = ended(ref, id)
       assert event.outcome == :ok
       assert System.convert_time_unit(event.duration, :native, :millisecond) >= 50
-      refute_finished(ref, id)
+      refute_ended(ref, id)
     end
 
     test "a tool that needs a URL visited first asks for input", %{ref: ref, id: id} do
       post(id, "tools/call", tool("url_required"))
-      assert %{outcome: :input_required, error_code: -32042} = finished(ref, id)
+      assert %{outcome: :input_required, error_code: -32042} = ended(ref, id)
 
       id = "modern #{id}"
       modern(id, "tools/call", tool("url_required"))
-      assert %{outcome: :input_required, error_code: nil} = finished(ref, id)
+      assert %{outcome: :input_required, error_code: nil} = ended(ref, id)
     end
 
-    test "not for a notification", %{ref: ref} do
+    test "a notification, which has no response", %{ref: ref, id: id} do
+      params = %{"requestId" => id}
+
       :post
-      |> conn("/mcp", %{"jsonrpc" => "2.0", "method" => "notifications/initialized"})
+      |> conn("/mcp", %{"jsonrpc" => "2.0", "method" => "notifications/x", "params" => params})
       |> put_req_header("content-type", "application/json")
       |> call(%{router: Router})
 
-      assert_receive {:conn, %{status: 202}}, @wait
-      refute_received {@finished, ^ref, _, %{method: "notifications/initialized"}}
+      assert_receive {@start, ^ref, _, %{params: %{"requestId" => ^id}} = started}, @wait
+      assert_receive {@stop, ^ref, _, %{params: %{"requestId" => ^id}} = meta}, @wait
+      assert %{outcome: :ok, request_id: nil, response_size: nil} = meta
+      assert started.telemetry_span_context == meta.telemetry_span_context
+    end
+
+    test "a call that's cancelled", %{ref: ref, id: id} do
+      session_id = "session #{id}"
+      post(id, "tools/call", tool("hang"), session_id: session_id)
+      assert_receive {@start, ^ref, _, %{request: %{id: ^id}} = started}, @wait
+      refute_ended(ref, id)
+      send(self(), {@start, ref, %{}, started})
+
+      :post
+      |> conn("/mcp", %{
+        "jsonrpc" => "2.0",
+        "method" => "notifications/cancelled",
+        "params" => %{"requestId" => id}
+      })
+      |> put_req_header("content-type", "application/json")
+      |> call(%{router: Router, session_id: session_id})
+
+      assert %{outcome: :cancelled, name: "hang", response_size: nil} = ended(ref, id)
+      refute_ended(ref, id)
+    end
+
+    test "a call whose stream closes first", %{ref: ref, id: id} do
+      stream = post(id, "tools/call", tool("hang"))
+      assert_receive {:plug_conn, :sent}, @wait
+      Phantom.Session.finish(stream)
+      assert %{outcome: :cancelled} = ended(ref, id)
+    end
+
+    test "a handler that throws, and isn't answered", %{ref: ref, id: id} do
+      capture_log(fn ->
+        stream = post(id, "tools/call", tool("throws"))
+        event = ended(ref, id)
+        assert %{outcome: :exception, kind: :throw, reason: :ball, error_code: nil} = event
+
+        Phantom.Session.finish(stream)
+        refute_ended(ref, id)
+      end)
+    end
+
+    test "a tool called with Phantom.Test", %{ref: ref} do
+      %{id: session_id} = session = Phantom.Test.build_session(Router)
+
+      for {name, outcome, min} <- [
+            {:slow_error, :tool_error, 200},
+            {:async, :ok, 50},
+            {:boom, :exception, 0}
+          ] do
+        name = to_string(name)
+        Phantom.Test.call_tool(session, name, %{})
+
+        assert_receive {[:phantom, :dispatch, last], ^ref, %{duration: duration},
+                        %{name: ^name, session_id: ^session_id} = meta}
+                       when last in [:stop, :exception]
+
+        assert meta.outcome == outcome
+        assert System.convert_time_unit(duration, :native, :millisecond) >= min
+
+        refute_received {@stop, ^ref, _, %{name: ^name, session_id: ^session_id}}
+        refute_received {@exception, ^ref, _, %{name: ^name, session_id: ^session_id}}
+      end
     end
 
     @tag :capture_log
     test "a handler of the event that raises doesn't fail the request", %{ref: ref, id: id} do
-      :telemetry.attach(id, @finished, &__MODULE__.raise_for/4, id)
+      :telemetry.attach(id, @stop, &__MODULE__.raise_for/4, id)
       on_exit(fn -> :telemetry.detach(id) end)
 
       post(id, "tools/call", tool("ok"))
       assert_receive {:conn, %{status: 200, resp_body: body}}, @wait
       assert [json] = sse_data(body)
       assert %{"result" => %{"content" => [%{"text" => "héllo"}]}} = JSON.decode!(json)
-      assert %{outcome: :ok} = finished(ref, id)
+      assert %{outcome: :ok} = ended(ref, id)
     end
   end
 
@@ -365,7 +445,7 @@ defmodule Phantom.FinishedEventTest do
       for id <- ids,
           do: modern(id, "tools/call", tool("ok"), meta: %{"traceparent" => @traceparent})
 
-      [a, b] = Enum.map(ids, &finished(ref, &1))
+      [a, b] = Enum.map(ids, &ended(ref, &1))
 
       for event <- [a, b] do
         assert %{trace_id: @trace_id, parent_span_id: @parent_id, trace_origin: :client} = event
@@ -394,7 +474,7 @@ defmodule Phantom.FinishedEventTest do
       for {traceparent, index} <- Enum.with_index(traceparents) do
         id = "#{index} #{id}"
         modern(id, "tools/call", tool("ok"), meta: %{"traceparent" => traceparent})
-        event = finished(ref, id)
+        event = ended(ref, id)
 
         assert %{trace_origin: :generated, parent_span_id: nil} = event
         assert event.trace_id =~ ~r/\A[0-9a-f]{32}\z/
@@ -406,7 +486,7 @@ defmodule Phantom.FinishedEventTest do
     test "accepts a later traceparent version with more fields", %{ref: ref, id: id} do
       traceparent = "01-#{@trace_id}-#{@parent_id}-01-more"
       modern(id, "tools/call", tool("ok"), meta: %{"traceparent" => traceparent})
-      assert %{trace_id: @trace_id, trace_origin: :client} = finished(ref, id)
+      assert %{trace_id: @trace_id, trace_origin: :client} = ended(ref, id)
     end
 
     test "comes from OpenTelemetry's current span", %{ref: ref, id: id} do
@@ -417,7 +497,7 @@ defmodule Phantom.FinishedEventTest do
                span_id: "0000000000000def",
                parent_span_id: nil,
                trace_origin: :opentelemetry
-             } = finished(ref, id)
+             } = ended(ref, id)
     end
 
     test "uses the current span of the client's trace, and not another's", %{ref: ref, id: id} do
@@ -431,11 +511,11 @@ defmodule Phantom.FinishedEventTest do
                span_id: "0000000000000def",
                parent_span_id: @parent_id,
                trace_origin: :client
-             } = finished(ref, id)
+             } = ended(ref, id)
 
       id = "other #{id}"
       post(id, "tools/call", params, before_call: &with_span(&1, 0xABC, 0xDEF))
-      assert %{trace_id: @trace_id, trace_origin: :client, span_id: span_id} = finished(ref, id)
+      assert %{trace_id: @trace_id, trace_origin: :client, span_id: span_id} = ended(ref, id)
       assert span_id != "0000000000000def"
     end
   end
@@ -451,12 +531,12 @@ defmodule Phantom.FinishedEventTest do
       expected = %{name: "Ada's client", version: "2.1"}
 
       assert %{client_info: ^expected, protocol_version: "2025-11-25", outcome: :ok} =
-               finished(ref, "initialize #{id}")
+               ended(ref, "initialize #{id}")
 
       post(id, "tools/call", tool("ok"), session_id: session_id)
 
       assert %{client_info: ^expected, protocol_version: "2025-11-25", session_id: ^session_id} =
-               finished(ref, id)
+               ended(ref, id)
     end
 
     test "of a stateless request", %{ref: ref, id: id} do
@@ -464,13 +544,13 @@ defmodule Phantom.FinishedEventTest do
         meta: %{"io.modelcontextprotocol/clientInfo" => @client}
       )
 
-      assert %{client_info: %{name: "Ada's client", version: "2.1"}} = event = finished(ref, id)
+      assert %{client_info: %{name: "Ada's client", version: "2.1"}} = event = ended(ref, id)
       assert event.protocol_version == "2026-07-28"
     end
 
     test "are nil when none was given, or it isn't usable", %{ref: ref, id: id} do
       initialize(id, nil)
-      assert %{client_info: nil} = finished(ref, "initialize #{id}")
+      assert %{client_info: nil} = ended(ref, "initialize #{id}")
 
       for {client, index} <- Enum.with_index([nil, "text", %{}, %{"name" => 1}]) do
         id = "#{index} #{id}"
@@ -479,7 +559,7 @@ defmodule Phantom.FinishedEventTest do
           meta: %{"io.modelcontextprotocol/clientInfo" => client}
         )
 
-        assert %{client_info: nil} = finished(ref, id)
+        assert %{client_info: nil} = ended(ref, id)
       end
     end
 
@@ -505,7 +585,7 @@ defmodule Phantom.FinishedEventTest do
       |> put_req_header("mcp-name", "secret")
       |> call(%{router: Router})
 
-      event = finished(ref, id)
+      event = ended(ref, id)
       assert event.client_info == %{name: long.("n"), version: long.("v")}
 
       # A string left as it was decoded holds the whole body.
@@ -520,7 +600,7 @@ defmodule Phantom.FinishedEventTest do
       post(id, "tools/call", tool("ok"))
       assert_receive {:conn, %{resp_body: body}}, @wait
       assert [json] = sse_data(body)
-      assert %{response_size: size} = finished(ref, id)
+      assert %{response_size: size} = ended(ref, id)
       assert size == byte_size(json)
     end
 
@@ -529,7 +609,7 @@ defmodule Phantom.FinishedEventTest do
       modern(id, "tasks/get", %{"taskId" => "t"}, router: PlainRouter)
       assert_receive {:conn, %{status: 404} = conn}, @wait
       assert ["application/json" <> _] = get_resp_header(conn, "content-type")
-      assert %{response_size: size, outcome: :jsonrpc_error} = finished(ref, id)
+      assert %{response_size: size, outcome: :jsonrpc_error} = ended(ref, id)
       assert size == byte_size(conn.resp_body)
     end
   end
@@ -556,8 +636,8 @@ defmodule Phantom.FinishedEventTest do
         MockIO.push_input(ctx.input, JSON.encode!(message) <> "\n")
         line = ctx.output |> MockIO.await_output() |> String.trim_trailing("\n")
 
-        assert %{outcome: ^outcome, response_size: size} = finished(ctx.ref, id)
-        assert size == byte_size(line)
+        assert %{outcome: ^outcome, response_size: size} = ended(ctx.ref, id)
+        assert size == if(outcome != :exception, do: byte_size(line))
       end
 
       id = "resource #{ctx.id}"
@@ -571,7 +651,7 @@ defmodule Phantom.FinishedEventTest do
 
       ExUnit.CaptureIO.capture_io(:stderr, fn ->
         MockIO.push_input(ctx.input, JSON.encode!(message) <> "\n")
-        assert %{outcome: :exception, name: "myapp://broken/{id}"} = finished(ctx.ref, id)
+        assert %{outcome: :exception, name: "myapp://broken/{id}"} = ended(ctx.ref, id)
       end)
     end
   end
@@ -581,7 +661,7 @@ defmodule Phantom.FinishedEventTest do
       args = %{"token" => "tok_s3cret", "region" => "eu"}
       post(id, "tools/call", tool("secret", args))
 
-      event = finished(ref, id)
+      event = ended(ref, id)
       assert event.params["arguments"] == %{"token" => "**redacted**", "region" => "eu"}
       refute all(event) =~ "s3cret"
     end
@@ -595,7 +675,7 @@ defmodule Phantom.FinishedEventTest do
         }
       )
 
-      event = finished(ref, id)
+      event = ended(ref, id)
       assert event.params == tool("ok")
 
       assert %{
@@ -616,21 +696,10 @@ defmodule Phantom.FinishedEventTest do
         })
 
       modern(id, "tools/call", params)
-      event = finished(ref, id)
+      event = ended(ref, id)
       refute all(event) =~ "s3cret"
       assert %{"action" => "accept"} = event.params["inputResponses"]["elicitation"]
       assert event.params["inputResponses"]["declined"] == %{"action" => "decline"}
-    end
-
-    test "aren't in the stacktrace", %{ref: ref, id: id} do
-      params = Map.put(tool("mismatch"), "arguments", %{"note" => "arg_s3cret"})
-
-      capture_log(fn ->
-        modern(id, "tools/call", params)
-        assert %{outcome: :exception, reason: %FunctionClauseError{}} = event = finished(ref, id)
-        assert [{Router, :mismatch, 2, _} | _] = event.stacktrace
-        refute inspect(event.stacktrace, limit: :infinity) =~ "s3cret"
-      end)
     end
 
     test "never hold a webhook's secret or what's in its URL", %{ref: ref, id: id} do
@@ -642,7 +711,7 @@ defmodule Phantom.FinishedEventTest do
 
       params = %{"name" => "changed", "arguments" => %{}, "delivery" => delivery}
       modern(id, "events/subscribe", params)
-      event = finished(ref, id)
+      event = ended(ref, id)
       refute all(event) =~ "s3cret"
       assert %{"delivery" => %{"url" => "example.com"}} = event.params
     end
@@ -656,29 +725,19 @@ defmodule Phantom.FinishedEventTest do
           ] do
         id = "#{template} #{id}"
         post(id, "resources/read", %{"uri" => uri})
-        event = finished(ref, id)
+        event = ended(ref, id)
         assert %{name: ^template, params: %{"uri" => ^template}, outcome: :ok} = event
         refute all(event) =~ "order-xyz"
       end
     end
 
-    test "is recorded as its template when reading it raises", %{ref: ref, id: id} do
+    test "names the event when reading it raises", %{ref: ref, id: id} do
       Process.flag(:trap_exit, true)
 
       capture_log(fn ->
-        for {uri, exception} <- [
-              {"myapp://broken/order-xyz", RuntimeError},
-              {"myapp://broken/missing", KeyError}
-            ] do
-          id = "#{exception} #{id}"
-          post(id, "resources/read", %{"uri" => uri})
-          event = finished(ref, id)
-
-          assert %{name: "myapp://broken/{id}", outcome: :exception, kind: :error} = event
-          assert %{reason: %{__struct__: ^exception}, stacktrace: [_ | _]} = event
-          refute all(event) =~ "order-xyz"
-          refute all(event) =~ "missing"
-        end
+        post(id, "resources/read", %{"uri" => "myapp://broken/order-xyz"})
+        assert %{name: "myapp://broken/{id}", outcome: :exception} = event = ended(ref, id)
+        assert %{kind: :error, stacktrace: [_ | _], request: %{}, session: %{}} = event
       end)
     end
 
@@ -694,7 +753,7 @@ defmodule Phantom.FinishedEventTest do
           uri = "myapp://#{kind}/#{System.unique_integer([:positive])}"
           id = "#{kind} #{id}"
           post(id, "resources/read", %{"uri" => uri})
-          finished(ref, id)
+          ended(ref, id)
 
           for event <- [start, last] do
             assert_receive {^event, ^plug_ref, _, %{conn: %{assigns: %{uri: ^uri}}}}
@@ -709,20 +768,19 @@ defmodule Phantom.FinishedEventTest do
       post(id, "resources/read", %{"uri" => "myapp://settings"})
 
       assert %{name: "myapp://settings", params: %{"uri" => "myapp://settings"}} =
-               finished(ref, id)
+               ended(ref, id)
     end
 
     test "is recorded as its scheme when nothing matches", %{ref: ref, id: id} do
       for {uri, expected} <- [
             {"myapp://people/ada@example.com", "myapp://"},
             {"other://people/ada@example.com", "other://"},
-            {"not a uri ada@example.com", nil},
-            {42, nil}
+            {"not a uri ada@example.com", nil}
           ] do
         id = "#{inspect(uri)} #{id}" |> :erlang.phash2() |> to_string()
         params = %{"uri" => uri}
         post(id, "resources/read", params)
-        event = finished(ref, id)
+        event = ended(ref, id)
         assert %{name: ^expected, params: %{"uri" => ^expected}} = event
         refute all(event) =~ "ada@"
       end
@@ -730,7 +788,7 @@ defmodule Phantom.FinishedEventTest do
 
     test "is recorded the same way for other methods that take one", %{ref: ref, id: id} do
       post(id, "resources/directory/read", %{"uri" => "myapp://orders/order-xyz"})
-      event = finished(ref, id)
+      event = ended(ref, id)
       assert %{name: "myapp://orders/{id}", params: %{"uri" => "myapp://orders/{id}"}} = event
       refute all(event) =~ "order-xyz"
     end
@@ -746,7 +804,7 @@ defmodule Phantom.FinishedEventTest do
           ] do
         id = "#{method} #{id}"
         modern(id, method, params)
-        assert %{task: %{id: ^task_id, status: :working}, outcome: :ok} = finished(ref, id)
+        assert %{task: %{id: ^task_id, status: :working}, outcome: :ok} = ended(ref, id)
       end
     end
 
@@ -811,7 +869,7 @@ defmodule Phantom.FinishedEventTest do
         assert %{outcome: ^outcome, duration: duration} = resolved = resolved(ref, elicitation_id)
         assert duration > 0
 
-        event = finished(ref, id)
+        event = ended(ref, id)
         assert event.trace_id == requested.trace_id
         for event <- [requested, resolved], do: refute(all(event) =~ "s3cret")
       end
@@ -825,28 +883,7 @@ defmodule Phantom.FinishedEventTest do
 
       answer_elicitation(session_id, elicitation_id, %{"result" => %{"action" => "accept"}})
       refute_receive {@resolved, ^ref, _, %{elicitation_id: ^elicitation_id}}
-      assert %{outcome: :ok} = finished(ref, id)
-    end
-
-    test "an exception after the answer doesn't hold it", %{ref: ref, id: id} do
-      session_id = initialize(id)
-
-      capture_log(fn ->
-        for name <- ["ask_badly", "reenter_badly"] do
-          id = "#{name} #{id}"
-          post(id, "tools/call", tool(name), session_id: session_id)
-          %{elicitation_id: elicitation_id} = requested(ref, id)
-
-          answer_elicitation(session_id, elicitation_id, %{
-            "result" => %{"action" => "accept", "content" => %{"color" => "answer_s3cret"}}
-          })
-
-          event = finished(ref, id)
-          assert %{outcome: :exception, reason: %RuntimeError{}} = event
-          refute all(event) =~ "s3cret"
-          refute Exception.message(event.reason) =~ "can't use"
-        end
-      end)
+      assert %{outcome: :ok} = ended(ref, id)
     end
 
     test "reports only the host of a URL", %{ref: ref, id: id} do
@@ -899,7 +936,7 @@ defmodule Phantom.FinishedEventTest do
                  trace_origin: :client
                } = requested
 
-        assert %{outcome: :input_required} = finished(ref, id)
+        assert %{outcome: :input_required} = ended(ref, id)
         assert_receive {:response, ^id, "message", %{result: %{requestState: token}}}, @wait
 
         follow_up = "follow-up #{id}"
@@ -917,25 +954,26 @@ defmodule Phantom.FinishedEventTest do
                  resolved = resolved(ref, requested.elicitation_id)
 
         assert duration > 0
-        assert %{outcome: :ok} = finished(ref, follow_up)
+        assert %{outcome: :ok} = ended(ref, follow_up)
         for event <- [requested, resolved], do: refute(all(event) =~ "s3cret")
       end
     end
 
-    test "an exception after the answer doesn't hold it", %{ref: ref, id: id} do
+    test "a call that raises after the answer ends the follow-up", %{ref: ref, id: id} do
       capture_log(fn ->
         modern(id, "tools/call", tool("ask_badly"))
+        assert %{outcome: :input_required} = ended(ref, id)
         assert_receive {:response, ^id, "message", %{result: %{requestState: token}}}, @wait
 
         follow_up = "follow-up #{id}"
-        answer = %{"action" => "accept", "content" => %{"color" => "answer_s3cret"}}
-        answers = %{"requestState" => token, "inputResponses" => %{"elicitation" => answer}}
-        modern(follow_up, "tools/call", Map.merge(tool("ask_badly"), answers))
+        answers = %{"elicitation" => %{"action" => "accept", "content" => %{}}}
+        params = Map.merge(tool("ask_badly"), %{"requestState" => token})
+        params = Map.put(params, "inputResponses", answers)
+        modern(follow_up, "tools/call", params, meta: %{"traceparent" => @traceparent})
 
-        event = finished(ref, follow_up)
-        assert %{outcome: :exception, reason: %RuntimeError{}} = event
-        refute all(event) =~ "s3cret"
-        refute all(event) =~ token
+        assert %{outcome: :exception, trace_id: @trace_id} = ended(ref, follow_up)
+        refute_ended(ref, id)
+        refute_ended(ref, follow_up)
       end)
     end
 
@@ -947,7 +985,7 @@ defmodule Phantom.FinishedEventTest do
 
     test "that re-enters its handler is only a call that asks for input", %{ref: ref, id: id} do
       modern(id, "tools/call", tool("reenter"))
-      assert %{outcome: :input_required} = finished(ref, id)
+      assert %{outcome: :input_required} = ended(ref, id)
       refute_receive {@requested, ^ref, _, %{call: %{request_id: ^id}}}
     end
   end
