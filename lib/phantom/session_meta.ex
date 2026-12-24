@@ -35,6 +35,16 @@ defmodule Phantom.SessionMeta do
     end
   end
 
+  @doc "Every session on this node, with its metadata. Unlike `get/1`, it doesn't keep them longer."
+  def list do
+    if table?(),
+      do:
+        :ets.select(@table, [
+          {{:"$1", :"$2", :"$3"}, [{:>, :"$3", now()}], [{{:"$1", :"$2"}}]}
+        ]),
+      else: []
+  end
+
   @doc "Whether session metadata is kept on this node."
   def available?, do: table?()
 

@@ -370,4 +370,148 @@ defmodule Phantom.Dashboard.Components do
   """
   def count(1, one, _many), do: "1 #{one}"
   def count(number, _one, many), do: "#{format_number(number)} #{many}"
+
+  ## The pages on the history
+
+  @doc "In place of a page's contents while no node that answered records calls."
+  def recording_off(assigns) do
+    ~H"""
+    <p>Phantom isn't recording calls.</p>
+    <p>Turn it on in your configuration. Calls made before then aren't shown.</p>
+    <details>
+      <summary>How to turn it on</summary>
+      <pre>config :phantom_mcp_dashboard, :history, capture: true</pre>
+      <p class="fine">
+        Then restart the application. The history keeps the arguments of calls, except for fields with <code>redact: true</code>.
+      </p>
+    </details>
+    """
+  end
+
+  @doc "Whether these histories have nothing to show: they're empty, and aren't recorded."
+  def recording_off?(histories),
+    do: not entries?(histories) and Enum.all?(histories, &is_nil(&1.recording_since))
+
+  @doc "Whether there's an entry of any kind, such as A2A requests, which can push every call out."
+  def entries?(histories), do: Enum.any?(histories, & &1.oldest_at)
+
+  @doc "How far back each node's history goes, when that says more than the page does."
+  attr :id, :string, required: true, doc: "the page's own id"
+  attr :read, :map, required: true, doc: "what the page read, with its `histories`"
+
+  def histories(assigns) do
+    ~H"""
+    <ul :if={histories?(@read.histories)} id={"#{@id}-history"} class="fine">
+      <li :for={history <- @read.histories}>
+        History on <code>{history.node}</code> {how_far(history, @read.read_at)}
+      </li>
+    </ul>
+    """
+  end
+
+  defp histories?(histories) do
+    recording = histories |> Enum.map(&(&1.recording_since != nil)) |> Enum.uniq()
+    entries?(histories) or length(recording) > 1
+  end
+
+  defp how_far(%{oldest_at: nil, recording_since: nil}, _read_at), do: "isn't recorded."
+  defp how_far(%{oldest_at: nil}, _read_at), do: "is empty."
+
+  defp how_far(%{oldest_at: at, recording_since: nil}, read_at),
+    do: "goes back to #{format_unix(at, read_at)}, and isn't recorded now."
+
+  defp how_far(%{oldest_at: at, full: true}, read_at),
+    do: "goes back to #{format_unix(at, read_at)}. It's full, so each new entry drops the oldest."
+
+  defp how_far(%{oldest_at: at}, read_at), do: "goes back to #{format_unix(at, read_at)}."
+
+  @doc """
+  Which rows of a long table are shown, with buttons that send `turn_page` with where
+  `to`: `previous` or `next`. Its contents name the rows.
+  """
+  attr :id, :string, required: true
+  attr :before, :integer, required: true, doc: "how many rows are before the ones shown"
+  attr :shown, :integer, required: true
+  attr :total, :integer, required: true
+  attr :myself, :any, required: true
+  slot :inner_block, required: true
+
+  def turn_page(%{before: before, shown: shown, total: total} = assigns) do
+    assigns = assign(assigns, first?: before == 0, last?: before + shown == total)
+
+    ~H"""
+    <p :if={not (@first? and @last?)} id={@id} class="fine">
+      Showing {format_number(@before + 1)}–{format_number(@before + @shown)} of {format_number(@total)} {render_slot(
+        @inner_block
+      )}.
+      <button
+        :for={{to, title, end?} <- [{"previous", "Previous", @first?}, {"next", "Next", @last?}]}
+        type="button"
+        class="link"
+        disabled={end?}
+        phx-click="turn_page"
+        phx-value-to={to}
+        phx-target={@myself}
+      >{title}</button>
+    </p>
+    """
+  end
+
+  @doc "A cell's text, or a dash without one."
+  attr :text, :any, required: true
+  def value(%{text: nil} = assigns), do: ~H|<span class="mute">–</span>|
+  def value(assigns), do: ~H"{@text}"
+
+  @doc """
+  The class of a share of calls that failed: it needs a look from 10%.
+
+      iex> Enum.map([nil, 0.09, 0.1], &Phantom.Dashboard.Components.error_level/1)
+      [nil, nil, :hot]
+  """
+  def error_level(rate) when is_float(rate) and rate >= 0.1, do: :hot
+  def error_level(_rate), do: nil
+
+  @doc """
+  A share as a percentage.
+
+      iex> Enum.map([nil, 0.0, 0.0001, 0.142, 1.0], &Phantom.Dashboard.Components.format_percent/1)
+      [nil, "0%", "<0.1%", "14.2%", "100%"]
+  """
+  def format_percent(nil), do: nil
+
+  def format_percent(rate) do
+    case Float.round(rate * 100, 1) do
+      +0.0 when rate > 0 -> "<0.1%"
+      percent when percent == trunc(percent) -> "#{trunc(percent)}%"
+      percent -> "#{percent}%"
+    end
+  end
+
+  @doc "`format_time/2` of a time in microseconds of system time, as the history has them."
+  def format_unix(microseconds, read_at),
+    do: microseconds |> DateTime.from_unix!(:microsecond) |> format_time(read_at)
+
+  @doc """
+  How long before the page was read a time in microseconds was. Another node's clock can
+  be ahead.
+
+      iex> read_at = ~U[2026-12-23 14:00:00Z]
+      iex> for seconds <- [-5, 34, 3_599, 7_845, 14_400, 183_600] do
+      ...>   at = DateTime.to_unix(read_at, :microsecond) - seconds * 1_000_000
+      ...>   Phantom.Dashboard.Components.format_age(at, read_at)
+      ...> end
+      ["0 s", "34 s", "59 min", "2 h 10 min", "4 h", "2 d 3 h"]
+  """
+  def format_age(microseconds, read_at) do
+    seconds = max(0, div(DateTime.to_unix(read_at, :microsecond) - microseconds, 1_000_000))
+
+    case {div(seconds, 86_400), rem(div(seconds, 3_600), 24), rem(div(seconds, 60), 60)} do
+      {0, 0, 0} -> "#{seconds} s"
+      {0, 0, minutes} -> "#{minutes} min"
+      {0, hours, 0} -> "#{hours} h"
+      {0, hours, minutes} -> "#{hours} h #{minutes} min"
+      {days, 0, _minutes} -> "#{days} d"
+      {days, hours, _minutes} -> "#{days} d #{hours} h"
+    end
+  end
 end

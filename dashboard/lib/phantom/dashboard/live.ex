@@ -7,6 +7,7 @@ defmodule Phantom.Dashboard.Live do
   alias Phantom.Dashboard.Assets
   alias Phantom.Dashboard.CallLatency
   alias Phantom.Dashboard.Calls
+  alias Phantom.Dashboard.Clients
   alias Phantom.Dashboard.DBPool
   alias Phantom.Dashboard.DBStats
   alias Phantom.Dashboard.Errors
@@ -21,6 +22,7 @@ defmodule Phantom.Dashboard.Live do
   alias Phantom.Dashboard.Phoenix
   alias Phantom.Dashboard.Ports
   alias Phantom.Dashboard.Processes
+  alias Phantom.Dashboard.Sessions
   alias Phantom.Dashboard.Supervisors
   alias Phantom.Dashboard.System
   alias Phantom.Dashboard.Telemetry
@@ -39,6 +41,8 @@ defmodule Phantom.Dashboard.Live do
       opens_on: "all"
     },
     %{path: "calls", title: "Calls", group: "MCP", component: Calls},
+    %{path: "sessions", title: "Sessions", group: "MCP", component: Sessions},
+    %{path: "clients", title: "Clients", group: "MCP", component: Clients},
     %{path: "overview", title: "Overview", group: "Node", component: Overview},
     %{path: "system", title: "System", group: "Node", component: System},
     %{path: "os", title: "OS", group: "Node", component: OS},
@@ -141,6 +145,7 @@ defmodule Phantom.Dashboard.Live do
           runtime_opts={@runtime_opts}
           map_script={Assets.pele_path(@base_path)}
           tasks_path={path_of("tasks", assigns)}
+          clients_path={path_of("clients", assigns)}
           base_path={@base_path}
           count_to={self()}
           {kept(@page, @node, @process)}
