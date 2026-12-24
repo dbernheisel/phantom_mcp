@@ -218,6 +218,22 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
     assert DETSStore.tasks(name) == [Map.put(task, :name, "start_task")]
   end
 
+  test "saves rejections, and drops the oldest from the file too", %{name: name} = ctx do
+    start_store(ctx, max_entries: 3)
+    reject = &(:ok = DETSStore.record_rejection(name, %{at: &1, reason: :forbidden}))
+    Enum.each(1..3, reject)
+    save(name)
+    Enum.each(4..5, reject)
+    :ok = stop_supervised(DETSStore)
+
+    start_store(ctx, max_entries: 3)
+    assert Enum.map(DETSStore.rejections(name), & &1.at) == [5, 4, 3]
+    assert :dets.info(name, :size) == 3
+
+    reject.(6)
+    assert Enum.map(DETSStore.rejections(name), & &1.at) == [6, 5, 4]
+  end
+
   test "saves an elicitation that was asked again since the last save", %{name: name} = ctx do
     start_store(ctx)
 

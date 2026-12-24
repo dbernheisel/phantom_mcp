@@ -18,7 +18,7 @@ defmodule Phantom.Dashboard.History do
 
   Past `:max_entries`, each new entry drops the oldest one. The bound counts
   entries, not bytes, so what each entry holds decides how much memory the
-  history takes. As many elicitations and tasks are kept beside them, and the
+  history takes. As many elicitations, tasks and rejections are kept beside them, and the
   elicitations that still wait for an answer are kept past the bound.
 
   Each node keeps its own history, and nothing is shared between nodes. To read
@@ -51,6 +51,18 @@ defmodule Phantom.Dashboard.History do
   A task that a tool answered with is listed by `tasks/0`, with the state that a client
   was last told. That includes the answers to `tasks/get`, which have no entry of their
   own, as a client can poll a task every few seconds.
+
+  ### Requests turned away
+
+  Those that `m:Phantom.Plug#module-rejected-requests` refuses are recorded only when you turn
+  that on beside `:capture`, since they say who was turned away:
+
+      config :phantom_mcp_dashboard, :history, capture: true, auth_failures: true
+
+  They're listed by `rejections/0`, apart from the entries, so that a client that's refused
+  over and over never pushes a call out of the history.
+
+  ### What a call has
 
   A call has these keys besides the ones of `t:Phantom.Dashboard.History.Store.entry/0`:
 
@@ -90,6 +102,8 @@ defmodule Phantom.Dashboard.History do
     * An A2A message, or more of a webhook's URL than its host.
     * An exception's text, which can hold any of these, or the arguments in its stack
       trace.
+    * A token or a header of a request that was turned away, except for an origin that was
+      refused.
 
   It does store the other arguments of a tool or prompt, up to the size of a request. A
   task's ID acts as a bearer token, so protect the history as you do your logs.
@@ -117,7 +131,7 @@ defmodule Phantom.Dashboard.History do
     {store, opts} = Keyword.pop(config, :store, ETSStore)
 
     opts
-    |> Keyword.delete(:capture)
+    |> Keyword.drop([:capture, :auth_failures])
     |> Keyword.put(:name, __MODULE__)
     |> store.child_spec()
     |> Supervisor.child_spec(id: __MODULE__)
@@ -165,8 +179,8 @@ defmodule Phantom.Dashboard.History do
   def counts(filters \\ []), do: store().counts(__MODULE__, filters)
 
   @doc """
-  Drop all but the newest `keep` entries, and all but as many tasks, and elicitations,
-  waiting or not. `trim(0)` clears the history.
+  Drop all but the newest `keep` entries, and all but as many tasks, rejections, and
+  elicitations, waiting or not. `trim(0)` clears the history.
   """
   def trim(keep), do: store().trim(__MODULE__, keep)
 
@@ -254,6 +268,28 @@ defmodule Phantom.Dashboard.History do
   The last three are only there once that happened on this node.
   """
   def tasks, do: store().tasks(__MODULE__)
+
+  @doc """
+  Record a request that was turned away. Past the bound, the oldest of these is dropped, and
+  no entry.
+  """
+  def record_rejection(rejection), do: store().record_rejection(__MODULE__, rejection)
+
+  @doc """
+  The requests that were turned away, newest first:
+
+    * `:at` - when, in microseconds of system time.
+    * `:reason` - as `m:Phantom.Plug#module-rejected-requests` has them, such as
+      `:unauthorized`, or your application's own, such as `:rate_limited`.
+    * `:status` - the HTTP status it was answered with.
+    * `:path` - where your router forwards to Phantom.
+    * `:origin` - the one that was refused, as the client sent it, when that's the reason.
+  """
+  def rejections, do: store().rejections(__MODULE__)
+
+  @doc false
+  # Whether the application turned on recording and showing the requests turned away.
+  def auth_failures?, do: config()[:auth_failures] == true
 
   @typedoc "See `t:Phantom.Dashboard.History.Store.entry/0`."
   @type entry :: Store.entry()

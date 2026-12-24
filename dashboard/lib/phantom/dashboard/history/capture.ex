@@ -28,19 +28,29 @@ defmodule Phantom.Dashboard.History.Capture do
     [:phantom, :a2a, :push, :dropped]
   ]
 
+  @rejected [:phantom, :plug, :request, :rejected]
+
   @calls ["tools/call", "prompts/get", "resources/read"]
 
-  def attach(recorder),
-    do: :telemetry.attach_many(__MODULE__, @events, &__MODULE__.handle_event/4, recorder)
+  def attach(recorder) do
+    events = if History.auth_failures?(), do: [@rejected | @events], else: @events
+    :telemetry.attach_many(__MODULE__, events, &__MODULE__.handle_event/4, recorder)
+  end
 
   def detach, do: :telemetry.detach(__MODULE__)
 
   @doc "The methods whose requests are recorded as calls."
   def calls, do: @calls
 
-  @doc "Since when this node records, in microseconds of system time, or nil when it doesn't."
-  def recording_since do
-    Enum.find_value(:telemetry.list_handlers([:phantom, :dispatch, :stop]), fn
+  @doc "The event of a request that was turned away."
+  def rejected, do: @rejected
+
+  @doc """
+  Since when this node records an event, by default calls, in microseconds of system time, or
+  nil when it doesn't.
+  """
+  def recording_since(event \\ [:phantom, :dispatch, :stop]) do
+    Enum.find_value(:telemetry.list_handlers(event), fn
       %{id: __MODULE__, config: {_recorder, _counts, since}} -> since
       _another -> nil
     end)
@@ -116,6 +126,19 @@ defmodule Phantom.Dashboard.History.Capture do
   defp capture([:phantom, :elicitation, :resolved], _measurements, meta) do
     resolution = %{outcome: meta.outcome, resolved_at: now()}
     write(&History.resolve_elicitation/2, [meta.elicitation_id, resolution])
+  end
+
+  # An application emits it too, for what it refuses itself, and can put anything in it.
+  defp capture(@rejected, _measurements, %{reason: reason} = meta) when is_atom(reason) do
+    rejection = %{
+      at: now(),
+      reason: reason,
+      status: if(is_integer(meta[:status]), do: meta[:status]),
+      path: if(is_binary(meta[:path]), do: meta[:path]),
+      origin: if(reason == :origin_not_allowed and is_binary(meta[:origin]), do: meta[:origin])
+    }
+
+    write(&History.record_rejection/1, [rejection])
   end
 
   # Nothing in an A2A message can be marked as sensitive, so none of it is stored.

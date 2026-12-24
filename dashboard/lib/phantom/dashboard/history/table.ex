@@ -6,12 +6,17 @@ defmodule Phantom.Dashboard.History.Table do
   # table is in recorded order and a full table has the newest `max_entries`
   # numbers. An elicitation's row is keyed by `{:elicitation, id}`, as it's updated
   # once it's resolved, and a task's by `{:task, id}`, as it's updated each time its
-  # state is sent. Erlang orders integers before atoms before tuples, so the rows are
-  # the entries, then the bound's own row, then the elicitations and tasks.
+  # state is sent. A rejection's is keyed by `{:rejection, seq}`, with a counter of its own.
+  # Erlang orders integers before atoms before tuples, so the rows are the entries, then
+  # the bound's own row, then the elicitations, rejections and tasks.
 
   @entry_keys [:trace_id, :trace_origin, :client_name, :client_version, :task_id]
   @filters [:method, :name, :session_id, :since, :until] ++ @entry_keys
   @default_max_entries 1_000
+
+  # Which of the counter's numbers is whose.
+  @entry_seq 1
+  @rejection_seq 2
 
   def default_max_entries, do: @default_max_entries
 
@@ -27,10 +32,12 @@ defmodule Phantom.Dashboard.History.Table do
 
   # Numbers continue after the rows already in the table.
   def set_bound(name, max_entries) when is_integer(max_entries) and max_entries > 0 do
-    counter = :atomics.new(1, signed: false)
-    :atomics.put(counter, 1, last_seq(name))
+    counter = :atomics.new(2, signed: false)
+    :atomics.put(counter, @entry_seq, last_seq(name))
+    :atomics.put(counter, @rejection_seq, last_rejection_seq(name))
     :ets.insert(name, {:bound, counter, max_entries})
     drop_entries(name, counter, max_entries)
+    drop_rejections(name, counter, max_entries)
     drop_ended_elicitations(name)
     drop_tasks(name, max_entries)
   end
@@ -42,9 +49,17 @@ defmodule Phantom.Dashboard.History.Table do
     end
   end
 
+  # An atom, so it's after every number.
+  defp last_rejection_seq(name) do
+    case :ets.prev(name, {:rejection, :last}) do
+      {:rejection, seq} -> seq
+      _another -> 0
+    end
+  end
+
   def record(name, %{at: at, method: method} = entry) when is_integer(at) do
     [{:bound, counter, max_entries}] = :ets.lookup(name, :bound)
-    seq = :atomics.add_get(counter, 1, 1)
+    seq = :atomics.add_get(counter, @entry_seq, 1)
     row = {seq, at, method, Map.get(entry, :name), Map.get(entry, :session_id), entry}
     :ets.insert(name, row)
     drop_entries(name, counter, max_entries)
@@ -53,6 +68,7 @@ defmodule Phantom.Dashboard.History.Table do
   def trim(name, keep) when is_integer(keep) and keep >= 0 do
     [{:bound, counter, _max_entries}] = :ets.lookup(name, :bound)
     drop_entries(name, counter, keep)
+    drop_rejections(name, counter, keep)
 
     name
     |> all_elicitations()
@@ -63,7 +79,7 @@ defmodule Phantom.Dashboard.History.Table do
   end
 
   defp drop_entries(name, counter, keep),
-    do: drop_through(name, :atomics.get(counter, 1) - keep)
+    do: drop_through(name, :atomics.get(counter, @entry_seq) - keep)
 
   # Drops from the oldest row up, not only the row that just passed the bound,
   # so a row that a slow writer inserts late is dropped by the next one.
@@ -74,6 +90,30 @@ defmodule Phantom.Dashboard.History.Table do
         drop_through(name, last)
 
       _newer_or_bound ->
+        :ok
+    end
+  end
+
+  def record_rejection(name, %{at: at} = rejection) when is_integer(at) do
+    [{:bound, counter, max_entries}] = :ets.lookup(name, :bound)
+    seq = :atomics.add_get(counter, @rejection_seq, 1)
+    :ets.insert(name, {{:rejection, seq}, rejection})
+    drop_rejections(name, counter, max_entries)
+  end
+
+  def rejections(name),
+    do: :ets.select_reverse(name, [{{{:rejection, :_}, :"$1"}, [], [:"$1"]}])
+
+  defp drop_rejections(name, counter, keep),
+    do: drop_rejections_through(name, :atomics.get(counter, @rejection_seq) - keep)
+
+  defp drop_rejections_through(name, last) do
+    case :ets.next(name, {:rejection, 0}) do
+      {:rejection, seq} = oldest when seq <= last ->
+        :ets.delete(name, oldest)
+        drop_rejections_through(name, last)
+
+      _newer_or_another ->
         :ok
     end
   end
@@ -167,12 +207,13 @@ defmodule Phantom.Dashboard.History.Table do
   @doc """
   Each row's key, with what tells its versions apart: when an elicitation was asked,
   as the same question can be asked again, and its outcome, or when a task's state was
-  last sent, and a hash of the task. An entry has one version.
+  last sent, and a hash of the task. An entry has one version, and so has a rejection.
   """
   def versions(name) do
     name
     |> :ets.select([
       {{:"$1", :_, :_, :_, :_, :_}, [], [{{:"$1", nil}}]},
+      {{{:rejection, :"$1"}, :_}, [], [{{{{:rejection, :"$1"}}, nil}}]},
       {{{:elicitation, :"$1"}, :"$2", :"$3"}, [],
        [{{{{:elicitation, :"$1"}}, {{{:map_get, :requested_at, :"$3"}, :"$2"}}}}]},
       {{{:task, :"$1"}, :"$2", :_}, [], [{{{{:task, :"$1"}}, :"$2"}}]}

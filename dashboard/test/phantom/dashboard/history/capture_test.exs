@@ -169,6 +169,27 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       assert attached() == []
     end
 
+    test "leaves out the requests turned away until that's turned on too", %{id: id} do
+      rejected = [:phantom, :plug, :request, :rejected]
+
+      for config <- [
+            [capture: true],
+            [capture: true, auth_failures: false],
+            [auth_failures: true]
+          ] do
+        restart(config)
+        refute rejected in attached()
+        refute Capture.recording_since(rejected)
+      end
+
+      restart(capture: true, auth_failures: true)
+      assert rejected in attached()
+      assert Capture.recording_since(rejected) == Capture.recording_since()
+
+      post(id, "tools/call", tool("echo"))
+      assert %{outcome: :ok} = entry(name: "echo")
+    end
+
     test "detaches when the application stops while its store hangs" do
       restart(capture: true)
       break_store({:wait, self()})
@@ -891,6 +912,95 @@ defmodule Phantom.Dashboard.History.CaptureTest do
         "inputResponses" => %{"elicitation" => response}
       })
     )
+  end
+
+  describe "a request turned away" do
+    @rejected [:phantom, :plug, :request, :rejected]
+
+    setup do
+      stop_supervised!(Recorder)
+      Application.put_env(:phantom_mcp_dashboard, :history, auth_failures: true)
+      start_supervised!(Recorder)
+      :ok
+    end
+
+    defp turn_away(headers) do
+      conn = Plug.Test.conn(:post, "/mcp", %{"id" => 1, "method" => "ping"})
+
+      conn =
+        Enum.reduce(headers, conn, fn {name, value}, conn ->
+          Plug.Conn.put_req_header(conn, name, value)
+        end)
+
+      assert %{status: 403} = Phantom.Plug.call(conn, Phantom.Plug.init(router: MCPRouter))
+      sync()
+    end
+
+    test "is kept with its reason and the origin that was refused, apart from the calls" do
+      before = System.system_time(:microsecond)
+      turn_away([{"origin", "https://evil.example"}])
+
+      assert [%{at: at} = rejection] = History.rejections()
+      assert at >= before
+
+      assert Map.delete(rejection, :at) == %{
+               reason: :origin_not_allowed,
+               status: 403,
+               path: nil,
+               origin: "https://evil.example"
+             }
+
+      assert History.list() == []
+    end
+
+    test "has no token and no other header" do
+      turn_away([
+        {"origin", "https://evil.example"},
+        {"authorization", "Bearer token_s3cret"},
+        {"cookie", "session=cookie_s3cret"},
+        {"mcp-session-id", "session_s3cret"}
+      ])
+
+      assert [_rejection] = History.rejections()
+      refute stored() =~ "s3cret"
+    end
+
+    test "has nothing else that an application puts in the event of its own" do
+      execute(@rejected, %{system_time: 1}, %{
+        reason: :rate_limited,
+        status: 429,
+        router: MCPRouter,
+        path: "/mcp",
+        origin: "origin_s3cret",
+        conn: "conn_s3cret",
+        later: "s3cret"
+      })
+
+      execute(@rejected, %{}, %{reason: :banned, status: "s3cret", path: {:s3cret, "s3cret"}})
+
+      assert [
+               %{reason: :banned, status: nil, path: nil, origin: nil},
+               %{reason: :rate_limited, status: 429, path: "/mcp", origin: nil}
+             ] = History.rejections()
+
+      refute stored() =~ "s3cret"
+    end
+
+    test "doesn't hold on to the request that its origin was in" do
+      sent = "https://#{String.duplicate("evil", 30)}.example"
+      origin = binary_part(String.duplicate("x", 1_000) <> sent, 1_000, byte_size(sent))
+      assert :binary.referenced_byte_size(origin) >= 1_000
+
+      execute(@rejected, %{system_time: 1}, %{
+        reason: :origin_not_allowed,
+        status: 403,
+        path: nil,
+        origin: origin
+      })
+
+      assert [%{origin: ^origin = kept}] = History.rejections()
+      assert :binary.referenced_byte_size(kept) < 1_000
+    end
   end
 
   describe "A2A" do

@@ -219,6 +219,52 @@ defmodule Phantom.Dashboard.History.StoreTest do
     assert store.tasks(name) == []
   end
 
+  defp reject(%{store: store, name: name}, range),
+    do: for(at <- range, do: :ok = store.record_rejection(name, %{at: at, reason: :forbidden}))
+
+  test "keeps rejections, newest first, apart from the calls",
+       %{store: store, name: name} = ctx do
+    assert store.rejections(name) == []
+    reject(ctx, 1..2)
+    record_all(ctx, [entry(1)])
+
+    assert store.rejections(name) == [
+             %{at: 2, reason: :forbidden},
+             %{at: 1, reason: :forbidden}
+           ]
+
+    assert recorded_at(store.list(name, [])) == [1]
+    assert store.counts(name, []) == %{{"tools/call", "greet"} => 1}
+    assert store.tasks(name) == []
+    assert store.elicitations(name) == []
+  end
+
+  test "past the bound, rejections drop the oldest of their own and nothing else",
+       %{store: store, name: name} = ctx do
+    record_all(ctx, Enum.map(1..@max_entries, &entry/1))
+    put_task(ctx, "t1", 1)
+    reject(ctx, 1..(@max_entries * 3))
+
+    assert recorded_at(store.rejections(name)) ==
+             Enum.to_list((@max_entries * 3)..(@max_entries * 2 + 1)//-1)
+
+    assert recorded_at(store.list(name, [])) == Enum.to_list(@max_entries..1//-1)
+    assert ids(store.tasks(name)) == ["t1"]
+
+    record_all(ctx, Enum.map(1..(@max_entries * 2), &entry/1))
+    assert length(store.rejections(name)) == @max_entries
+  end
+
+  test "trims rejections too", %{store: store, name: name} = ctx do
+    reject(ctx, 1..3)
+    :ok = store.trim(name, 1)
+    assert recorded_at(store.rejections(name)) == [3]
+    :ok = store.trim(name, 0)
+    assert store.rejections(name) == []
+    reject(ctx, 4..4)
+    assert recorded_at(store.rejections(name)) == [4]
+  end
+
   test "refuses a filter it doesn't know", %{store: store, name: name} do
     assert_raise ArgumentError, ~r/:sesion/, fn -> store.list(name, sesion: "s1") end
     assert_raise ArgumentError, ~r/:sesion/, fn -> store.counts(name, sesion: "s1") end
