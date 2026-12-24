@@ -54,7 +54,7 @@ defmodule Phantom.DashboardTest.Router do
 
     runtime_dashboard "/hosting",
       live_session_name: :hosting_runtime_dashboard,
-      runtime_opts: [timeout: 1_000] ++ @quick,
+      runtime_opts: [timeout: 1_000, metrics: Phantom.DashboardTest.Metrics] ++ @quick,
       additional_pages: @additional_pages
   end
 

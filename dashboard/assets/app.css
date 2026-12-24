@@ -544,6 +544,56 @@ code {
   margin-top: 8px;
 }
 
+/* What to trace. Nothing starts until its button is picked. */
+.page .start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px 14px;
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--side);
+}
+
+.page .start label {
+  max-width: 100%;
+}
+
+.page .start :is(input, select) {
+  display: block;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.page .start input {
+  width: 260px;
+}
+
+.page .start button {
+  padding: 5px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--panel);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.page .start button:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
 /* One process, with a column for each node. */
 .page .matrix :is(th, td) {
   padding-left: 10px;

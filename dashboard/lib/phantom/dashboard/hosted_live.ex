@@ -32,7 +32,7 @@ defmodule Phantom.Dashboard.HostedLive do
     title = if entry, do: entry.title, else: path
 
     dashboard = %{
-      pages: Live.own_pages() ++ menu,
+      pages: Live.own_pages(session["runtime_opts"]) ++ menu,
       base_path: session["base_path"],
       live_socket_path: session["live_socket_path"],
       nodes: connected |> Enum.map(&to_string/1) |> Kernel.++([picked]) |> Enum.uniq(),

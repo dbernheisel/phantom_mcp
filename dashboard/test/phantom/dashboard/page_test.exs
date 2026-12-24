@@ -24,6 +24,10 @@ defmodule Phantom.Dashboard.PageTest do
           Phantom.Dashboard.ETS,
           Phantom.Dashboard.Ports,
           Phantom.Dashboard.Errors,
+          Phantom.Dashboard.Telemetry,
+          Phantom.Dashboard.CallLatency,
+          Phantom.Dashboard.Metrics,
+          Phantom.Dashboard.Trace,
           Phantom.Dashboard.Phoenix,
           Phantom.Dashboard.DBPool,
           Phantom.Dashboard.DBStats,
@@ -38,7 +42,7 @@ defmodule Phantom.Dashboard.PageTest do
         refute has_element?(view, "nav")
         refute has_element?(view, "#page [role=status]")
         assert has_element?(view, "#page-nodes option[selected][value='#{node()}']")
-        assert has_element?(view, "#page header", "read at")
+        assert has_element?(view, "#page header", ~r/(read|checked) at/)
 
         view |> element("#page-nodes") |> render_change(%{"node" => "all"})
         render_async(view, @timeout)

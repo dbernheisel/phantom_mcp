@@ -118,6 +118,7 @@ defmodule Phantom.Dashboard.Components do
   attr :myself, :any, required: true
   attr :result, Phoenix.LiveView.AsyncResult, required: true, doc: "as `Page.read/5` assigns it"
   attr :picker, :boolean, default: true, doc: "whether it has a node picker"
+  attr :verb, :string, default: "read", doc: "what Refresh did, with when"
 
   slot :meta, doc: "what was read, in a few words"
   slot :controls
@@ -131,7 +132,7 @@ defmodule Phantom.Dashboard.Components do
         <p class="meta">
           <%= if @result.ok? do %>
             {render_slot(@meta, @result.result)}
-            <span>read at {Calendar.strftime(@result.result.read_at, "%H:%M:%S")} UTC</span>
+            <span>{@verb} at {Calendar.strftime(@result.result.read_at, "%H:%M:%S")} UTC</span>
           <% end %>
         </p>
         {render_slot(@controls)}
@@ -327,8 +328,15 @@ defmodule Phantom.Dashboard.Components do
 
       iex> Enum.map([340, 1_000, 319_600, 999_600, 1_940_000], &Phantom.Dashboard.Components.format_microseconds/1)
       ["340 µs", "1 ms", "320 ms", "1.0 s", "1.9 s"]
+
+      iex> Enum.map([7.4, 4_541], &Phantom.Dashboard.Components.format_microseconds/1)
+      ["7 µs", "4.5 ms"]
   """
-  def format_microseconds(us) when us < 1_000, do: "#{us} µs"
+  def format_microseconds(us) when us < 1_000, do: "#{round(us)} µs"
+
+  def format_microseconds(us) when us < 9_950,
+    do: "#{String.trim_trailing(one_decimal(us / 1_000), ".0")} ms"
+
   def format_microseconds(us) when us < 999_500, do: "#{round(us / 1_000)} ms"
   def format_microseconds(us), do: "#{one_decimal(us / 1_000_000)} s"
 
