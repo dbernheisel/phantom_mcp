@@ -71,8 +71,11 @@ defmodule Phantom.Utils do
 
     with {:error, :enoent} <- File.stat(folder),
          :ok <- File.mkdir_p(Path.dirname(folder)),
-         :ok <- make_private_dir(folder) do
-      drop_inherited_access(folder)
+         :ok <- make_private_dir(folder),
+         :ok <- drop_inherited_access(folder) do
+      # uutils' `mkdir` (Ubuntu 26.04) can succeed when something else creates the
+      # folder at the same moment, so the folder may not be the private one asked for.
+      warn_when_shared(folder, path)
     else
       {:ok, _exists} -> warn_when_shared(folder, path)
       {:error, :eexist} -> warn_when_shared(folder, path)
