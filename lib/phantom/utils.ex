@@ -54,6 +54,7 @@ defmodule Phantom.Utils do
     expanded = Path.expand(path)
     lock = {{__MODULE__, Path.dirname(expanded)}, self()}
 
+    # Locks on this node only, not across the cluster: folders are per machine.
     :global.trans(lock, fn -> ensure_folder(path, expanded) end, [node()])
   end
 

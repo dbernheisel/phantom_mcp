@@ -90,7 +90,7 @@ defmodule Phantom.Dashboard.History.DETSStore do
     path = Keyword.fetch!(opts, :path)
 
     with {:ok, path} <- Phantom.Utils.create_private_folder(path),
-         _ = Process.flag(:trap_exit, true),
+         Process.flag(:trap_exit, true),
          {:ok, ^name} <- :dets.open_file(name, file: String.to_charlist(path), type: :set),
          :ok <- File.chmod(path, 0o600),
          ^name <- name |> Table.create() |> then(&:dets.to_ets(name, &1)) do
