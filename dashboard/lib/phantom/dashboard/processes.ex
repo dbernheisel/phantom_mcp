@@ -306,10 +306,15 @@ defmodule Phantom.Dashboard.Processes do
     do: for(node <- result.nodes, do: {node, Enum.find(result.rows, &(&1.node == node))})
 
   defp health(nil, node, result) do
-    cond do
-      node in result.too_large -> "Too large to show"
-      Enum.any?(result.errors, &(&1.node == node)) -> "Didn't answer"
-      true -> "Not running here"
+    case Enum.find(result.errors, &(&1.node == node)) do
+      %{error: error} when error in ["timeout", "noconnection", "not connected"] ->
+        "Didn't answer"
+
+      %{} ->
+        "Couldn't be read"
+
+      nil ->
+        if node in result.too_large, do: "Too large to show", else: "Not running here"
     end
   end
 
@@ -429,6 +434,9 @@ defmodule Phantom.Dashboard.Processes do
     do: [group.name, count(group.count, "process", "processes")]
 
   defp lines(%{kind: :port, count: count}), do: [count(count, "port", "ports")]
+
+  defp lines(%{kind: :unread, count: count}),
+    do: [count(count, "process", "processes") <> " that couldn't be read"]
 
   defp lines(%{kind: :more, count: count}),
     do: [count(count, "more process", "more processes")]

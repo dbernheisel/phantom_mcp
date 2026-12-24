@@ -27,6 +27,29 @@ defmodule Phantom.DashboardTest.Busy do
     Process.sleep(:infinity)
   end
 
+  # A named process with messages waiting that a process on another node calls,
+  # and never answers.
+  def called_from(node, name, waiting) do
+    test = self()
+
+    pid =
+      spawn_link(fn ->
+        Process.register(self(), name)
+        send(test, {self(), :registered})
+
+        receive do
+          {:"$gen_call", _from, :never} -> send(test, {self(), :called})
+        end
+
+        Process.sleep(:infinity)
+      end)
+
+    receive do: ({^pid, :registered} -> :ok)
+    for _message <- 1..waiting//1, do: send(pid, :work)
+    Node.spawn(node, :gen_server, :call, [pid, :never, :infinity])
+    receive do: ({^pid, :called} -> pid)
+  end
+
   # Until it's gone, the next test's pages list it too.
   def kill(pid) do
     ref = Process.monitor(pid)

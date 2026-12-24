@@ -45,6 +45,13 @@ defmodule Phantom.Dashboard.ProcessesTest do
     on_exit(fn -> Busy.kill(watcher) end)
   end
 
+  defp called_from_bare_node(name) do
+    {peer, other} = Peer.start_bare(:"#{name}_caller")
+    on_exit(fn -> Peer.stop(peer, other) end)
+    Busy.called_from(other, name, 150)
+    other
+  end
+
   # The cells of a row of the process's table, by its heading.
   defp cells(view, heading) do
     view
@@ -329,6 +336,31 @@ defmodule Phantom.Dashboard.ProcessesTest do
       refute has_element?(view, ".notes", "Showing 0")
     end
 
+    test "counts a caller that couldn't be read, on a node without phantom_mcp" do
+      other = called_from_bare_node(:dashboard_called)
+      view = open("/runtime/processes?process=:dashboard_called")
+
+      assert cells(view, "Monitored by") == ["1 process", ""]
+      assert cells(view, "Health") == ["Soon: messages are waiting", "Couldn't be read"]
+      refute has_element?(view, "#processes", "isn't running on #{other}")
+      assert source(view) =~ "1 process that couldn#39;t be read"
+      assert source(view) =~ "-. monitors .-> warn_p0\n"
+      label = "Monitored by 1 process that couldn't be read."
+      assert has_element?(view, ~s([data-label*="#{label}"]))
+    end
+
+    test "one whose read raises isn't taken as not running" do
+      pid = busy(:dashboard_unreadable, 0)
+      :sys.resume(pid)
+
+      Agent.update(pid, fn state -> Process.put(:"$ancestors", [self() | :malformed]) && state end)
+
+      view = open("/runtime/processes?process=:dashboard_unreadable")
+
+      assert cells(view, "Health") == ["Couldn't be read"]
+      refute has_element?(view, "#processes", "isn't running")
+    end
+
     test "opens and closes alone in the host's own LiveView" do
       busy(:dashboard_embedded, 1_000)
 
@@ -371,6 +403,14 @@ defmodule Phantom.Dashboard.ProcessesTest do
       assert source =~ ~r/warn_\w+\["#58;dashboard_mapped<br\/>900 messages waiting"\]/
       assert source =~ "-. monitors .->"
       assert length(Regex.scan(~r/messages waiting/, source)) == 5
+    end
+
+    test "counts a caller that couldn't be read" do
+      called_from_bare_node(:dashboard_called_on_map)
+      view = open("/runtime/processes")
+      click(view, ".seg button", "Map")
+      assert source(view) =~ "1 process that couldn#39;t be read"
+      assert source(view) =~ "-. monitors .-> warn_p0\n"
     end
 
     test "says when it couldn't read who monitors one" do

@@ -1,6 +1,13 @@
 defmodule Phantom.DashboardTest.Peer do
   # Another node with this one's code, connected to it.
   def start(name) do
+    {peer, node} = start_bare(name)
+    :ok = :erpc.call(node, :code, :add_paths, [:code.get_path()])
+    {peer, node}
+  end
+
+  # Another node with Erlang alone, as one that doesn't run phantom_mcp.
+  def start_bare(name) do
     {:ok, peer, node} =
       :peer.start(%{
         name: name,
@@ -8,7 +15,6 @@ defmodule Phantom.DashboardTest.Peer do
         args: [~c"-setcookie", Atom.to_charlist(Node.get_cookie())]
       })
 
-    :ok = :erpc.call(node, :code, :add_paths, [:code.get_path()])
     {peer, node}
   end
 

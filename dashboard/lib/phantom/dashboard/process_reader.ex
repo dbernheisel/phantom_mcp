@@ -158,8 +158,8 @@ defmodule Phantom.Dashboard.ProcessReader do
   ## Around a process
 
   # Puts in each row, as `around`, the groups of processes related to it: how,
-  # what they're called, and how many are. A group can have no name, for those
-  # that weren't read or are past the names shown.
+  # what they're called, and how many are. Those that couldn't be read, and those
+  # past the ones shown, are groups without a name.
   defp put_around(rows, relations, opts) do
     found =
       read(
@@ -212,10 +212,8 @@ defmodule Phantom.Dashboard.ProcessReader do
 
   # The names that most have, and how many have another.
   defp shown({relations, groups}) do
-    {unnamed, named} = Enum.split_with(groups, &match?({{_relations, :more, _name}, _count}, &1))
-
     {shown, others} =
-      named
+      groups
       |> Enum.sort_by(fn {{_relations, _kind, name}, count} -> {-count, name} end)
       |> Enum.split(@max_names)
 
@@ -223,7 +221,7 @@ defmodule Phantom.Dashboard.ProcessReader do
       for {{relations, kind, name}, count} <- shown,
           do: %{relations: relations, kind: kind, name: name, count: count}
 
-    case Enum.sum_by(unnamed ++ others, &elem(&1, 1)) do
+    case Enum.sum_by(others, &elem(&1, 1)) do
       0 -> shown
       count -> shown ++ [more(relations, count)]
     end
@@ -256,7 +254,7 @@ defmodule Phantom.Dashboard.ProcessReader do
         []
 
       {:error, _why} ->
-        [{Enum.map(relations, &relation(&1, false)), :more, nil}]
+        [{Enum.map(relations, &relation(&1, false)), :unread, nil}]
     end
   end
 
@@ -308,7 +306,8 @@ defmodule Phantom.Dashboard.ProcessReader do
     case :erpc.receive_response(request, {:abs, deadline}) do
       {:ok, %{rows: [row]}} -> {:ok, row}
       {:ok, %{rows: []}} -> {:error, :too_large}
-      {:error, _message} -> {:error, :not_running}
+      {:error, "No process" <> _} -> {:error, :not_running}
+      {:error, message} -> {:error, message}
     end
   catch
     :error, {:erpc, reason} -> {:error, to_string(reason)}
