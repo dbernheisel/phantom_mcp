@@ -148,12 +148,50 @@ defmodule Phantom.Tools.RuntimeMetricsTest do
     content
   end
 
-  # Calls the tool and runs `emit` once its handlers are attached.
-  defp metrics(session, args \\ %{}, opts \\ [], emit) do
-    call = Task.async(fn -> call(session, args, opts) end)
-    await_attached()
-    emit.()
-    Task.await(call, to_timeout(second: 10))
+  # Calls the tool and runs `emit` while its window is held open.
+  defp metrics(session, args \\ %{}, opts \\ [], emit),
+    do: in_window(fn -> call(session, args, opts) end, emit, 10)
+
+  defp in_window(call, emit, tries) do
+    task = Task.async(call)
+
+    case hold_window(task) do
+      :held ->
+        try do
+          emit.()
+        after
+          :sys.resume(MetricsCollect)
+        end
+
+        Task.await(task, to_timeout(second: 10))
+
+      {:missed, result} when tries == 1 ->
+        flunk("no window to hold: #{inspect(result)}")
+
+      {:missed, _result} ->
+        in_window(call, emit, tries - 1)
+    end
+  end
+
+  # A suspended window can't detach its handlers when its time is up, so a slow
+  # machine can't close it on `emit`. It can still be stopped once detached,
+  # hence the look at the handlers after it's suspended.
+  defp hold_window(task) do
+    with true <- suspended?(), [_ | _] <- attached() do
+      :held
+    else
+      _not_open ->
+        case Task.yield(task, 5) do
+          {:ok, result} -> {:missed, result}
+          nil -> hold_window(task)
+        end
+    end
+  end
+
+  defp suspended? do
+    :sys.suspend(MetricsCollect) == :ok
+  catch
+    :exit, _not_running -> false
   end
 
   defp attached,
@@ -362,7 +400,6 @@ defmodule Phantom.Tools.RuntimeMetricsTest do
       result =
         metrics(session, %{"window_ms" => 60_000, "name" => "stop.count"}, opts, fn ->
           for _ <- 1..10, do: stop(%{})
-          await_detached()
         end)
 
       assert [%{count: 3}] = result.rows
@@ -450,7 +487,7 @@ defmodule Phantom.Tools.RuntimeMetricsTest do
       end
 
       assert %{rows: [], errors: [%{error: message}]} =
-               call(session, %{}, metrics: {Metrics, :hangs}, timeout: 100)
+               call(session, %{}, metrics: {Metrics, :hangs}, timeout: 1_000)
 
       assert message =~ "timed out"
       assert attached() == []
@@ -513,7 +550,7 @@ defmodule Phantom.Tools.RuntimeMetricsTest do
     test "that hangs is stopped within the timeout, and the window still runs",
          %{session: session} do
       result =
-        metrics(session, %{}, [metrics_history: {History, :hangs, []}, timeout: 400], fn ->
+        metrics(session, %{}, [metrics_history: {History, :hangs, []}, timeout: 2_000], fn ->
           stop(%{duration: 1, bytes: 1}, %{route: "/a"})
         end)
 
