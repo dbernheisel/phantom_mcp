@@ -86,12 +86,8 @@ defmodule Phantom.Dashboard.Errors do
     """
   end
 
-  # With its date when that isn't the day the page was read.
   defp seen_at(iso8601, read_at) do
     {:ok, at, _offset} = DateTime.from_iso8601(iso8601)
-
-    if DateTime.to_date(at) == DateTime.to_date(read_at),
-      do: Calendar.strftime(at, "%H:%M:%S"),
-      else: Calendar.strftime(at, "%Y-%m-%d %H:%M:%S")
+    format_time(at, read_at)
   end
 end

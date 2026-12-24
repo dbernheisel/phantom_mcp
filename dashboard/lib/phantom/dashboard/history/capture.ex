@@ -33,6 +33,17 @@ defmodule Phantom.Dashboard.History.Capture do
 
   def detach, do: :telemetry.detach(__MODULE__)
 
+  @doc "The methods whose requests are recorded as calls."
+  def calls, do: @calls
+
+  @doc "Since when this node records, in microseconds of system time, or nil when it doesn't."
+  def recording_since do
+    Enum.find_value(:telemetry.list_handlers([:phantom, :dispatch, :stop]), fn
+      %{id: __MODULE__, config: {_recorder, _counts, since}} -> since
+      _another -> nil
+    end)
+  end
+
   def handle_event(event, measurements, meta, recorder) do
     with write when is_function(write) <- capture(event, measurements, meta),
          do: Recorder.write(recorder, event, write)
@@ -178,14 +189,30 @@ defmodule Phantom.Dashboard.History.Capture do
   def error_class(kind, _reason, _stacktrace), do: Atom.to_string(kind)
 
   # Without the frame's arguments, which are there instead of its arity.
-  defp frame({module, function, arity, location}),
-    do: %{module: module, function: function, arity: arity(arity), line: location[:line]}
+  defp frame({module, function, arity, location}) do
+    %{
+      module: module,
+      function: function,
+      arity: arity(arity),
+      file: file(location[:file]),
+      line: location[:line]
+    }
+  end
 
   defp frame({function, _arity, location}) do
     info = Function.info(function)
 
-    %{module: info[:module], function: info[:name], arity: info[:arity], line: location[:line]}
+    %{
+      module: info[:module],
+      function: info[:name],
+      arity: info[:arity],
+      file: file(location[:file]),
+      line: location[:line]
+    }
   end
+
+  defp file(nil), do: nil
+  defp file(file), do: to_string(file)
 
   defp arity(arguments) when is_list(arguments), do: length(arguments)
   defp arity(arity), do: arity

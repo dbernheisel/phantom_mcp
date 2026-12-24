@@ -30,7 +30,7 @@ defmodule Phantom.Dashboard.LiveTest do
     |> LazyHTML.attribute("value")
   end
 
-  test "is titled Runtime Dashboard and opens on the first page" do
+  test "is titled Runtime Dashboard and opens on Overview" do
     {:ok, view, html} = live(build_conn(), "/runtime")
 
     assert html |> LazyHTML.from_document() |> LazyHTML.query("title") |> LazyHTML.text() =~
@@ -43,6 +43,7 @@ defmodule Phantom.Dashboard.LiveTest do
 
   test "opens each page" do
     for {path, title} <- [
+          calls: "Calls",
           overview: "Overview",
           system: "System",
           os: "OS",
@@ -63,7 +64,7 @@ defmodule Phantom.Dashboard.LiveTest do
   end
 
   test "only the pages with a map say where the script is that draws one" do
-    for path <- ~w[overview system os ets ports errors phoenix db-pool db-stats oban] do
+    for path <- ~w[calls overview system os ets ports errors phoenix db-pool db-stats oban] do
       refute has_element?(open("/runtime/#{path}"), "[data-script]")
     end
 

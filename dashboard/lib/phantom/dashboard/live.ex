@@ -5,6 +5,7 @@ defmodule Phantom.Dashboard.Live do
   import Phantom.Dashboard.Components
 
   alias Phantom.Dashboard.Assets
+  alias Phantom.Dashboard.Calls
   alias Phantom.Dashboard.DBPool
   alias Phantom.Dashboard.DBStats
   alias Phantom.Dashboard.Errors
@@ -23,6 +24,7 @@ defmodule Phantom.Dashboard.Live do
   # In the sidebar's order, a group's pages together. `component` is the
   # LiveComponent that shows the page.
   @pages [
+    %{path: "calls", title: "Calls", group: "MCP", component: Calls},
     %{path: "overview", title: "Overview", group: "Node", component: Overview},
     %{path: "system", title: "System", group: "Node", component: System},
     %{path: "os", title: "OS", group: "Node", component: OS},
@@ -94,6 +96,7 @@ defmodule Phantom.Dashboard.Live do
           id={@page.path}
           runtime_opts={@runtime_opts}
           map_script={Assets.pele_path(@base_path)}
+          tasks_path={path_of("tasks", assigns)}
           {Page.kept_by_parent(@node, @process)}
         />
       </main>
@@ -112,7 +115,13 @@ defmodule Phantom.Dashboard.Live do
 
   defp check_available(page), do: page
 
-  defp find_page(nil), do: hd(@pages)
+  # Nil for a page the dashboard doesn't have.
+  defp path_of(path, %{pages: pages, base_path: base_path, node: node}) do
+    page = Enum.find(pages, &(&1.path == path))
+    page && page_path(base_path, page, node)
+  end
+
+  defp find_page(nil), do: find_page("overview")
 
   defp find_page(path),
     do: Enum.find(@pages, &(&1.path == path)) || raise(PageNotFound, page: path)

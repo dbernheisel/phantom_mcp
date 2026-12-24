@@ -229,9 +229,10 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       assert entry.params == tool("boom", %{"text" => "this"})
       assert entry.response_size == nil
 
-      assert [%{module: MCPRouter, function: :boom, arity: 2, line: line} | _] =
+      assert [%{module: MCPRouter, function: :boom, arity: 2, file: file, line: line} | _] =
                entry.stacktrace
 
+      assert file =~ ~r/mcp_router.ex$/
       assert is_integer(line)
     end
 
