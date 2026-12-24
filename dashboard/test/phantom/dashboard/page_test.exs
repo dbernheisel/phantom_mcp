@@ -19,6 +19,7 @@ defmodule Phantom.Dashboard.PageTest do
           Phantom.Dashboard.Calls,
           Phantom.Dashboard.Sessions,
           Phantom.Dashboard.Clients,
+          Phantom.Dashboard.Registry,
           Phantom.Dashboard.Overview,
           Phantom.Dashboard.System,
           Phantom.Dashboard.OS,

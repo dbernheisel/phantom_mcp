@@ -378,6 +378,13 @@ defmodule Phantom.Dashboard.Components do
     ~H"""
     <p>Phantom isn't recording calls.</p>
     <p>Turn it on in your configuration. Calls made before then aren't shown.</p>
+    <.how_to_record />
+    """
+  end
+
+  @doc "How to turn on recording, to open."
+  def how_to_record(assigns) do
+    ~H"""
     <details>
       <summary>How to turn it on</summary>
       <pre>config :phantom_mcp_dashboard, :history, capture: true</pre>
