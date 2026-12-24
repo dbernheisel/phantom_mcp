@@ -92,6 +92,10 @@ shows.
 | ETS | The ETS tables that take the most memory, with their owners, never what's in them |
 | Ports | Ports and sockets, with their addresses and how many bytes wait to be sent |
 | Errors | The errors logged, grouped by who failed, where and why |
+| Telemetry | How often requests, LiveView callbacks, channel messages, queries, jobs and HTTP calls ran over 5 seconds, how many failed and how long they took |
+| Call latency | How long one GenServer's messages wait and take to handle, how busy it is, and who's blocked on it, when you ask |
+| Metrics | Your application's own `Telemetry.Metrics`, measured for 10 seconds |
+| Trace | The calls to a module's functions, who sends messages to a process, or what a process starts, links to and how it exits, when you ask |
 | Phoenix | Channels and LiveViews with how many processes run each, and the endpoints |
 | DB pool | Each database connection pool: its size, the connections checked out, and who waits for one |
 | DB stats | One of the statistics your database keeps at a time, such as cache hits, index use, table sizes or locks |
@@ -112,6 +116,8 @@ add when picked:
   end
   ```
 
+- **Metrics** needs the module that lists yours. See
+  [Telemetry and metrics](#telemetry-and-metrics).
 - **DB pool** needs `DBConnection`, which `ecto_sql` brings.
 - **DB stats** needs `ecto_psql_extras`, `ecto_mysql_extras` or
   `ecto_sqlite3_extras`, whichever is for your database.
@@ -176,6 +182,48 @@ it draws the 5 busiest and who monitors them. On Supervisors, it draws the tree,
 with a number in place of the children where a supervisor has more than 10. The
 dashboard serves the script that draws them, [Pele](https://pele.run),
 itself, and loads it with the first map you open.
+
+## Telemetry and metrics
+
+Telemetry and Metrics listen while they load, so each takes as long as it
+listens for: 5 and 10 seconds, or less with `:max_window_ms` in `:runtime_opts`.
+A node listens for one reader of each at a time, and tells a second one so.
+
+Metrics takes the list that you give LiveDashboard or a reporter. Name its
+module, whose `metrics/0` it calls, or `{module, function}`:
+
+```elixir
+runtime_dashboard "/runtime",
+  runtime_opts: [metrics: MyAppWeb.Telemetry]
+```
+
+Each metric shows the values of its kind: a sum, a last value, or a mean and
+p95. If your application keeps their history for LiveDashboard, pass the same
+`:metrics_history` to have it summed up too.
+
+Metrics shows your tags as they are. When one can hold something sensitive,
+such as an email address, leave it out of the metric or mask it in
+`:tag_values`.
+
+## Call latency and Trace
+
+These two trace a running node, which costs it some work, so nothing starts
+until you pick the page's button. Opening the page, **Refresh** and picking a
+node only check whether a trace is running. A trace takes 5 seconds, or less
+with `:max_window_ms`, and stops early after `:max_events` events. A node runs
+one at a time, whoever starts it, an agent's `runtime_trace` included.
+
+- **Call latency** takes a GenServer, by its registered name or pid. It times
+  each kind of message: how long it waited in the mailbox and how long the
+  callback took.
+- **Trace** takes a module, to count and time the calls to each of its
+  functions, or a process.
+
+With all nodes picked, each traces on its own. A pid means something on its own
+node only, so pick that node, or use a name.
+
+Neither shows a message, an argument or a state: of a message you see its kind,
+such as `call :charge`.
 
 ## Database and Oban
 
@@ -321,6 +369,8 @@ The pages are `Phantom.Dashboard.Calls`, `Phantom.Dashboard.Overview`,
 `Phantom.Dashboard.System`, `Phantom.Dashboard.OS`, `Phantom.Dashboard.Processes`,
 `Phantom.Dashboard.Supervisors`, `Phantom.Dashboard.ETS`,
 `Phantom.Dashboard.Ports`, `Phantom.Dashboard.Errors`,
+`Phantom.Dashboard.Telemetry`, `Phantom.Dashboard.CallLatency`,
+`Phantom.Dashboard.Metrics`, `Phantom.Dashboard.Trace`,
 `Phantom.Dashboard.Phoenix`, `Phantom.Dashboard.DBPool`,
 `Phantom.Dashboard.DBStats` and `Phantom.Dashboard.Oban`. Each takes
 `runtime_opts` too.
