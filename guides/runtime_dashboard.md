@@ -158,7 +158,8 @@ Below them it says what was checked and found fine, and what it couldn't check:
 - The database rule needs `DBConnection` and a pool.
 - The error rule needs a `Phantom.Tools.Runtime.ErrorBuffer` on the node. Unlike
   the Errors page, this one never listens for errors.
-- The memory rule needs two nodes that answer.
+- The memory rule compares nodes, so it needs two that answer. With one node picked,
+  it still compares that one with the others.
 
 A node that has left the cluster isn't a finding, since no node lists it any more.
 On each node, the page lists the 100 busiest processes and the latest 100 kinds of
@@ -167,6 +168,7 @@ It says so when there are more.
 
 The sidebar has the number of findings on all nodes, whichever is picked. It's from
 the last time you opened or refreshed Worth a look, so it isn't there until you have.
+LiveDashboard pages don't show it.
 
 ## Calls
 

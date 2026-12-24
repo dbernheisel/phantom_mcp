@@ -50,11 +50,10 @@ defmodule Phantom.Dashboard.WorthALook do
     readings = picked |> Page.every_node() |> Findings.read(opts)
     found = Findings.all(readings)
     shown = for finding <- found, picked in ["all", finding.node], do: finding
-    shown_readings = for {node, _reads} = read <- readings, picked in ["all", node], do: read
 
     result = %{
       found: shown,
-      checked: Findings.checked(shown_readings, shown),
+      checked: Findings.checked(readings, shown, picked),
       asked: length(readings),
       notes: [],
       errors: []

@@ -41,12 +41,15 @@ defmodule Phantom.Dashboard.Findings do
     ets: {:ets_count, :ets_limit}
   }
 
+  # What the rules check, as the page says it's fine and as it says it isn't
+  # checked. Limits are named one by one, and errors have a sentence of their own.
   @areas [
     processes: {"message queues", "Message queues weren't"},
     supervisors: {"supervised processes", "Supervised processes weren't"},
     pools: {"database connections", "Database connections weren't"},
     cpu: {"CPU queues", "CPU queues weren't"},
     memory: {"memory", "Memory wasn't"},
+    limits: {nil, "Limits weren't"},
     errors: {nil, "Errors weren't"}
   ]
 
@@ -251,43 +254,46 @@ defmodule Phantom.Dashboard.Findings do
   ## What was checked
 
   @doc """
-  What to say below `findings`, the ones on the nodes read: what was `fine`, in
-  a paragraph, and a sentence for each thing `unchecked`.
+  What to say below `findings`, the ones on the node `picked`, or on `all` of
+  them: what was `fine`, in a paragraph, and a sentence for each thing that
+  was `unchecked`. `readings` has every node, whichever is picked.
   """
-  def checked(readings, findings) do
-    answered = Enum.filter(readings, fn {_node, reads} -> answer(reads) == :ok end)
-    about = MapSet.new(findings, & &1.about)
+  def checked(readings, findings, picked) do
+    shown = for {node, _reads} = reading <- readings, picked in ["all", node], do: reading
+    answered = Enum.filter(shown, fn {_node, reads} -> answer(reads) == :ok end)
+    memories = Enum.count(readings, fn {_node, reads} -> reads.memory.rows != [] end)
 
-    missing =
+    checks =
       for {area, _names} <- @areas,
           {node, reads} <- answered,
-          why = unchecked(area, reads, answered),
-          do: {area, why, node}
+          do: {area, node, check(area, reads, node, memories)}
 
-    checked =
-      for {area, _names} <- @areas,
-          Enum.count(missing, &(elem(&1, 0) == area)) < length(answered),
-          do: area
+    found = MapSet.new(findings, & &1.about)
+    checked = for {area, _node, :all} <- checks, uniq: true, do: area
 
     fine = [
-      if(findings == [], do: "Nothing found.", else: "Nothing else found."),
-      if(length(answered) == length(readings), do: "Every node answered."),
-      fine(checked -- MapSet.to_list(about), answered, about),
-      if(:errors in checked and :errors not in about, do: "No errors were logged.")
+      nothing(findings, picked, length(answered) == length(shown)),
+      fine(checked, found),
+      if(:errors in checked and :errors not in found, do: "No errors were logged.")
     ]
 
     %{
       fine: fine |> Enum.reject(&is_nil/1) |> Enum.join(" "),
-      unchecked:
-        unreadable(readings) ++
-          unchecked_sentences(missing, length(answered)) ++
-          Enum.flat_map(answered, &cut/1)
+      unchecked: unreadable(shown) ++ unchecked(checks, length(answered))
     }
   end
 
-  defp fine(areas, answered, about) do
-    names = for area <- areas, {name, _not} = @areas[area], name, do: name
-    limits = if limits_read?(answered), do: fine_limits(about), else: []
+  defp nothing([], "all", true), do: "Nothing found. Every node answered."
+  defp nothing([], "all", false), do: "Nothing found."
+  defp nothing([], node, true), do: "Nothing found on #{node}, which answered."
+  defp nothing([], node, false), do: "Nothing found on #{node}."
+
+  defp nothing(_findings, picked, answered?),
+    do: [] |> nothing(picked, answered?) |> String.replace_prefix("Nothing", "Nothing else")
+
+  defp fine(checked, found) do
+    names = for area <- checked, area not in found, {name, _} = @areas[area], name, do: name
+    limits = if :limits in checked, do: fine_limits(found), else: []
 
     case names ++ limits do
       [] -> nil
@@ -299,11 +305,8 @@ defmodule Phantom.Dashboard.Findings do
   defp verb(["the " <> limits]), do: if(String.ends_with?(limits, "limit"), do: "is", else: "are")
   defp verb(_names), do: "are"
 
-  defp limits_read?(answered),
-    do: Enum.any?(answered, fn {_node, reads} -> reads.memory.rows != [] end)
-
-  defp fine_limits(about) do
-    case for {kind, _name, short, _page, _open} <- @limits, {:limit, kind} not in about, do: short do
+  defp fine_limits(found) do
+    case for {kind, _name, short, _page, _open} <- @limits, {:limit, kind} not in found, do: short do
       [] -> []
       [short] -> ["the #{short} limit"]
       shorts -> ["the #{list(shorts, "")} limits"]
@@ -324,48 +327,100 @@ defmodule Phantom.Dashboard.Findings do
     String.upcase(first) <> rest
   end
 
-  # Why a node that answered wasn't checked for something. Nil when it was.
-  defp unchecked(:cpu, %{memory: %{errors: [_ | _]} = memory}, _answered), do: failure(memory)
+  # Whether a node that answered was checked for something: `:all` of it,
+  # `{:some, sentences}` when a cap left some out, or `{:none, verb, why}`.
+  defp check(area, %{memory: %{errors: [_ | _]} = memory}, _node, _memories)
+       when area in [:cpu, :memory, :limits],
+       do: failed(memory)
 
-  defp unchecked(:cpu, %{os: os}, _answered) do
-    case os do
-      %{errors: [_ | _]} ->
-        failure(os)
+  defp check(:limits, _reads, _node, _memories), do: :all
 
-      %{rows: [%{cpu_count: cpus}]} ->
-        if cpus, do: nil, else: "os_mon doesn't say how many CPUs there are."
+  defp check(:memory, _reads, _node, memories) when memories < 2,
+    do: {:none, "compared", "no other node's memory was read."}
 
-      %{rows: []} ->
-        "os_mon isn't running. Add :os_mon to extra_applications in mix.exs."
+  defp check(:memory, _reads, _node, _memories), do: :all
+  defp check(:cpu, %{os: %{errors: [_ | _]} = os}, _node, _memories), do: failed(os)
+
+  defp check(:cpu, %{os: %{rows: []}}, _node, _memories) do
+    why = "os_mon isn't running. Add :os_mon to extra_applications in mix.exs."
+    {:none, "checked", why}
+  end
+
+  defp check(:cpu, %{os: %{rows: [%{cpu_count: nil}]}}, _node, _memories),
+    do: {:none, "checked", "os_mon doesn't say how many CPUs there are."}
+
+  defp check(:cpu, _reads, _node, _memories), do: :all
+
+  defp check(:pools, reads, _node, _memories) when not is_map_key(reads, :pools),
+    do: {:none, "checked", "this application doesn't have DBConnection."}
+
+  defp check(area, reads, node, _memories) do
+    result = Map.fetch!(reads, area)
+
+    case {area, result, left_out(area, result, node)} do
+      {_area, %{errors: [_ | _]}, _left_out} -> failed(result)
+      {:errors, %{rows: [], notes: [_ | _]}, _left_out} -> {:none, "checked", no_buffer()}
+      {:pools, %{rows: []}, []} -> {:none, "checked", "no connection pool runs."}
+      {_area, _result, []} -> :all
+      {_area, _result, sentences} -> {:some, sentences}
     end
   end
 
-  defp unchecked(:pools, reads, _answered) when not is_map_key(reads, :pools),
-    do: "this application doesn't have DBConnection."
+  defp failed(%{errors: [%{error: error} | _]}), do: {:none, "checked", "#{error}."}
 
-  defp unchecked(area, reads, answered) do
-    case {area, Map.fetch!(reads, area)} do
-      {_area, %{errors: [_ | _]} = result} ->
-        failure(result)
-
-      {:pools, %{rows: []}} ->
-        "no connection pool runs."
-
-      # It had nothing to say about a buffer without errors.
-      {:errors, %{rows: [], notes: [_ | _]}} ->
-        "no ErrorBuffer keeps them. Add Phantom.Tools.Runtime.ErrorBuffer to your " <>
-          "supervision tree."
-
-      {:memory, _result} ->
-        if Enum.count(answered, fn {_node, reads} -> reads.memory.rows != [] end) < 2,
-          do: "no other node answered."
-
-      _checked ->
-        nil
-    end
+  # A buffer without errors has no notes.
+  defp no_buffer do
+    "no ErrorBuffer keeps them. Add Phantom.Tools.Runtime.ErrorBuffer to your supervision tree."
   end
 
-  defp failure(%{errors: [%{error: error} | _]}), do: "#{error}."
+  # What the runtime's caps kept from being checked or listed. It says in a note
+  # how many it looked at.
+  defp left_out(:processes, %{rows: rows} = result, node) do
+    # They're the busiest first, so the rest have fewer than the last one.
+    more? = result.truncated and length(messages(%{processes: result})) == length(rows)
+
+    more =
+      "More processes on #{node} can have messages waiting than the #{length(rows)} listed."
+
+    looked_at(:processes, result, node) ++ if(more?, do: [more], else: [])
+  end
+
+  defp left_out(:supervisors, %{rows: rows, total: total} = result, node) do
+    stuck = Enum.count(rows, & &1.error)
+
+    first =
+      "Only the first #{format_number(length(rows))} of #{format_number(total)} supervised " <>
+        "processes on #{node} were checked."
+
+    unlisted =
+      "#{count(stuck, "supervisor", "supervisors")} on #{node} didn't list " <>
+        "#{if stuck == 1, do: "its", else: "their"} children."
+
+    looked_at(:supervisors, result, node) ++
+      if(total > length(rows), do: [first], else: []) ++
+      if(stuck > 0, do: [unlisted], else: [])
+  end
+
+  defp left_out(:errors, %{rows: rows, total: total, notes: notes}, node) do
+    latest =
+      "Only the latest #{length(rows)} of #{format_number(total)} kinds of errors on " <>
+        "#{node} are listed."
+
+    # Of the errors that the buffer dropped. It names the node.
+    dropped = Enum.filter(notes, &String.contains?(&1, "the buffer keeps"))
+    if(total > length(rows), do: [latest], else: []) ++ dropped
+  end
+
+  defp left_out(:pools, result, node), do: looked_at(:pools, result, node)
+
+  # Links of workers aren't supervised.
+  defp looked_at(area, %{notes: notes}, node) do
+    {_name, not_done} = @areas[area]
+
+    for "Looked at the first" <> _ = note <- notes,
+        not String.contains?(note, "links of"),
+        do: "#{not_done} all checked on #{node}. #{note}"
+  end
 
   defp unreadable(readings) do
     for {node, reads} <- readings,
@@ -373,45 +428,26 @@ defmodule Phantom.Dashboard.Findings do
         do: "#{node} couldn't be read: #{error}"
   end
 
-  defp unchecked_sentences(missing, answered) do
-    missing
-    |> Enum.chunk_by(fn {area, _why, _node} -> area end)
-    |> Enum.flat_map(fn same_area ->
-      same_area
-      |> Enum.group_by(fn {area, why, _node} -> {area, why} end, &elem(&1, 2))
-      |> Enum.map(fn {{area, why}, nodes} -> unchecked_sentence(area, why, nodes, answered) end)
+  # In the areas' order: first what wasn't checked, for the nodes it's so for the
+  # same reason, then what was in part.
+  defp unchecked(checks, answered) do
+    for {area, {_name, not_done}} <- @areas,
+        sentence <- none(checks, area, not_done, answered) ++ some(checks, area),
+        do: sentence
+  end
+
+  defp none(checks, area, not_done, answered) do
+    checks
+    |> Enum.filter(&match?({^area, _node, {:none, _verb, _why}}, &1))
+    |> Enum.group_by(&elem(&1, 2), &elem(&1, 1))
+    |> Enum.sort_by(fn {_check, nodes} -> nodes end)
+    |> Enum.map(fn {{:none, verb, why}, nodes} ->
+      where = if length(nodes) < answered, do: " on #{list(nodes)}"
+      "#{not_done} #{verb}#{where}: #{why}"
     end)
   end
 
-  defp unchecked_sentence(area, why, nodes, answered) do
-    {_name, not_done} = @areas[area]
-    done = if area == :memory and why =~ "no other", do: "compared", else: "checked"
-    where = if length(nodes) < answered, do: " on #{list(nodes)}"
-    "#{not_done} #{done}#{where}: #{why}"
-  end
-
-  # What the runtime's caps kept from being checked or listed.
-  defp cut({node, reads}) do
-    %{processes: processes, supervisors: supervisors, errors: errors} = reads
-    stuck = Enum.count(supervisors.rows, & &1.error)
-
-    # They're the busiest first, so the rest have fewer than the last one.
-    more_waiting? = processes.truncated and length(messages(reads)) == length(processes.rows)
-
-    [
-      more_waiting? and
-        "More processes on #{node} can have messages waiting than the " <>
-          "#{length(processes.rows)} listed.",
-      supervisors.total > length(supervisors.rows) and
-        "Only the first #{format_number(length(supervisors.rows))} of " <>
-          "#{format_number(supervisors.total)} supervised processes on #{node} were checked.",
-      stuck > 0 and
-        "#{count(stuck, "supervisor", "supervisors")} on #{node} didn't list " <>
-          "#{if stuck == 1, do: "its", else: "their"} children.",
-      errors.total > length(errors.rows) and
-        "Only the latest #{length(errors.rows)} of #{format_number(errors.total)} kinds of " <>
-          "errors on #{node} are listed."
-    ]
-    |> Enum.filter(& &1)
+  defp some(checks, area) do
+    for {^area, _node, {:some, sentences}} <- checks, sentence <- sentences, do: sentence
   end
 end

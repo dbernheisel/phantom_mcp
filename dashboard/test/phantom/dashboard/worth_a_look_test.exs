@@ -112,7 +112,6 @@ defmodule Phantom.Dashboard.WorthALookTest do
     Busy.start(:findings_there, other, 100)
     view = open()
     assert has_element?(view, "#{@page} header .meta", ~r/\d findings on 2 nodes/)
-    [count] = texts(view, "nav .count")
 
     view |> element("#{@page}-nodes") |> render_change(%{"node" => to_string(other)})
     render_async(view, @timeout)
@@ -120,7 +119,12 @@ defmodule Phantom.Dashboard.WorthALookTest do
     assert has_element?(view, "#{@page} header .meta", "1 finding on #{other}")
     assert has_element?(view, "#{@page} .findings li", ":findings_there")
     refute has_element?(view, "#{@page} .findings li", ":findings_here")
-    assert texts(view, "nav .count") == [count]
+    assert has_element?(view, @page, "Nothing else found on #{other}, which answered.")
+    refute has_element?(view, @page, "Memory wasn't compared")
+
+    # A third, when this node happens to use twice the other's memory.
+    assert [count] = texts(view, "nav .count")
+    assert count in ["2", "3"]
   end
 
   test "a node that doesn't answer is Act now" do
@@ -134,6 +138,22 @@ defmodule Phantom.Dashboard.WorthALookTest do
     assert has_element?(view, "#{@page} header .meta", "1 finding on 2 nodes")
     refute has_element?(view, @page, "Every node answered")
     assert has_element?(view, "nav .count", "1")
+
+    view |> element("#{@page}-nodes") |> render_change(%{"node" => to_string(node())})
+    render_async(view, @timeout)
+    assert has_element?(view, @page, "Nothing found on #{node()}, which answered.")
+    refute has_element?(view, @page, "Every node answered")
+    assert has_element?(view, "nav .count", "1")
+  end
+
+  test "says when a node has more processes than the runtime looks at" do
+    busy(:findings_unseen, 5_000)
+    session = %{"page" => WorthALook, "runtime_opts" => [max_window_ms: 20, max_collect: 20]}
+    {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: session)
+    render_async(view, @timeout)
+
+    assert has_element?(view, "#page .notes", "Looked at the first 20 processes only.")
+    refute has_element?(view, "#page p", "Message queues")
   end
 
   test "leaves out DB pool without DBConnection, and says so" do

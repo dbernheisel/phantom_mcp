@@ -270,7 +270,10 @@ defmodule Phantom.Dashboard.FindingsTest do
   end
 
   describe "what was checked" do
-    defp checked(readings), do: Findings.checked(readings, Findings.all(readings))
+    defp checked(readings, picked \\ "all") do
+      found = for found <- Findings.all(readings), picked in ["all", found.node], do: found
+      Findings.checked(readings, found, picked)
+    end
 
     test "names everything when nothing was found" do
       assert checked([{"a", node_with()}, {"b", node_with()}]) == %{
@@ -316,7 +319,7 @@ defmodule Phantom.Dashboard.FindingsTest do
                "Database connections weren't checked: no connection pool runs.",
                "CPU queues weren't checked: os_mon isn't running. Add :os_mon to " <>
                  "extra_applications in mix.exs.",
-               "Memory wasn't compared: no other node answered.",
+               "Memory wasn't compared: no other node's memory was read.",
                "Errors weren't checked: no ErrorBuffer keeps them. Add " <>
                  "Phantom.Tools.Runtime.ErrorBuffer to your supervision tree."
              ]
@@ -355,6 +358,87 @@ defmodule Phantom.Dashboard.FindingsTest do
                  {"b", node_with()},
                  {"c", silent("** (UndefinedFunctionError)")}
                ])
+    end
+
+    test "is about the node picked, whose memory is compared with the others'" do
+      readings = [{"a", node_with()}, {"b", node_with()}]
+
+      assert checked(readings, "b") == %{
+               fine:
+                 "Nothing found on b, which answered. Message queues, supervised processes, " <>
+                   "database connections, CPU queues, memory, and the atom, process, port and " <>
+                   "ETS limits are fine. No errors were logged.",
+               unchecked: []
+             }
+
+      with_stopped = readings ++ [{"c", silent("timeout")}]
+      assert checked(with_stopped, "b") == checked(readings, "b")
+
+      assert checked(with_stopped, "c") ==
+               %{fine: "Nothing else found on c.", unchecked: []}
+
+      # Its finding compares it with the other, so it was compared.
+      using = &node_with(memory: memory(memory: %{total: &1}))
+      assert %{fine: fine, unchecked: []} = checked([{"a", using.(1)}, {"b", using.(3)}], "b")
+      assert fine =~ "Nothing else found on b, which answered."
+    end
+
+    test "says that the limits weren't when the memory read failed, and why no memory was compared" do
+      timed_out = result([], errors: [%{node: "b", error: "timeout"}])
+      readings = [{"a", node_with()}, {"b", node_with(memory: timed_out)}]
+      assert %{fine: fine, unchecked: unchecked} = checked(readings)
+
+      assert fine =~ "the atom, process, port and ETS limits are fine"
+
+      assert unchecked == [
+               "CPU queues weren't checked on b: timeout.",
+               "Memory wasn't compared on a: no other node's memory was read.",
+               "Memory wasn't checked on b: timeout.",
+               "Limits weren't checked on b: timeout."
+             ]
+
+      refute checked(readings, "b").fine =~ "limits"
+    end
+
+    test "says when the runtime looked at some only, and doesn't call them fine" do
+      capped = fn rows, what -> result(rows, notes: ["Looked at the first 20 #{what} only."]) end
+
+      reads = [
+        processes: capped.([process(5)], "processes"),
+        supervisors: capped.([child([])], "children"),
+        pools: capped.([pool([])], "tables")
+      ]
+
+      sentences = [
+        "Message queues weren't all checked on b. Looked at the first 20 processes only.",
+        "Supervised processes weren't all checked on b. Looked at the first 20 children only.",
+        "Database connections weren't all checked on b. Looked at the first 20 tables only."
+      ]
+
+      assert %{fine: fine, unchecked: ^sentences} =
+               checked([{"a", node_with()}, {"b", node_with(reads)}])
+
+      assert fine =~ "Message queues, supervised processes, database connections"
+
+      assert %{fine: fine, unchecked: ^sentences} =
+               checked([{"a", node_with()}, {"b", node_with(reads)}], "b")
+
+      assert fine =~ "CPU queues, memory, and"
+      for area <- ["essage queues", "supervised", "atabase"], do: refute(fine =~ area)
+
+      # A pool can be past those looked at.
+      assert ["Database connections weren't all checked on b. Looked at" <> _] =
+               checked(
+                 [{"a", node_with()}, {"b", node_with(pools: capped.([], "tables"))}],
+                 "b"
+               ).unchecked
+    end
+
+    test "says when the buffer dropped errors" do
+      note = "b logged 900 errors; the buffer keeps the latest 500."
+      errors = result([error([])], notes: [note])
+
+      assert checked([{"a", node_with()}, {"b", node_with(errors: errors)}]).unchecked == [note]
     end
 
     test "says when there was more than it could list or look at" do
