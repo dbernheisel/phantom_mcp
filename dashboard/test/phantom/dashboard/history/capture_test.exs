@@ -282,10 +282,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       refute stored() =~ "s3cret"
     end
 
-    test "is all that's recorded, not other methods or notifications", %{id: id} do
-      post(id, "tools/list", %{})
-      assert_receive {:conn, _}, @wait
-
+    test "is all that's listed without a kind, and a notification isn't recorded" do
       send_message(%{"method" => "notifications/x", "params" => %{}})
       assert_receive {:conn, _}, @wait
 
@@ -293,7 +290,10 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       assert_receive {:conn, _}, @wait
 
       stop(event(%{request_id: nil}))
+      stop(event(%{request_id: nil, method: "notifications/x"}))
+      stop(event(%{method: "tools/list"}))
       assert History.list() == []
+      assert [%{method: "tools/list"}] = History.list(kind: :request)
     end
 
     test "answered with a task has the task's ID and status", %{id: id} do
@@ -302,6 +302,50 @@ defmodule Phantom.Dashboard.History.CaptureTest do
 
       post(id, "tools/call", tool("echo"))
       assert %{task_id: nil, task_status: nil} = entry(name: "echo")
+    end
+  end
+
+  describe "another request" do
+    test "is an entry of its own kind, in its client's session", %{id: id} do
+      session_id = initialize(id)
+      params = %{"filter" => "s3cret"}
+      post("list", "tools/list", params, session_id: session_id)
+      assert_receive {:message, %{"id" => "list"}}, @wait
+      eventually(fn -> length(History.list(kind: :request)) == 2 end)
+
+      assert [list, initialize] = History.list(kind: :request, session_id: session_id)
+      assert %{method: "initialize", client_name: "Ada's client", outcome: :ok} = initialize
+
+      assert %{method: "tools/list", name: nil, outcome: :ok, trace_origin: :generated} = list
+      assert is_integer(list.duration_us) and is_integer(list.response_size)
+      assert is_binary(list.span_id)
+      refute is_map_key(list, :params) or is_map_key(list, :request_size)
+      refute stored() =~ "s3cret"
+    end
+
+    test "that polls a task has its status, and that raises its exception", %{id: id} do
+      modern(id, "tasks/get", %{"taskId" => "task-1", "name" => "task-1"})
+      assert_receive {:conn, _conn}, @wait
+      eventually(fn -> History.list(kind: :request) != [] end)
+
+      assert [%{method: "tasks/get", task_id: "task-1", task_status: :working}] =
+               History.list(kind: :request)
+
+      execute(
+        [:phantom, :dispatch, :exception],
+        %{duration: 1},
+        event(%{method: "tools/list", outcome: :exception})
+        |> Map.merge(%{kind: :error, reason: :badarg, stacktrace: []})
+      )
+
+      assert [%{outcome: :exception, error_class: "ArgumentError"} | _] =
+               History.list(kind: :request)
+    end
+
+    test "has only the start of a long method, which a client can make up" do
+      stop(event(%{method: String.duplicate("x", 1_000_000)}))
+      assert [%{method: method}] = History.list(kind: :request)
+      assert method == String.duplicate("x", 100)
     end
   end
 
@@ -661,7 +705,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       assert_in_delta at, System.system_time(:microsecond), 5_000_000
     end
 
-    test "has what a client that polls it was last told, without an entry for each poll",
+    test "has what a client that polls it was last told, and no poll is among the calls",
          %{id: id} do
       modern("start #{id}", "tools/call", tool("start_task"))
       assert_receive {:conn, _conn}, @wait

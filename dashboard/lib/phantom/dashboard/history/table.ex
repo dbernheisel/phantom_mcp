@@ -6,17 +6,18 @@ defmodule Phantom.Dashboard.History.Table do
   # table is in recorded order and a full table has the newest `max_entries`
   # numbers. An elicitation's row is keyed by `{:elicitation, id}`, as it's updated
   # once it's resolved, and a task's by `{:task, id}`, as it's updated each time its
-  # state is sent. An auth failure is an entry too, but its row is keyed by
-  # `{:auth_failure, seq}`, with a sequence and a bound of its own, as anyone can cause one.
-  # Erlang orders integers before atoms before tuples, so the rows are the calls, then
-  # the bound's own row, then the auth failures, elicitations and tasks.
+  # state is sent. An auth failure, and a request that isn't a call, is an entry too, but
+  # its row is keyed by `{kind, seq}`, with a sequence and a bound of its own, as there can
+  # be many of them for each call. Erlang orders integers before atoms before tuples, so
+  # the rows are the calls, then the bound's own row, then each of the other kinds.
 
   @entry_keys [:trace_id, :trace_origin, :client_name, :client_version, :task_id]
   @filters [:method, :name, :session_id, :since, :until] ++ @entry_keys ++ [kind: nil]
   @default_max_entries 1_000
 
   # Which of the counter's numbers is the last of each kind.
-  @last %{call: 1, auth_failure: 2}
+  @last %{call: 1, auth_failure: 2, request: 3}
+  @other_kinds [:auth_failure, :request]
 
   def default_max_entries, do: @default_max_entries
 
@@ -32,7 +33,7 @@ defmodule Phantom.Dashboard.History.Table do
 
   # Numbers continue after the rows already in the table.
   def set_bound(name, max_entries) when is_integer(max_entries) and max_entries > 0 do
-    counter = :atomics.new(2, signed: false)
+    counter = :atomics.new(map_size(@last), signed: false)
     for {kind, last} <- @last, do: :atomics.put(counter, last, last_seq(name, kind))
     :ets.insert(name, {:bound, counter, max_entries})
     for {kind, _last} <- @last, do: drop_entries(name, counter, kind, max_entries)
@@ -52,14 +53,14 @@ defmodule Phantom.Dashboard.History.Table do
     drop_entries(name, counter, kind, max_entries)
   end
 
-  defp kind(%{kind: :auth_failure}), do: :auth_failure
+  defp kind(%{kind: kind}) when kind in @other_kinds, do: kind
   defp kind(%{method: _method}), do: :call
 
   defp key(:call, seq), do: seq
-  defp key(:auth_failure, seq), do: {:auth_failure, seq}
+  defp key(kind, seq), do: {kind, seq}
 
   defp seq(:call, seq) when is_integer(seq), do: seq
-  defp seq(:auth_failure, {:auth_failure, seq}), do: seq
+  defp seq(kind, {kind, seq}), do: seq
   defp seq(_kind, _another), do: nil
 
   def trim(name, keep) when is_integer(keep) and keep >= 0 do
@@ -213,10 +214,15 @@ defmodule Phantom.Dashboard.History.Table do
   end
 
   defp guard({:kind, nil}), do: {:is_integer, :"$6"}
-  defp guard({:kind, :auth_failure}), do: {:is_tuple, :"$6"}
 
-  defp guard({:kind, kind}),
-    do: raise(ArgumentError, "expected :kind to be :auth_failure, got: #{inspect(kind)}")
+  # A guard that fails, as this does for a call's key, doesn't match.
+  defp guard({:kind, kind}) when kind in @other_kinds,
+    do: {:"=:=", {:element, 1, :"$6"}, kind}
+
+  defp guard({:kind, kind}) do
+    raise ArgumentError,
+          "expected :kind to be one of #{inspect(@other_kinds)}, got: #{inspect(kind)}"
+  end
 
   defp guard({:since, at}) when is_integer(at), do: {:>=, :"$1", at}
   defp guard({:until, at}) when is_integer(at), do: {:<, :"$1", at}

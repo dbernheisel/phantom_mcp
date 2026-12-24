@@ -270,6 +270,26 @@ defmodule Phantom.Dashboard.History.StoreTest do
     assert recorded_at(store.list(name, kind: :auth_failure)) == [4]
   end
 
+  test "keeps requests that aren't calls apart too, to a bound of their own",
+       %{store: store, name: name} = ctx do
+    request = &entry(&1, %{kind: :request, method: "tools/list", name: nil})
+    record_all(ctx, Enum.map(1..@max_entries, &entry/1))
+    fail_auth(ctx, 1..2)
+    record_all(ctx, Enum.map(1..(@max_entries * 2), request))
+
+    requests = store.list(name, kind: :request)
+    assert recorded_at(requests) == Enum.to_list((@max_entries * 2)..(@max_entries + 1)//-1)
+    assert store.list(name, kind: :request, since: @max_entries * 2) == [hd(requests)]
+    assert store.counts(name, kind: :request) == %{{"tools/list", nil} => @max_entries}
+
+    assert recorded_at(store.list(name, [])) == Enum.to_list(@max_entries..1//-1)
+    assert recorded_at(store.list(name, kind: :auth_failure)) == [2, 1]
+    assert store.tasks(name) == []
+
+    :ok = store.trim(name, 0)
+    assert store.list(name, kind: :request) == []
+  end
+
   test "refuses a filter it doesn't know", %{store: store, name: name} do
     assert_raise ArgumentError, ~r/:sesion/, fn -> store.list(name, sesion: "s1") end
     assert_raise ArgumentError, ~r/:sesion/, fn -> store.counts(name, sesion: "s1") end

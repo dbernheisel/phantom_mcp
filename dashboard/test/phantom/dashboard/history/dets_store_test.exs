@@ -218,20 +218,22 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
     assert DETSStore.tasks(name) == [Map.put(task, :name, "start_task")]
   end
 
-  test "saves auth failures, and drops the oldest from the file too", %{name: name} = ctx do
-    start_store(ctx, max_entries: 3)
-    fail_auth = &(:ok = DETSStore.record(name, %{kind: :auth_failure, at: &1}))
-    Enum.each(1..3, fail_auth)
-    save(name)
-    Enum.each(4..5, fail_auth)
-    :ok = stop_supervised(DETSStore)
+  for kind <- [:auth_failure, :request] do
+    test "saves each #{kind}, and drops the oldest from the file too", %{name: name} = ctx do
+      start_store(ctx, max_entries: 3)
+      record = &(:ok = DETSStore.record(name, %{kind: unquote(kind), at: &1}))
+      Enum.each(1..3, record)
+      save(name)
+      Enum.each(4..5, record)
+      :ok = stop_supervised(DETSStore)
 
-    start_store(ctx, max_entries: 3)
-    assert Enum.map(DETSStore.list(name, kind: :auth_failure), & &1.at) == [5, 4, 3]
-    assert :dets.info(name, :size) == 3
+      start_store(ctx, max_entries: 3)
+      assert Enum.map(DETSStore.list(name, kind: unquote(kind)), & &1.at) == [5, 4, 3]
+      assert :dets.info(name, :size) == 3
 
-    fail_auth.(6)
-    assert Enum.map(DETSStore.list(name, kind: :auth_failure), & &1.at) == [6, 5, 4]
+      record.(6)
+      assert Enum.map(DETSStore.list(name, kind: unquote(kind)), & &1.at) == [6, 5, 4]
+    end
   end
 
   test "saves an elicitation that was asked again since the last save", %{name: name} = ctx do
