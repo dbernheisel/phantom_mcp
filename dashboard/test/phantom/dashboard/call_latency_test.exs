@@ -119,6 +119,10 @@ defmodule Phantom.Dashboard.CallLatencyTest do
     on_exit(fn -> Peer.stop(peer, other) end)
     {:ok, _pid} = :erpc.call(other, Billing, :start, [MyApp.Away])
 
+    # Loads the code there first, which is slow on a busy machine.
+    args = %{"process" => "MyApp.Away", "window_ms" => 1}
+    {:ok, _result} = :erpc.call(other, Runtime, :call_latency, [args])
+
     view = open("/runtime/call-latency?node=#{other}")
     measure(view, "MyApp.Away")
     assert has_element?(view, "h2", "MyApp.Away")

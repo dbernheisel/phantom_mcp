@@ -203,6 +203,10 @@ defmodule Phantom.Dashboard.TraceTest do
     holder = :erpc.call(other, :erlang, :spawn, [:timer, :sleep, [:infinity]])
     true = :erpc.call(other, Process, :register, [holder, Runtime.Trace])
 
+    # Loads the code there first, which is slow on a busy machine.
+    args = %{"mode" => "calls", "module" => "Phantom.DashboardTest.Billing"}
+    {:error, _running} = :erpc.call(other, Runtime, :trace, [args])
+
     view = open("/runtime/trace?node=all")
     assert has_element?(view, "header .meta", "A trace is running on #{other}")
     run_trace(view, "calls", "Phantom.DashboardTest.Billing")
