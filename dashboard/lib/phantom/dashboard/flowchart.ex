@@ -68,8 +68,8 @@ defmodule Phantom.Dashboard.Flowchart do
   defp drawn_id(%{level: level, id: id}) when level != nil, do: "#{level}_#{id}"
   defp drawn_id(%{id: id}), do: id
 
-  # A name can hold anything, so all but the plainest characters are entities.
-  defp escape(text) do
+  @doc "A text for a diagram. It can hold anything, so all but the plainest characters are entities."
+  def escape(text) do
     for <<char::utf8 <- shorten(text)>>, into: "" do
       if char in ?a..?z or char in ?A..?Z or char in ?0..?9 or char in ~c" ._,/-",
         do: <<char>>,

@@ -187,10 +187,9 @@ defmodule Phantom.Dashboard.AuthFailuresTest do
       refute has_element?(view, "#unavailable-auth-failures")
     end
 
-    test "it's between A2A and the pages about the node" do
+    test "it's between A2A and Session trace" do
       titles = open() |> texts("nav section:nth-of-type(2) li")
-      assert List.last(titles) == "Auth failures"
-      assert "A2A" == Enum.at(titles, -2)
+      assert ["A2A", "Auth failures", "Session trace"] == Enum.take(titles, -3)
     end
 
     test "its address shows how to turn it on, and nothing that was recorded before" do

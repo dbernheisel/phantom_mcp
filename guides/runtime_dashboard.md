@@ -91,6 +91,7 @@ shows.
 | Tasks | The tasks that tools started, by the state a client was last told, and the questions waiting on a client or no longer waiting, with how each ended |
 | A2A | What other agents ask of yours, how often each method fails and how long it takes, and whether the updates pushed to their webhooks arrive, with the latest that failed |
 | Auth failures | The requests that were turned away, counted by reason, with the latest ones and the origins that were refused. Off until you turn it on |
+| Session trace | The requests of one session, or with one trace ID, in order over all nodes, each with its trace and span ID, its request and how it was answered, as a table or a diagram |
 | Overview | Memory by kind and its change over 5 seconds, I/O, run queues, and on request the allocators |
 | System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
@@ -206,6 +207,8 @@ request, and an exception's stack trace:
   the client sent.
 - The trace ID says where it's from. Phantom makes one only when the client sent none
   and no OpenTelemetry span was current, and your tracing tool doesn't know that one.
+- Pick the session or the trace ID to see the calls around it in
+  [Session trace](#session-trace).
 
 The page counts what the history still has. At the end it says how far back that goes
 on each node, and whether the history is full. Other traffic, such as A2A requests,
@@ -230,8 +233,8 @@ the [call history](#call-history):
   ID of its own.
 
 A session's ID lets whoever has it act as that client, so the page shows only its last 8
-characters. A client on protocol `2026-07-28` keeps no session, so it's only under
-Clients.
+characters. Pick one to see its requests in [Session trace](#session-trace). A client on
+protocol `2026-07-28` keeps no session, so it's only under Clients.
 
 Clients has a row for each name, version and protocol version, the ones that call most
 first, with the calls of each protocol version below. **Failed** is the same share as on
@@ -402,6 +405,38 @@ as text of your own and not the request's, which can hold a token. The history k
 reason, the status and the path, whatever else you add. Your own handlers can listen for this
 event too: see `m:Phantom.Plug#module-rejected-requests`.
 
+## Session trace
+
+Session trace takes one of these, and shows its requests in the order they were received, the
+latest 20 first:
+
+- **A session's ID**, or its last 8 characters, as Sessions, Calls and Tasks show it. Whoever
+  has a whole one can act as that client, so the page shows only its end, and never puts more
+  in its address.
+- **A trace ID**. A client on protocol `2026-07-28` gets a new session ID for each request, so
+  only a trace ID ties its calls together, when it sends one.
+
+Each request has its outcome, how long it took, the node that answered it, and the start of its
+trace ID and span ID, which find the same call in your tracing tool. Phantom makes a trace ID
+only when the client sent none and no OpenTelemetry span was current. The page marks those
+**by Phantom**: your tracing tool doesn't know them. A call that asked the client a question
+says so, and isn't a failure. The client answers in a later call.
+
+Pick a request to see its whole IDs, what was sent, masked as on Calls, and how it was answered:
+the outcome and size of a response, never its text, since `redact: true` marks what a client
+sends and nothing marks what a tool answers. Requests other than tool, prompt and resource
+calls, such as `tools/list`, are stored without their params.
+
+**Diagram** draws the latest 50 of those shown, from the client to each node, with a red cross
+for a failed one.
+
+The requests are from the [call history](#call-history). A session that Phantom knows now also
+has the node its stream is open on, and a link to trace its process live. That opens
+[Trace](#call-latency-and-trace) with the process filled in, and starts nothing by itself.
+
+The page opens on all nodes, since any of them can take a session's requests. Their order is by
+each node's own clock, so two that are milliseconds apart on different nodes can be swapped.
+
 ## Processes
 
 Pick a process to see it in detail. One with a registered name has a column for
@@ -417,7 +452,7 @@ Processes and Supervisors each have a **Map** beside the table. On Processes,
 it draws the 5 busiest and who monitors them. On Supervisors, it draws the tree,
 with a number in place of the children where a supervisor has more than 10. The
 dashboard serves the script that draws them, [Pele](https://pele.run),
-itself, and loads it with the first map you open.
+itself, and loads it with the first map or diagram you open.
 
 ## Telemetry and metrics
 
@@ -487,13 +522,13 @@ them picked, each is listed once for each node.
 
 ## Nodes
 
-Each page opens on the node that serves it, except Worth a look and Tasks, which open on
-all of them. Pick another connected node, or all of them, in its header.
+Each page opens on the node that serves it, except Worth a look, Tasks and Session trace,
+which open on all of them. Pick another connected node, or all of them, in its header.
 Supervisors has a tab for each node instead, and a process has a column for
 each. The dashboard keeps the node picked from page to page, in the address. A
 node that doesn't answer in time is named on the page, beside what the others
 returned. A node must run `phantom_mcp` to be read, and `phantom_mcp_dashboard`
-too for Calls, Sessions, Clients, Registry, Tasks, A2A and Auth failures.
+too for Calls, Sessions, Clients, Registry, Tasks, A2A, Auth failures and Session trace.
 
 ## LiveDashboard pages
 
@@ -557,8 +592,8 @@ The dashboard keeps a bounded history of MCP calls on each node that runs
 | `Phantom.Dashboard.History.ETSStore` (default) | In memory | Lost |
 | `Phantom.Dashboard.History.DETSStore` | In memory and in a file | Loaded from the file |
 
-The Calls, Sessions, Clients, Registry, Tasks, A2A and Auth failures pages show it. Recording
-is off until you turn on `:capture`:
+The Calls, Sessions, Clients, Registry, Tasks, A2A, Auth failures and Session trace pages show
+it. Recording is off until you turn on `:capture`:
 
 ```elixir
 config :phantom_mcp_dashboard, :history,
@@ -587,16 +622,17 @@ answers to elicitations and the text of exceptions are never stored, but other
 arguments are, so protect the history as you do your logs. The docs of
 `Phantom.Dashboard.History` list all it stores.
 
-A client can poll a task every few seconds, so those requests aren't entries. The history
-has one record for each task instead, with the last 30 states that were sent and when. Of
+A client's other requests, such as `tools/list`, are kept apart, without their params. A client
+can poll a task every few seconds, so they have a limit of their own and never push out a call.
+The history also has one record for each task, with the last 30 states that were sent and when. Of
 many polls that were told the same, it keeps only some.
 
 The requests that Phantom turned away are recorded only with
 [`:auth_failures`](#auth-failures) too.
 
 Past `:max_entries`, 1,000 by default, each new entry drops the oldest one, in
-memory and in the file. As many tasks, elicitations and requests turned away are kept beside
-the entries. The bound counts entries, not bytes.
+memory and in the file. As many other requests, tasks, elicitations and requests turned away
+are kept beside the calls. The bound counts entries, not bytes.
 
 The history is per node: each node keeps the calls it handled, nothing is shared
 between nodes, and each node needs its own file. Read another node's history
@@ -606,8 +642,8 @@ with `:erpc.call(node, Phantom.Dashboard.History, :list, [])`.
 filter by method, name, session, trace, client, task and time.
 `Phantom.Dashboard.History.elicitations/1` lists the questions that wait for a
 client's answer, and how the others ended, `Phantom.Dashboard.History.tasks/0`
-the tasks, and `Phantom.Dashboard.History.list(kind: :auth_failure)` the requests turned
-away. For another store, implement `Phantom.Dashboard.History.Store`.
+the tasks, `Phantom.Dashboard.History.list(kind: :request)` the other requests, and
+`Phantom.Dashboard.History.list(kind: :auth_failure)` those turned away. For another store, implement `Phantom.Dashboard.History.Store`.
 
 ## A page in your own LiveView
 
@@ -620,7 +656,7 @@ Each page is a LiveComponent that works without the rest of the dashboard:
 The pages are `Phantom.Dashboard.WorthALook`, `Phantom.Dashboard.Calls`,
 `Phantom.Dashboard.Sessions`, `Phantom.Dashboard.Clients`, `Phantom.Dashboard.Registry`,
 `Phantom.Dashboard.Tasks`, `Phantom.Dashboard.A2A`, `Phantom.Dashboard.AuthFailures`,
-`Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`, `Phantom.Dashboard.OS`,
+`Phantom.Dashboard.SessionTrace`, `Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`, `Phantom.Dashboard.OS`,
 `Phantom.Dashboard.Processes`, `Phantom.Dashboard.Supervisors`,
 `Phantom.Dashboard.ETS`, `Phantom.Dashboard.Ports`, `Phantom.Dashboard.Errors`,
 `Phantom.Dashboard.Telemetry`, `Phantom.Dashboard.CallLatency`,
@@ -634,7 +670,7 @@ LiveView it's in decides who may see it. With Lumis, the SQL on DB stats has its
 classes, so the stylesheet of any [Lumis theme](https://hexdocs.pm/lumis)
 colors it.
 
-Processes and Supervisors have no maps there until your application serves the
+Processes and Supervisors have no maps there, and Session trace no diagram, until your application serves the
 script that draws them. Copy
 `deps/phantom_mcp_dashboard/assets/pele.min.js` to `priv/static/assets`, add the
 hook to your `app.js`:

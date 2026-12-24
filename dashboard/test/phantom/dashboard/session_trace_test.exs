@@ -1,0 +1,751 @@
+defmodule Phantom.Dashboard.SessionTraceTest do
+  # Uses the application's own history and sessions, and starts nodes, which every node
+  # picker lists.
+  use ExUnit.Case, async: false
+
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  alias Phantom.Dashboard.History
+  alias Phantom.Dashboard.History.Recorder
+  alias Phantom.Dashboard.SessionTrace
+  alias Phantom.DashboardTest.BrokenStore
+  alias Phantom.DashboardTest.MCP
+  alias Phantom.DashboardTest.MCPRouter
+  alias Phantom.DashboardTest.PageLive
+  alias Phantom.DashboardTest.Peer
+  alias Phantom.DashboardTest.Sessions
+
+  @endpoint Phantom.DashboardTest.Endpoint
+  @timeout to_timeout(second: 5)
+  @at DateTime.to_unix(~U[2026-12-23 14:00:00.000Z], :microsecond)
+  @session "019b4c1e-7a10-7000-8000-000018ec759d"
+  @trace "0af7651916cd43dd8448eb211c80319c"
+  @other_trace "4bf92f3577b34da6a3ce929d0e0e4736"
+
+  setup do
+    History.trim(0)
+    Sessions.clear()
+
+    on_exit(fn ->
+      Application.delete_env(:phantom_mcp_dashboard, :history)
+      History.trim(0)
+      Sessions.clear()
+    end)
+  end
+
+  # Answered `ms` after 14:00:00, a millisecond after it was received.
+  defp call(ms, attrs \\ []) do
+    Map.merge(
+      %{
+        at: @at + (ms + 1) * 1_000,
+        method: "tools/call",
+        name: "refund_order",
+        params: %{"name" => "refund_order", "arguments" => %{"order_id" => "ord_4192"}},
+        request_size: 64,
+        response_size: 96,
+        duration_us: 1_000,
+        outcome: :ok,
+        error_code: nil,
+        session_id: @session,
+        client_name: "acme-support",
+        client_version: "2.3.0",
+        protocol_version: "2025-11-25",
+        trace_id: @trace,
+        span_id: "2f6e91d8c05b7a34",
+        parent_span_id: "b9c7c989f97918e1",
+        trace_origin: :client
+      },
+      Map.new(attrs)
+    )
+  end
+
+  defp record(ms, attrs \\ []), do: :ok = ms |> call(attrs) |> History.record()
+
+  defp open(path \\ "/runtime/session-trace") do
+    {:ok, view, _html} = live(build_conn(), path)
+    render_async(view, @timeout)
+    view
+  end
+
+  defp open_id(id), do: find(open(), id)
+
+  defp find(view, id) do
+    view |> element("#session-trace-find") |> render_submit(%{"find" => id})
+    render_async(view, @timeout)
+    view
+  end
+
+  defp click(view, selector, text) do
+    view |> element(selector, text) |> render_click()
+    render_async(view, @timeout)
+    view
+  end
+
+  defp open_call(view, time), do: click(view, "#session-trace-calls button.row", time)
+
+  defp texts(view, selector) do
+    for node <- view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(selector),
+        do: node |> LazyHTML.to_tree() |> words() |> Enum.join(" ")
+  end
+
+  # Each element's text apart, as LazyHTML.text/1 runs a row's cells together.
+  defp words({_tag, _attributes, children}), do: words(children)
+  defp words(nodes) when is_list(nodes), do: Enum.flat_map(nodes, &words/1)
+  defp words({:comment, _comment}), do: []
+  defp words(text), do: String.split(text)
+
+  defp rows(view), do: texts(view, "#session-trace-calls tbody tr:not(.more)")
+  defp facts(view), do: texts(view, "#session-trace-session > div")
+
+  defp box(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#session-trace-find input")
+    |> LazyHTML.attribute("value")
+  end
+
+  defp source(view) do
+    [source] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#session-trace-diagram")
+      |> LazyHTML.attribute("data-source")
+
+    String.split(source, "\n", trim: true)
+  end
+
+  defp open_stream(id) do
+    pid = Sessions.open_stream(id)
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    pid
+  end
+
+  describe "a session's calls" do
+    test "are listed in the order they were received, each with its trace and span ID" do
+      # Received first, and answered last.
+      record(900, duration_us: 900_000, name: "slow")
+      record(100, trace_id: @other_trace, span_id: "53995c3f42cd8ad8")
+
+      record(200,
+        method: "resources/read",
+        name: "myapp://orders/{id}",
+        trace_id: String.duplicate("5d", 16),
+        trace_origin: :generated
+      )
+
+      record(300, session_id: "another", name: "not this session's")
+      record(400, method: "notifications/tasks", name: nil)
+
+      view = open_id(@session)
+      assert has_element?(view, "#session-trace header", "3 calls")
+
+      assert [
+               "2026-12-23 14:00:00.001 slow tools/call OK 900 ms #{node()} 0af76519 2f6e91d8",
+               "2026-12-23 14:00:00.100 refund_order tools/call OK 1 ms #{node()} 4bf92f35 53995c3f",
+               "2026-12-23 14:00:00.200 myapp://orders/{id} resources/read OK 1 ms #{node()} " <>
+                 "5d5d5d5d by Phantom 2f6e91d8"
+             ] == rows(view)
+    end
+
+    test "are found by the whole ID or its last 8 characters" do
+      record(0)
+
+      for id <- [@session, " #{@session}\n", "18ec759d", "…18ec759d"] do
+        assert [_call] = rows(open_id(id))
+      end
+
+      assert rows(open_id("ec759d")) == []
+      assert rows(open_id("another-18ec759d")) == []
+    end
+
+    test "are found by an ID that the client made up, however short" do
+      record(0, session_id: "s1")
+      record(0, session_id: "short-id")
+      assert [_call] = rows(open_id("s1"))
+      assert [_call] = rows(open_id("short-id"))
+    end
+
+    test "say when several sessions' IDs end the same" do
+      record(0, session_id: "one-18ec759d")
+      record(1, session_id: "two-18ec759d")
+
+      view = open_id("18ec759d")
+      assert length(rows(view)) == 2
+      assert has_element?(view, "#session-trace", "2 sessions have an ID that ends in this.")
+      assert facts(view) == []
+
+      view = open_id("one-18ec759d")
+      assert length(rows(view)) == 1
+      refute has_element?(view, "#session-trace", "ends in this")
+    end
+
+    test "show the latest first, and earlier ones on request" do
+      for n <- 1..45, do: record(n, name: "tool-#{n}")
+
+      view = open_id(@session)
+      assert has_element?(view, "#session-trace header", "Last 20 of 45 calls")
+      assert [first | _] = rows(view)
+      assert first =~ "tool-26 "
+
+      click(view, "#session-trace button", "Show earlier calls")
+      assert has_element?(view, "#session-trace header", "Last 40 of 45 calls")
+      click(view, "#session-trace button", "Show earlier calls")
+      assert [first | _] = rows(view)
+      assert first =~ "tool-1 "
+      refute has_element?(view, "#session-trace button", "Show earlier calls")
+
+      # Another ID starts over.
+      for n <- 1..25, do: record(n, session_id: "another-session")
+      assert view |> find("another-session") |> rows() |> length() == 20
+    end
+  end
+
+  describe "a whole session ID, which lets someone act as that client," do
+    test "is never on the page or in its address" do
+      record(0)
+      view = open_id(@session)
+      assert_patch(view, "/runtime/session-trace?find=18ec759d")
+      assert box(view) == ["…18ec759d"]
+      open_call(view, "14:00:00.000")
+      refute render(view) =~ @session
+    end
+
+    test "isn't in the address when it's too short to cut, and still finds its calls" do
+      record(0, session_id: "s1")
+      assert box(open_id("a-client")) == ["…"]
+      view = open_id("s1")
+      assert_patch(view, "/runtime/session-trace")
+      assert box(view) == ["…"]
+      assert [_call] = rows(view)
+
+      view |> element("#session-trace-nodes") |> render_change(%{"node" => to_string(node())})
+      render_async(view, @timeout)
+      assert [_call] = rows(view)
+    end
+
+    test "is still what's looked for when its shown end is sent again" do
+      record(0, session_id: "one-18ec759d")
+      record(1, session_id: "two-18ec759d")
+      view = "one-18ec759d" |> open_id() |> find("…18ec759d")
+      assert [_call] = rows(view)
+    end
+  end
+
+  describe "a session's other requests" do
+    test "are among its calls, without their params" do
+      request = &record(&1, [kind: :request, name: nil, params: nil] ++ &2)
+      request.(0, method: "initialize")
+      record(1, [])
+      request.(2, method: "tools/list")
+      request.(3, method: "tasks/get", task_id: "7f20c1d0-5a10", task_status: :working)
+
+      view = open_id(@session)
+      assert has_element?(view, "#session-trace header", "4 calls")
+
+      assert [
+               "2026-12-23 14:00:00.000 initialize OK " <> _,
+               "2026-12-23 14:00:00.001 refund_order tools/call OK " <> _,
+               "2026-12-23 14:00:00.002 tools/list OK " <> _,
+               "2026-12-23 14:00:00.003 tasks/get OK, working " <> _
+             ] = rows(view)
+
+      open_call(view, "14:00:00.002")
+      assert has_element?(view, ".more p", "The params of tools/list aren't stored.")
+      refute render(view) =~ "7f20c1d0"
+    end
+
+    test "can be recorded for longer or shorter than the calls, which the page says" do
+      record(0)
+      for n <- 1..1_001, do: record(n, kind: :request, method: "ping", name: nil, params: nil)
+      view = open_id(@session)
+      assert has_element?(view, "#session-trace header", "Last 20 of 1,001 calls")
+      assert has_element?(view, "#session-trace-about", "Each has a limit of its own")
+      assert [history] = texts(view, "#session-trace-history li")
+      assert history =~ "goes back to 2026-12-23 14:00:00, and isn't recorded now."
+    end
+  end
+
+  describe "calls with a trace ID" do
+    test "are found over the sessions of a client that has one for each request" do
+      for {ms, session} <- [{0, "session-one"}, {10, "session-two"}, {20, "session-three"}],
+          do: record(ms, session_id: session, protocol_version: "2026-07-28")
+
+      record(30, trace_id: @other_trace)
+
+      view = open_id(@trace)
+      assert_patch(view, "/runtime/session-trace?find=#{@trace}")
+      assert box(view) == [@trace]
+      assert has_element?(view, "#session-trace header", "3 calls")
+
+      assert [first, _second, _third] = rows(view)
+      assert first == "2026-12-23 14:00:00.000 refund_order tools/call OK 1 ms #{node()} 2f6e91d8"
+      assert facts(view) == []
+      assert length(rows(open_id(String.upcase(@trace)))) == 3
+    end
+  end
+
+  describe "an outcome" do
+    test "is in the row, in red when the call failed" do
+      record(0, outcome: :jsonrpc_error, error_code: -32602)
+      record(1, outcome: :tool_error)
+      record(2, outcome: :exception, error_code: -32603, error_class: "MyApp.GatewayError")
+      record(3, outcome: :cancelled)
+      record(4, task_id: "7f20c1d0-5a10", task_status: :working)
+      :ok = 5 |> call() |> Map.delete(:outcome) |> History.record()
+
+      view = open_id(@session)
+
+      assert texts(view, "#session-trace-calls td.hot") == [
+               "-32602 Invalid params",
+               "Tool error",
+               "Exception"
+             ]
+
+      rows = rows(view)
+      assert Enum.at(rows, 3) =~ " Cancelled 1 ms"
+      assert Enum.at(rows, 4) =~ " OK, started a task 1 ms"
+      assert Enum.at(rows, 5) =~ " – 1 ms"
+    end
+
+    test "of a call that asked the client a question is its own, and not a failure" do
+      record(0, outcome: :input_required)
+      record(1, [])
+
+      view = open_id(@session)
+      assert [asked, _answered] = rows(view)
+      assert asked =~ "refund_order tools/call Asked the client a question 1 ms"
+      assert texts(view, "#session-trace-calls td.hot") == []
+
+      open_call(view, "14:00:00.000")
+      assert has_element?(view, ".more", "The client answers in a later call.")
+
+      view |> element(".seg button", "Diagram") |> render_click()
+      source = source(view)
+      assert " N0-->>C: Asked the client a question, 1 ms" in source
+      refute Enum.any?(source, &(&1 =~ "--x"))
+      assert has_element?(view, "#session-trace-diagram[data-label*='None failed']")
+    end
+  end
+
+  describe "a call" do
+    test "opens to its IDs, request and response, and closes" do
+      record(0, trace_id: @trace)
+      view = @session |> open_id() |> open_call("14:00:00.000")
+
+      assert [ids] = texts(view, ".more dl")
+      assert ids =~ "Trace #{@trace} sent by the client"
+      assert ids =~ "Client's span b9c7c989f97918e1"
+      assert ids =~ "This call's span 2f6e91d8c05b7a34"
+
+      assert has_element?(view, ".more h3", "Request, 64 bytes")
+      assert [request] = texts(view, ".more pre")
+      assert request =~ ~s("order_id": "ord_4192")
+      assert has_element?(view, ".more p", "OK, 96 bytes.")
+
+      open_call(view, "14:00:00.000")
+      refute has_element?(view, ".more")
+    end
+
+    test "says what the client got when it failed" do
+      record(0, outcome: :jsonrpc_error, error_code: -32602, response_size: 2_048)
+      record(1, outcome: :tool_error)
+
+      record(2,
+        outcome: :exception,
+        error_code: -32603,
+        response_size: nil,
+        error_class: "MyApp.GatewayError",
+        stacktrace: [%{module: MyApp.Gone, function: :refund, arity: 2, file: nil, line: nil}]
+      )
+
+      view = open_id(@session)
+      for ms <- 0..2, do: open_call(view, "14:00:00.00#{ms}")
+
+      assert has_element?(view, ".more p", "JSON-RPC error -32602 Invalid params, 2.0 KB.")
+      assert has_element?(view, ".more p", "The tool answered with an error, 96 bytes.")
+      assert has_element?(view, ".more p", "The client got -32603 Internal error.")
+      assert "** (MyApp.GatewayError) MyApp.Gone.refund/2" in texts(view, ".more pre")
+    end
+
+    test "says that its trace ID is Phantom's own only when nothing else had one" do
+      for {origin, words, span} <- [
+            {:client, "sent by the client", "b9c7c989f97918e1"},
+            {:opentelemetry, "from OpenTelemetry", nil},
+            {:generated, "made by Phantom, so your tracing tool doesn't know it", nil}
+          ] do
+        History.trim(0)
+        record(0, trace_origin: origin, parent_span_id: span)
+        view = @session |> open_id() |> open_call("14:00:00.000")
+
+        assert [ids] = texts(view, ".more dl")
+        assert ids =~ "Trace #{@trace} #{words} Client's span #{span || "The client sent none"} "
+        assert ids =~ "made by Phantom" == (origin == :generated)
+        assert [row] = rows(view)
+        assert row =~ "by Phantom" == (origin == :generated)
+
+        assert has_element?(
+                 view,
+                 "#session-trace-about",
+                 "Phantom makes a trace ID only when neither the client nor OpenTelemetry has one"
+               )
+      end
+    end
+
+    test "has dashes for what an application recorded without" do
+      :ok = History.record(%{at: @at, method: "tools/call", name: nil, session_id: @session})
+      view = open_id(@session)
+      assert [row] = rows(view)
+      assert row == "2026-12-23 14:00:00.000 tools/call – – #{node()} – –"
+      open_call(view, "14:00:00.000")
+      assert has_element?(view, ".more", "It wasn't recorded.")
+    end
+  end
+
+  describe "the session" do
+    test "has its client, age, calls and stream above them" do
+      id = Sessions.start(Sessions.id(41 * 60 + 30, "18ec759d"))
+      record(0, session_id: id)
+
+      assert facts(open_id(id)) == [
+               "Client acme-support 2.3.0",
+               "Protocol 2025-11-25",
+               "Age 41 min",
+               "Calls 1",
+               "Stream None"
+             ]
+
+      open_stream(id)
+      assert "Stream Open on #{node()}" in facts(open_id(id))
+    end
+
+    test "links to a live trace of its process, which that page doesn't start itself" do
+      id = Sessions.start(Sessions.id(60, "18ec759d"))
+      record(0, session_id: id)
+      refute has_element?(open_id(id), "#session-trace a", "Watch this session's process live")
+
+      pid = open_stream(id)
+      view = id |> open_id() |> click("#session-trace a", "Watch this session's process live")
+
+      assert_patch(
+        view,
+        "/runtime/trace?" <> URI.encode_query(node: to_string(node()), process: inspect(pid))
+      )
+
+      assert has_element?(view, "#trace-start option[selected][value=messages_to]")
+      assert has_element?(view, "#trace-start input[value='#{inspect(pid)}']")
+      refute has_element?(view, "#trace-start button[disabled]")
+      refute has_element?(view, "#trace h2")
+    end
+
+    test "is known without calls" do
+      id = Sessions.start(Sessions.id(60, "18ec759d"))
+      start_supervised!(Recorder)
+      view = open_id(id)
+      assert "Client acme-support 2.3.0" in facts(view)
+      assert has_element?(view, "#session-trace", "The history has no calls of this session.")
+    end
+  end
+
+  describe "the diagram" do
+    test "has who called which node, by trace, and which calls failed" do
+      record(0, trace_id: @other_trace, method: "prompts/get", name: "greet")
+      record(1, trace_id: @other_trace, outcome: :jsonrpc_error, error_code: -32602)
+      record(2, trace_origin: :generated, outcome: :exception, error_class: "MyApp.GatewayError")
+
+      view = open_id(@session)
+      view |> element(".seg button", "Diagram") |> render_click()
+
+      assert source(view) == [
+               "sequenceDiagram",
+               " participant C as acme-support 2.3.0",
+               " participant N0 as #{String.replace(to_string(node()), "@", "#64;")}",
+               " Note over C,N0: Trace 4bf92f35",
+               " C->>N0: prompts/get greet",
+               " N0-->>C: OK, 1 ms",
+               " C->>N0: tools/call refund_order",
+               " N0--xC: -32602 Invalid params, 1 ms",
+               " Note over C,N0: Trace 0af76519, made by Phantom",
+               " C->>N0: tools/call refund_order",
+               " N0--xC: GatewayError, 1 ms"
+             ]
+
+      label = "The 3 calls in order. 2 failed: refund_order with -32602 Invalid params"
+      assert has_element?(view, "#session-trace-diagram[data-label^='#{label}']")
+      refute has_element?(view, "#session-trace-calls")
+    end
+
+    test "has the latest calls when there are too many to draw" do
+      for n <- 1..70, do: record(n, name: "tool-#{n}")
+      view = open_id(@session)
+      for _more <- 1..2, do: click(view, "#session-trace button", "Show earlier calls")
+      view |> element(".seg button", "Diagram") |> render_click()
+      assert Enum.count(source(view), &(&1 =~ "->>N0")) == 50
+
+      assert has_element?(
+               view,
+               "#session-trace",
+               "The diagram has the latest 50 of these 60 calls."
+             )
+    end
+
+    test "isn't offered where nothing serves the script that draws it" do
+      session = %{"page" => SessionTrace}
+      {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: session)
+      refute has_element?(view, ".seg button", "Diagram")
+    end
+  end
+
+  # Phantom logs what handlers raise.
+  @tag :capture_log
+  test "a field marked redact: true never appears" do
+    Phantom.Cache.register(MCPRouter)
+    start_supervised!(Recorder)
+
+    args = %{"token" => "s3cret", "region" => "eu"}
+    meta = %{"traceparent" => "00-#{@trace}-b7ad6b7169203331-01"}
+
+    for tool <- ["secret", "secret_boom"] do
+      MCP.modern(tool, "tools/call", MCP.tool(tool, args), meta: meta)
+      assert_receive {:conn, _conn}, @timeout
+    end
+
+    :sys.get_state(Recorder)
+    view = open_id(@trace)
+
+    ids =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#session-trace-calls button.row")
+      |> LazyHTML.attribute("phx-value-call")
+
+    assert [_secret, _secret_boom] = ids
+
+    for id <- ids, do: view |> element("button.row[phx-value-call='#{id}']") |> render_click()
+    assert length(texts(view, ".more pre mark")) == 2
+    assert has_element?(view, ".more pre", ~s("region": "eu"))
+    refute render(view) =~ "s3cret"
+
+    view |> element(".seg button", "Diagram") |> render_click()
+    refute render(view) =~ "s3cret"
+  end
+
+  describe "without calls to show" do
+    test "says that recording is off, and how to turn it on" do
+      view = open()
+      assert has_element?(view, "#session-trace", "Phantom isn't recording calls.")
+      assert has_element?(view, "#session-trace pre", "capture: true")
+    end
+
+    test "asks for an ID, and says where to find one" do
+      start_supervised!(Recorder)
+      view = open()
+      assert has_element?(view, "#session-trace", "Enter a trace ID, a session ID")
+      assert has_element?(view, "#session-trace p a[href='/runtime/sessions']", "Sessions")
+      assert view |> find("  ") |> has_element?("#session-trace", "Enter a trace ID")
+    end
+
+    test "says when no call has the ID" do
+      record(0)
+      view = open_id("019b4c1e-7a10-7000-8000-0000000000ff")
+      assert has_element?(view, "#session-trace", "No calls with this ID.")
+      assert has_element?(view, "#session-trace", "The ID may be wrong")
+      assert length(texts(view, "#session-trace-history li")) == 1
+      refute has_element?(view, "#session-trace-session")
+    end
+
+    test "ignores a form that its page can't send" do
+      start_supervised!(Recorder)
+      view = open()
+      render_submit(element(view, "#session-trace-find"), %{"find" => %{"a" => "b"}})
+      assert has_element?(view, "h1", "Session trace")
+    end
+  end
+
+  describe "links from other pages" do
+    test "open a session's calls" do
+      id = Sessions.start(Sessions.id(60, "18ec759d"))
+      record(0, session_id: id, outcome: :tool_error)
+
+      view = open("/runtime/sessions")
+      click(view, "#sessions-live a", "…18ec759d")
+      assert_patch(view, "/runtime/session-trace?find=18ec759d")
+      assert [_call] = rows(view)
+
+      view = open("/runtime/calls?node=all")
+      click(view, "#calls-failures button.row", ":")
+      click(view, ".more dd a", "…18ec759d")
+      assert_patch(view, "/runtime/session-trace?node=all&find=18ec759d")
+      assert [_call] = rows(view)
+    end
+
+    test "open a trace's calls, as a client can keep no session" do
+      record(0, outcome: :tool_error, protocol_version: "2026-07-28")
+      view = open("/runtime/calls")
+      click(view, "#calls-failures button.row", ":")
+      click(view, ".more dd a", @trace)
+      assert_patch(view, "/runtime/session-trace?find=#{@trace}")
+      assert [_call] = rows(view)
+    end
+
+    test "open the session that a question was asked in" do
+      :ok =
+        History.record_elicitation(%{
+          id: "e1",
+          requested_at: System.system_time(:microsecond),
+          expires_at: nil,
+          outcome: nil,
+          mode: :form,
+          message: "Which?",
+          fields: [],
+          name: "refund_order",
+          session_id: @session,
+          protocol_version: "2025-11-25"
+        })
+
+      record(0)
+      view = open("/runtime/tasks")
+      click(view, "#tasks-waiting a", "…18ec759d")
+      assert_patch(view, "/runtime/session-trace?find=18ec759d")
+      assert [_call] = rows(view)
+    end
+
+    test "aren't there for an ID too short to cut" do
+      Sessions.start("short-id")
+      record(0, session_id: "short-id")
+      view = open("/runtime/sessions")
+      assert has_element?(view, "#sessions-live code", "…")
+      refute has_element?(view, "#sessions-live a")
+    end
+  end
+
+  describe "on several nodes" do
+    setup do
+      {peer, other} = Peer.start(:dashboard_session_trace)
+      on_exit(fn -> Peer.stop(peer, other) end)
+      %{other: other}
+    end
+
+    defp start_history(node) do
+      {:ok, _apps} = :erpc.call(node, Application, :ensure_all_started, [:phantom_mcp_dashboard])
+      :ok
+    end
+
+    test "puts the calls of all of them in order, unless one is picked", %{other: other} do
+      start_history(other)
+      record(0, name: "first")
+      :ok = :erpc.call(other, History, :record, [call(1, name: "second")])
+      record(2, name: "third")
+
+      view = open_id(@session)
+      assert has_element?(view, "#session-trace-nodes option[selected][value=all]")
+      assert [first, second, third] = rows(view)
+      assert first =~ ~r/first .* #{node()}/
+      assert second =~ ~r/second .* #{other}/
+      assert third =~ ~r/third .* #{node()}/
+      assert "Calls 3" in facts(view)
+      refute has_element?(view, "#session-trace", "Pick all nodes")
+
+      view |> element(".seg button", "Diagram") |> render_click()
+      assert Enum.count(source(view), &(&1 =~ "participant N")) == 2
+      assert Enum.any?(source(view), &(&1 =~ "Note over C,N1: Trace"))
+      view |> element(".seg button", "Table") |> render_click()
+
+      view |> element("#session-trace-nodes") |> render_change(%{"node" => to_string(other)})
+      render_async(view, @timeout)
+
+      assert_patch(
+        view,
+        "/runtime/session-trace?node=#{URI.encode_www_form("#{other}")}&find=18ec759d"
+      )
+
+      assert [second] = rows(view)
+      assert second =~ "second"
+
+      assert has_element?(
+               view,
+               "#session-trace",
+               "These are only the calls that #{other} took. Pick all nodes to see any others."
+             )
+    end
+
+    test "names one that doesn't answer, beside what the others have", %{other: other} do
+      record(0)
+      view = open_id(@session)
+      assert has_element?(view, "#session-trace [role=alert]", "Partial: #{other}: ")
+      assert [_call] = rows(view)
+
+      view = open_id("019b4c1e-7a10-7000-8000-0000000000ff")
+
+      assert has_element?(
+               view,
+               "#session-trace",
+               "No calls with this ID on the nodes that answered."
+             )
+    end
+
+    test "finds the process of a session whose stream another node has", %{other: other} do
+      start_history(other)
+      id = Sessions.start(Sessions.id(60, "18ec759d"))
+      pid = :erpc.call(other, Sessions, :open_stream, [id])
+      on_exit(fn -> Process.exit(pid, :kill) end)
+      record(0, session_id: id)
+      wait_until(fn -> Phantom.Tracker.list_sessions() != [] end)
+
+      view = open_id(id)
+      assert "Stream Open on #{other}" in facts(view)
+      local = :erpc.call(other, Kernel, :inspect, [pid])
+
+      assert has_element?(
+               view,
+               "#session-trace a[href='/runtime/trace?#{URI.encode_query(node: "#{other}", process: local)}']"
+             )
+    end
+
+    defp wait_until(fun, tries \\ 200) do
+      cond do
+        fun.() -> :ok
+        tries == 0 -> flunk("it never happened")
+        true -> receive after: (10 -> wait_until(fun, tries - 1))
+      end
+    end
+  end
+
+  test "works alone in the host's own LiveView, on all nodes until one is picked" do
+    record(0)
+    session = %{"page" => SessionTrace}
+    {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: session)
+    render_async(view, @timeout)
+    assert has_element?(view, "#page-nodes option[selected][value=all]")
+
+    view |> element("#page-find") |> render_submit(%{"find" => @session})
+    html = render_async(view, @timeout)
+    assert [_call] = texts(view, "#page-calls tbody tr")
+    refute html =~ @session
+
+    view |> element("#page-nodes") |> render_change(%{"node" => to_string(node())})
+    render_async(view, @timeout)
+    assert [_call] = texts(view, "#page-calls tbody tr")
+  end
+
+  @tag :capture_log
+  test "names a node whose store fails, without the exception's text" do
+    Application.put_env(:phantom_mcp_dashboard, :history, store: BrokenStore)
+    view = open()
+
+    assert has_element?(
+             view,
+             "#session-trace [role=alert]",
+             "couldn't read its history: RuntimeError"
+           )
+
+    refute render(view) =~ "broken"
+  end
+
+  test "is behind the host's router" do
+    assert build_conn() |> get("/staff/runtime/session-trace") |> response(403)
+  end
+end

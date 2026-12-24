@@ -17,6 +17,7 @@ defmodule Phantom.Dashboard.Calls do
   """
   use Phoenix.LiveComponent
 
+  import Phantom.Dashboard.CallDetail
   import Phantom.Dashboard.Components
 
   alias Phantom.Dashboard.CallReader
@@ -30,26 +31,6 @@ defmodule Phantom.Dashboard.Calls do
   @shown_first 5
   @shown_more 20
 
-  @masked "**redacted**"
-
-  # What Phantom calls each JSON-RPC error. A handler can answer with others.
-  @error_names %{
-    -32700 => "Parse error",
-    -32603 => "Internal error",
-    -32602 => "Invalid params",
-    -32601 => "Method not found",
-    -32600 => "Invalid request",
-    -32027 => "Callback endpoint error",
-    -32026 => "Unsupported",
-    -32025 => "Resource exhausted",
-    -32024 => "Forbidden",
-    -32023 => "Not found",
-    -32022 => "Unsupported protocol version",
-    -32021 => "Missing client capability",
-    -32020 => "Header mismatch",
-    -32002 => "Resource not found"
-  }
-
   @impl true
   def mount(socket) do
     {:ok,
@@ -58,7 +39,8 @@ defmodule Phantom.Dashboard.Calls do
        kind: "all",
        limit: @shown_first,
        opened: MapSet.new(),
-       tasks_path: nil
+       tasks_path: nil,
+       trace_path: nil
      )}
   end
 
@@ -135,6 +117,7 @@ defmodule Phantom.Dashboard.Calls do
             kind={if @calls.loading, do: @kind, else: calls.kind}
             opened={@opened}
             all_nodes?={@selected == "all"}
+            trace_path={@trace_path}
             myself={@myself}
           />
         <% end %>
@@ -331,7 +314,9 @@ defmodule Phantom.Dashboard.Calls do
                 <td :if={@all_nodes?}><code>{failure.node}</code></td>
               </tr>
               <tr :if={failure.id in @opened} class="more" id={"#{@id}-failure-#{failure.id}"}>
-                <td colspan={if @all_nodes?, do: 5, else: 4}><.failure failure={failure} /></td>
+                <td colspan={if @all_nodes?, do: 5, else: 4}>
+                  <.failure failure={failure} trace_path={@trace_path} />
+                </td>
               </tr>
             </tbody>
           </table>
@@ -371,29 +356,14 @@ defmodule Phantom.Dashboard.Calls do
         <dt :if={@failure.client}>Client</dt>
         <dd :if={@failure.client}>{@failure.client}</dd>
         <dt :if={@failure.session}>Session</dt>
-        <dd :if={@failure.session}>{session(@failure.session)}</dd>
+        <dd :if={@failure.session}><.session ending={@failure.session} path={@trace_path} /></dd>
         <dt :if={@failure.trace_id}>Trace</dt>
         <dd :if={@failure.trace_id}>
-          <code>{@failure.trace_id}</code> {trace_origin(@failure.trace_origin)}
+          <.trace_id id={@failure.trace_id} path={@trace_path} /> {trace_origin(@failure.trace_origin)}
         </dd>
       </dl>
-      <%= if @failure.request do %>
-        <h3>
-          Request{if @failure.request_size, do: ", #{count(@failure.request_size, "byte", "bytes")}"}
-        </h3>
-        <pre><%= for part <- Regex.split(~r/\*\*redacted\*\*/, @failure.request, include_captures: true) do %><mark :if={part == masked()}>{part}</mark>{if part != masked(), do: part}<% end %></pre>
-        <p :if={@failure.method == "resources/read"} class="fine">
-          This is the resource's template. The values in its URI are never stored, since
-          <code>redact: true</code> can't mark part of a URI.
-        </p>
-      <% end %>
-      <%= if @failure.stacktrace != [] do %>
-        <h3>Exception</h3>
-        <pre>{Enum.join(["** (#{@failure.error_class})" | @failure.stacktrace], "\n  ")}</pre>
-        <p class="fine">
-          An exception's text is never stored, since it can quote what the client sent.
-        </p>
-      <% end %>
+      <.request :if={@failure.request} call={@failure} />
+      <.exception call={@failure} />
     </div>
     """
   end
@@ -401,7 +371,6 @@ defmodule Phantom.Dashboard.Calls do
   ## In words
 
   defp kinds, do: @kinds
-  defp masked, do: @masked
 
   defp failed_by(0), do: nil
   defp failed_by(calls), do: format_number(calls)
@@ -409,22 +378,11 @@ defmodule Phantom.Dashboard.Calls do
   defp none_failed(1), do: "The only call didn't fail."
   defp none_failed(total), do: "None of the #{format_number(total)} calls failed."
 
-  defp in_short(%{outcome: :exception, error_class: class}) when is_binary(class),
-    do: class |> String.split(".") |> List.last()
+  defp session(%{ending: :none} = assigns), do: ~H"None: this client doesn't keep one"
+  defp session(assigns), do: ~H"<.session_id ending={@ending} path={@path} />"
 
-  defp in_short(%{outcome: :exception}), do: "Exception"
-  defp in_short(%{outcome: :tool_error}), do: "Tool error"
-  defp in_short(%{error_code: nil}), do: "Protocol error"
-  defp in_short(%{error_code: code}), do: String.trim("#{code} #{@error_names[code]}")
+  defp trace_id(%{path: nil} = assigns), do: ~H"<code>{@id}</code>"
 
-  defp session(:none), do: "None: this client doesn't keep one"
-  defp session(end_of_id), do: "…#{end_of_id}"
-
-  defp trace_origin(:client), do: "sent by the client"
-  defp trace_origin(:opentelemetry), do: "from OpenTelemetry"
-
-  defp trace_origin(:generated),
-    do: "made by Phantom, so your tracing tool doesn't know it"
-
-  defp trace_origin(_unknown), do: nil
+  defp trace_id(assigns),
+    do: ~H"<.link patch={find_path(@path, @id)}><code>{@id}</code></.link>"
 end

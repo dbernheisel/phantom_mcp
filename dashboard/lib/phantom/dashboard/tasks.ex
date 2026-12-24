@@ -47,7 +47,7 @@ defmodule Phantom.Dashboard.Tasks do
   @impl true
   def mount(socket) do
     limits = Map.new(@lists, fn {_name, list} -> {list, @shown_first} end)
-    {:ok, assign(socket, state: "all", limits: limits)}
+    {:ok, assign(socket, state: "all", limits: limits, trace_path: nil)}
   end
 
   @impl true
@@ -104,8 +104,20 @@ defmodule Phantom.Dashboard.Tasks do
               others?={length(@nodes) > 1}
               myself={@myself}
             />
-            <.waiting id={@id} history={history} limit={@limits.waiting} myself={@myself} />
-            <.ended id={@id} history={history} limit={@limits.ended} myself={@myself} />
+            <.waiting
+              id={@id}
+              history={history}
+              limit={@limits.waiting}
+              trace_path={@trace_path}
+              myself={@myself}
+            />
+            <.ended
+              id={@id}
+              history={history}
+              limit={@limits.ended}
+              trace_path={@trace_path}
+              myself={@myself}
+            />
             <p id={"#{@id}-limits"} class="fine">
               Answers are never stored. A question that a tool asks without waiting for the answer isn't
               listed: on Calls, its call says that it asked the client a question. A question lapses when its
@@ -211,7 +223,7 @@ defmodule Phantom.Dashboard.Tasks do
         </thead>
         <tbody>
           <tr :for={question <- @rows}>
-            <.asked question={question} />
+            <.asked question={question} trace_path={@trace_path} />
             <td class="num">
               {format_wait(read_us(@history) - question.requested_at)}
               <small>since {format_unix(question.requested_at, @history.read_at)} UTC</small>
@@ -250,7 +262,7 @@ defmodule Phantom.Dashboard.Tasks do
         </thead>
         <tbody>
           <tr :for={question <- @rows}>
-            <.asked question={question} />
+            <.asked question={question} trace_path={@trace_path} />
             <td class={unanswered?(question) && "warn"}>
               {outcome(question)}
               <small>{format_unix(question.ended_at, @history.read_at)} UTC</small>
@@ -284,7 +296,7 @@ defmodule Phantom.Dashboard.Tasks do
       {@question.client}<span :if={!@question.client} class="mute">Gave no name</span>
       <small>{@question.protocol}</small>
     </td>
-    <td><.session ending={@question.session} /></td>
+    <td><.session ending={@question.session} path={@trace_path} /></td>
     """
   end
 
@@ -295,7 +307,7 @@ defmodule Phantom.Dashboard.Tasks do
 
   defp session(%{ending: :none} = assigns), do: ~H|<span class="mute">Keeps none</span>|
   defp session(%{ending: nil} = assigns), do: ~H"<.value text={nil} />"
-  defp session(assigns), do: ~H"<code>…{@ending}</code>"
+  defp session(assigns), do: ~H"<.session_id ending={@ending} path={@path} />"
 
   defp unanswered?(%{status: status, outcome: outcome}),
     do: status == :lapsed or outcome == :timeout

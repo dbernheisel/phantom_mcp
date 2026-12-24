@@ -1,5 +1,5 @@
 /*!
-Pele 1.13.0 (https://pele.run), flowcharts only.
+Pele 1.13.0 (https://pele.run), flowcharts and sequence diagrams only.
 
 MIT License
 
@@ -44,6 +44,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 */
 import { mount, register } from "pele/core";
 import flowchart from "pele/diagrams/flowchart";
+import sequence from "pele/diagrams/sequence";
 
-register(flowchart);
+register(flowchart, sequence);
 export { mount };

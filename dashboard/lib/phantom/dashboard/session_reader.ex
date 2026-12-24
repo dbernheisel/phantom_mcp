@@ -141,10 +141,13 @@ defmodule Phantom.Dashboard.SessionReader do
     }
   end
 
-  # Phantom's session IDs are UUIDv7, which start with the time in milliseconds.
-  defp started_at(
-         <<a::binary-8, "-", b::binary-4, "-", c::binary-4, "-", d::binary-4, "-", e::binary-12>>
-       ) do
+  @doc """
+  When a session started, from its ID: Phantom's are UUIDv7, which start with the time in
+  milliseconds. Nil for one that a client made.
+  """
+  def started_at(
+        <<a::binary-8, "-", b::binary-4, "-", c::binary-4, "-", d::binary-4, "-", e::binary-12>>
+      ) do
     case Base.decode16(a <> b <> c <> d <> e, case: :mixed) do
       {:ok, <<milliseconds::48, 7::4, _random_a::12, 2::2, _random_b::62>>} ->
         milliseconds * 1_000
@@ -154,7 +157,7 @@ defmodule Phantom.Dashboard.SessionReader do
     end
   end
 
-  defp started_at(_made_by_client), do: nil
+  def started_at(_made_by_client), do: nil
 
   ## Clients
 
@@ -207,9 +210,12 @@ defmodule Phantom.Dashboard.SessionReader do
     }
   end
 
-  defp live_session({id, meta}) do
+  defp live_session({id, meta}), do: %{session_id: id, client: client(meta)}
+
+  @doc "Who a live session's client is, from what Phantom keeps of it."
+  def client(meta) do
     {name, version} = name_and_version(meta[:client_info])
-    %{session_id: id, client: identify(name, version, meta[:protocol_version])}
+    identify(name, version, meta[:protocol_version])
   end
 
   # As telemetry has them, since `initialize` keeps whatever the client sent.

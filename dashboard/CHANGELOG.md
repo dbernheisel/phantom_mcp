@@ -33,10 +33,14 @@
 - New: the Auth failures page, with the requests that were turned away, by reason, and the
   origins that were refused. It's off, and nothing is recorded for it, until you configure
   `auth_failures: true` beside `capture: true`. A token or another header is never stored.
-- New: `Phantom.Dashboard.History.list(kind: :auth_failure)` has the requests that were turned
-  away. A `Phantom.Dashboard.History.Store` gets them in `record/2`, marked with that `:kind`.
-  Keep them to a bound of their own, so they never push a call out, and leave them out of
-  `list/2` and `counts/2` unless the filters ask for them.
+- New: the Session trace page, with the requests of one session, or with one trace ID, in
+  order over all nodes, as a table or a diagram. Sessions, Calls and Tasks link to it. It
+  shows only the end of a session's ID, and says which trace IDs Phantom made itself.
+- New: `Phantom.Dashboard.History.list(kind: :request)` has the other requests of a client,
+  such as `tools/list`, without their params, and `list(kind: :auth_failure)` the ones that
+  were turned away. A `Phantom.Dashboard.History.Store` gets both in `record/2`, marked with
+  their `:kind`. Keep each kind to a bound of its own, so they never push a call out, and
+  leave them out of `list/2` and `counts/2` unless the filters ask for them.
 - New: `Phantom.Dashboard.History.tasks/0` and `record_task/1`. The history has one record
   for each task, updated each time Phantom sends its state, also when a client polls it.
   A `Phantom.Dashboard.History.Store` implements `update_task/3` and `tasks/1` for it.
