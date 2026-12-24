@@ -641,6 +641,24 @@ defmodule Phantom.Dashboard.SessionTraceTest do
     refute render(view) =~ "s3cret"
   end
 
+  test "has no calls of the ID before while another's are read, and then focuses the box" do
+    record(0)
+    view = open("/runtime/session-trace?session=18ec759d")
+    refute has_element?(view, "#session-trace-find input[phx-mounted]")
+
+    form = element(view, "#session-trace-find")
+
+    page =
+      form |> render_submit(%{"session_or_trace_id" => @other_trace}) |> LazyHTML.from_fragment()
+
+    assert page |> LazyHTML.query("#session-trace-calls") |> Enum.empty?()
+    assert page |> LazyHTML.query("#session-trace-find") |> Enum.empty?()
+
+    render_async(view, @timeout)
+    assert has_element?(view, "#session-trace", "No calls with this ID.")
+    assert has_element?(view, "#session-trace-find input[phx-mounted*=focus]")
+  end
+
   describe "without calls to show" do
     test "says that recording is off, and how to turn it on" do
       view = open()

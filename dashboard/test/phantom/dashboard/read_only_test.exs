@@ -68,15 +68,8 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
       page = view |> render() |> LazyHTML.from_fragment()
 
       for attribute <- ~w[phx-click phx-change phx-submit],
-          sent <- page |> LazyHTML.query("[#{attribute}]") |> LazyHTML.attribute(attribute),
-          event <- events(sent),
+          event <- page |> LazyHTML.query("[#{attribute}]") |> LazyHTML.attribute(attribute),
           do: assert(event in @events)
     end
   end
-
-  # An event's name, or the commands of a Phoenix.LiveView.JS.
-  defp events("[" <> _ = commands),
-    do: for(["push", %{"event" => event}] <- JSON.decode!(commands), do: event)
-
-  defp events(name), do: [name]
 end

@@ -94,11 +94,11 @@ defmodule Phantom.Dashboard.SessionTrace do
 
   defp read(%{assigns: %{find: find, before: before}} = socket) do
     args = %{"find" => find, "before" => List.first(before)}
-    Page.read(socket, :trace, &SessionTraceReader.read/2, args, keep: same?(socket, find))
+    Page.read(socket, :trace, &SessionTraceReader.read/2, args, keep: same?(socket.assigns))
   end
 
   # The calls of another ID don't stay while this one's are read.
-  defp same?(%{assigns: %{selected: node, read: read}}, find), do: match?({^node, _, ^find}, read)
+  defp same?(%{selected: node, find: find, read: read}), do: match?({^node, _, ^find}, read)
 
   ## The ID that's looked for
 
@@ -108,21 +108,29 @@ defmodule Phantom.Dashboard.SessionTrace do
   @doc """
   What to look for once the page's form was sent, or nil. What the page shows of the ID that
   is looked for now stands for all of it. With a `scope`, that one goes first.
+
+  Each has a `:sent` of its own, so the same ID is read again. The form is then a new one,
+  which matters as LiveView leaves what's typed in a focused input, here maybe a whole ID.
   """
   def sent(%{"scope" => scope}, %{scopes: scopes} = current) do
     {first, others} = Enum.split_with(scopes, &(to_string(&1) == scope))
-    %{current | scopes: first ++ others}
+    Map.put(%{current | scopes: first ++ others}, :sent, make_ref())
   end
 
   def sent(%{"session_or_trace_id" => text}, current) when is_binary(text) do
-    case String.trim(text) do
-      "" -> nil
-      "…" <> ending -> if ending == end_of(current), do: current, else: ending(ending)
-      id -> %{id: id, scopes: scopes(id)}
-    end
+    find =
+      case String.trim(text) do
+        "" -> nil
+        "…" <> ending -> if ending == end_of(current), do: current, else: ending(ending)
+        id -> %{id: id, scopes: scopes(id)}
+      end
+
+    find && Map.put(find, :sent, make_ref())
   end
 
   def sent(_params, _current), do: nil
+
+  defp sent?(find), do: is_map_key(find || %{}, :sent)
 
   defp scopes(id) do
     [:session] ++
@@ -188,7 +196,9 @@ defmodule Phantom.Dashboard.SessionTrace do
         myself={@myself}
         result={@trace}
       >
-        <:meta :let={trace}><span :if={trace.total > 0}>{how_many(trace)}</span></:meta>
+        <:meta :let={trace}>
+          <span :if={trace.total > 0}>{how_many(trace)}</span>
+        </:meta>
         <:controls>
           <.view_picker :if={@map_script} view={@view} map="Diagram" myself={@myself} />
         </:controls>
@@ -232,25 +242,22 @@ defmodule Phantom.Dashboard.SessionTrace do
 
   defp id_form(assigns) do
     ~H"""
-    <form id={"#{@id}-find"} class="find" phx-submit={show(@id, @target)}>
+    <form id={"#{@id}-find"} class="find" phx-submit="find_calls" phx-target={@target}>
       <label for={"#{@id}-find-id"}>Session or trace ID</label>
       <input
         id={"#{@id}-find-id"}
         type="text"
         name="session_or_trace_id"
         value={shown(@trace)}
+        phx-mounted={sent?(@trace.find) && JS.focus()}
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
       />
-      <button id={"#{@id}-find-show"} type="submit">Show</button>
+      <button type="submit">Show</button>
     </form>
     """
   end
-
-  # LiveView leaves what's typed in a focused input, and here that can be a whole ID.
-  defp show(id, target),
-    do: JS.push("find_calls", target: target) |> JS.focus(to: "##{id}-find-show")
 
   ## What was found
 
