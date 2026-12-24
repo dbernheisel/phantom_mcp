@@ -277,6 +277,16 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
   end
 
   @tag :capture_log
+  test "doesn't start when a file is in its folder's place", ctx do
+    File.write!(Path.dirname(ctx.path), "")
+
+    assert {:error, {{:history_file, path, :enotdir}, _child}} =
+             start_supervised({DETSStore, name: ctx.name, path: ctx.path})
+
+    assert path == ctx.path
+  end
+
+  @tag :capture_log
   test "doesn't start on a file that isn't its own, or change it", ctx do
     File.mkdir_p!(Path.dirname(ctx.path))
     File.write!(ctx.path, "not a history")

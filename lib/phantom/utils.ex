@@ -44,32 +44,43 @@ defmodule Phantom.Utils do
   temporary files beside it are only as private as their folder. A folder that
   exists keeps its mode, and a warning is logged when other users have access.
 
+  A new folder gets its mode under another name, and is then renamed, so callers
+  that start together never find it open to others.
+
   `Phantom.Dashboard.History.DETSStore`, in `phantom_mcp_dashboard`, calls it too.
   """
   def create_private_folder(path) do
     folder = Path.dirname(path)
 
-    with :ok <- File.mkdir_p(Path.dirname(folder)),
-         :ok <- File.mkdir(folder) do
-      File.chmod(folder, 0o700)
-    else
-      {:error, :eexist} -> warn_when_shared(folder, path)
+    case File.stat(folder) do
+      {:ok, %{type: :directory, mode: mode}} -> warn_when_shared(folder, path, mode &&& 0o777)
+      {:ok, _not_a_folder} -> {:error, :enotdir}
+      {:error, :enoent} -> create_private_folder(folder, path)
       error -> error
     end
   end
 
-  defp warn_when_shared(folder, path) do
-    with {:ok, %{mode: mode}} <- File.stat(folder) do
-      if (mode &&& 0o077) != 0 do
-        Logger.warning(
-          "#{folder} is open to other users (mode #{Integer.to_string(mode &&& 0o777, 8)}). " <>
-            "They may be able to read #{Path.basename(path)} while it's created or repaired. " <>
-            "Keep it in a folder only the application's user can enter (mode 700)."
-        )
-      end
+  defp create_private_folder(folder, path) do
+    new = "#{folder}.#{Base.url_encode64(:crypto.strong_rand_bytes(9))}"
 
-      :ok
+    with :ok <- File.mkdir_p(Path.dirname(folder)),
+         :ok <- File.mkdir(new),
+         :ok <- File.chmod(new, 0o700),
+         {:error, reason} <- File.rename(new, folder) do
+      File.rmdir(new)
+      # Another caller's folder already has a file in it.
+      if reason == :eexist, do: create_private_folder(path), else: {:error, reason}
     end
+  end
+
+  defp warn_when_shared(_folder, _path, mode) when (mode &&& 0o077) == 0, do: :ok
+
+  defp warn_when_shared(folder, path, mode) do
+    Logger.warning(
+      "#{folder} is open to other users (mode #{Integer.to_string(mode, 8)}). " <>
+        "They may be able to read #{Path.basename(path)} while it's created or repaired. " <>
+        "Keep it in a folder only the application's user can enter (mode 700)."
+    )
   end
 
   @doc false

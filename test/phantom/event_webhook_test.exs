@@ -567,10 +567,12 @@ defmodule Phantom.EventWebhookTest do
     test "names the folder it can't create", context do
       GenServer.stop(DETSStore)
       Process.flag(:trap_exit, true)
-      folder = Path.join(context.path, "folder")
 
-      assert {:error, {%File.Error{path: ^folder}, _stacktrace}} =
-               DETSStore.start_link(path: Path.join(folder, "webhooks.dets"))
+      # A file in the folder's place, and in its parent's.
+      for folder <- [context.path, Path.join(context.path, "folder")] do
+        assert {:error, {%File.Error{path: ^folder, reason: :enotdir}, _stacktrace}} =
+                 DETSStore.start_link(path: Path.join(folder, "webhooks.dets"))
+      end
 
       start_dets_store(context.path)
     end
