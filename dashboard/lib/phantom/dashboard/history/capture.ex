@@ -55,15 +55,25 @@ defmodule Phantom.Dashboard.History.Capture do
 
   defp capture([:phantom, :dispatch, _last], %{duration: duration}, %{method: method} = meta)
        when method in @calls do
-    if is_nil(meta.request_id),
-      do: nil,
-      else: meta |> call(duration) |> Map.merge(failure(meta)) |> record()
+    if meta.request_id do
+      entry = meta |> call(duration) |> Map.merge(failure(meta))
+      write(&record_call/2, [entry, started_task(entry)])
+    end
+  end
+
+  # An entry for each poll of a task would push the calls out.
+  defp capture([:phantom, :dispatch, :stop], _measurements, %{
+         method: "tasks/get",
+         task: %{id: id, status: status}
+       }) do
+    at = now()
+    write(&History.record_task/1, [%{id: id, status: status, sent_at: at, asked_at: at}])
   end
 
   defp capture([:phantom, :dispatch, _last], _measurements, _meta), do: nil
 
   defp capture([:phantom, :task, :sent], _measurements, meta) do
-    record(%{
+    entry = %{
       at: now(),
       method: "notifications/tasks",
       name: nil,
@@ -72,7 +82,9 @@ defmodule Phantom.Dashboard.History.Capture do
       task_status: meta.status,
       trace_id: meta.trace_id,
       trace_origin: meta.trace_origin
-    })
+    }
+
+    write(&record_call/2, [entry, sent_task(entry)])
   end
 
   defp capture([:phantom, :elicitation, :requested], _measurements, meta) do
@@ -150,6 +162,14 @@ defmodule Phantom.Dashboard.History.Capture do
       trace_origin: meta.trace_origin
     }
   end
+
+  defp started_task(%{task_id: nil}), do: nil
+
+  defp started_task(entry),
+    do: Map.merge(sent_task(entry), %{name: entry.name, started_at: entry.at})
+
+  defp sent_task(entry),
+    do: %{id: entry.task_id, status: entry.task_status, sent_at: entry.at}
 
   # The parameters in a URI can't be marked as sensitive, so its template stands in
   # for it. Both events can hold the URI itself.
@@ -248,6 +268,11 @@ defmodule Phantom.Dashboard.History.Capture do
   defp http_status(_reason), do: nil
 
   defp record(entry), do: write(&History.record/1, [entry])
+
+  defp record_call(entry, nil), do: History.record(entry)
+
+  defp record_call(entry, task),
+    do: with(:ok <- History.record(entry), do: History.record_task(task))
 
   defp write(function, arguments) do
     arguments = copy(arguments)

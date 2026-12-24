@@ -11,9 +11,10 @@ defmodule Phantom.Dashboard.History.Store do
   The dashboard's application starts the store with `c:child_spec/1` and passes
   the `:name` it gave it to every other callback.
 
-  Capture calls `c:record/2`, `c:record_elicitation/2` and `c:resolve_elicitation/3`
-  one at a time from a process of its own. A slow one doesn't hold up a call, but some
-  calls aren't recorded when it can't keep up. The dashboard may read while they run.
+  Capture calls `c:record/2`, `c:record_elicitation/2`, `c:resolve_elicitation/3` and
+  `c:update_task/3` one at a time from a process of its own. A slow one doesn't hold up a
+  call, but some calls aren't recorded when it can't keep up. The dashboard may read while
+  they run.
   """
 
   @typedoc """
@@ -50,6 +51,18 @@ defmodule Phantom.Dashboard.History.Store do
         }
 
   @typedoc """
+  A task, with the state that Phantom last sent of it, as plain data.
+
+  Times are system time in microseconds. A store keeps any other keys as they are.
+  """
+  @type task :: %{
+          required(:id) => String.t(),
+          required(:status) => atom(),
+          required(:sent_at) => integer(),
+          optional(atom()) => term()
+        }
+
+  @typedoc """
   `:since` includes its time, and `:until` doesn't. The others match an entry whose
   key has that value, and `nil` one that has no such key too.
   """
@@ -79,7 +92,7 @@ defmodule Phantom.Dashboard.History.Store do
               {method :: String.t(), name :: String.t() | nil} => pos_integer()
             }
 
-  @doc "Drop all but the newest `keep` entries, and all but as many elicitations."
+  @doc "Drop all but the newest `keep` entries, and all but as many elicitations and tasks."
   @callback trim(name :: atom(), keep :: non_neg_integer()) :: :ok | {:error, term()}
 
   @doc """
@@ -101,4 +114,14 @@ defmodule Phantom.Dashboard.History.Store do
 
   @doc "Every elicitation, newest first."
   @callback elicitations(name :: atom()) :: [elicitation()]
+
+  @doc """
+  Save the task that `fun` returns for the one with this `id`, or for `nil`. Past the
+  store's bound, drop the one whose `:sent_at` is the oldest.
+  """
+  @callback update_task(name :: atom(), id :: String.t(), fun :: (task() | nil -> task())) ::
+              :ok | {:error, term()}
+
+  @doc "Every task, the last sent first."
+  @callback tasks(name :: atom()) :: [task()]
 end

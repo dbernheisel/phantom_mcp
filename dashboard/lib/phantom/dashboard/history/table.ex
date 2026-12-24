@@ -5,8 +5,9 @@ defmodule Phantom.Dashboard.History.Table do
   # An entry's row is keyed by a sequence number from an atomic counter, so the
   # table is in recorded order and a full table has the newest `max_entries`
   # numbers. An elicitation's row is keyed by `{:elicitation, id}`, as it's updated
-  # once it's resolved. Erlang orders integers before atoms before tuples, so the
-  # rows are the entries, then the bound's own row, then the elicitations.
+  # once it's resolved, and a task's by `{:task, id}`, as it's updated each time its
+  # state is sent. Erlang orders integers before atoms before tuples, so the rows are
+  # the entries, then the bound's own row, then the elicitations and tasks.
 
   @entry_keys [:trace_id, :trace_origin, :client_name, :client_version, :task_id]
   @filters [:method, :name, :session_id, :since, :until] ++ @entry_keys
@@ -31,6 +32,7 @@ defmodule Phantom.Dashboard.History.Table do
     :ets.insert(name, {:bound, counter, max_entries})
     drop_entries(name, counter, max_entries)
     drop_ended_elicitations(name)
+    drop_tasks(name, max_entries)
   end
 
   defp last_seq(name) do
@@ -56,6 +58,8 @@ defmodule Phantom.Dashboard.History.Table do
     |> all_elicitations()
     |> Enum.drop(keep)
     |> Enum.each(&drop_elicitation(name, &1))
+
+    drop_tasks(name, keep)
   end
 
   defp drop_entries(name, counter, keep),
@@ -125,16 +129,53 @@ defmodule Phantom.Dashboard.History.Table do
   defp drop_elicitation(name, %{id: id} = elicitation),
     do: :ets.delete_object(name, {{:elicitation, id}, elicitation[:outcome], elicitation})
 
+  # Only a new one can pass the bound, so a poll of a task doesn't read the others.
+  def update_task(name, id, fun) do
+    key = {:task, id}
+
+    case :ets.lookup(name, key) do
+      [{^key, _version, previous}] ->
+        insert_task(name, key, fun.(previous))
+
+      [] ->
+        insert_task(name, key, fun.(nil))
+        [{:bound, _counter, max_entries}] = :ets.lookup(name, :bound)
+        drop_tasks(name, max_entries)
+    end
+  end
+
+  # What's added to a task without its state being sent again is a new version too.
+  defp insert_task(name, key, %{sent_at: at} = task) when is_integer(at) do
+    :ets.insert(name, {key, {at, :erlang.phash2(task)}, task})
+    :ok
+  end
+
+  def tasks(name) do
+    name
+    |> :ets.select([{{{:task, :_}, :_, :"$1"}, [], [:"$1"]}])
+    |> Enum.sort_by(& &1.sent_at, :desc)
+  end
+
+  defp drop_tasks(name, keep) do
+    name
+    |> :ets.select([{{{:task, :"$1"}, :"$2", :_}, [], [{{:"$2", :"$1"}}]}])
+    |> Enum.sort(:desc)
+    |> Enum.drop(keep)
+    |> Enum.each(fn {_version, id} -> :ets.delete(name, {:task, id}) end)
+  end
+
   @doc """
   Each row's key, with what tells its versions apart: when an elicitation was asked,
-  as the same question can be asked again, and its outcome. An entry has one version.
+  as the same question can be asked again, and its outcome, or when a task's state was
+  last sent, and a hash of the task. An entry has one version.
   """
   def versions(name) do
     name
     |> :ets.select([
       {{:"$1", :_, :_, :_, :_, :_}, [], [{{:"$1", nil}}]},
-      {{:"$1", :"$2", :"$3"}, [{:is_tuple, :"$1"}],
-       [{{:"$1", {{{:map_get, :requested_at, :"$3"}, :"$2"}}}}]}
+      {{{:elicitation, :"$1"}, :"$2", :"$3"}, [],
+       [{{{{:elicitation, :"$1"}}, {{{:map_get, :requested_at, :"$3"}, :"$2"}}}}]},
+      {{{:task, :"$1"}, :"$2", :_}, [], [{{{{:task, :"$1"}}, :"$2"}}]}
     ])
     |> MapSet.new()
   end

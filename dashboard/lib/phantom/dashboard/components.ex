@@ -521,4 +521,23 @@ defmodule Phantom.Dashboard.Components do
       {days, hours, _minutes} -> "#{days} d #{hours} h"
     end
   end
+
+  @doc """
+  How long something took that a person can take minutes over, from microseconds.
+
+      iex> for seconds <- [-1, 40, 64, 300, 3_600, 7_845],
+      ...>     do: Phantom.Dashboard.Components.format_wait(seconds * 1_000_000)
+      ["0 s", "40 s", "1 min 4 s", "5 min", "1 h", "2 h 10 min"]
+  """
+  def format_wait(microseconds) do
+    seconds = max(0, div(microseconds, 1_000_000))
+
+    case {div(seconds, 3_600), rem(div(seconds, 60), 60), rem(seconds, 60)} do
+      {0, 0, seconds} -> "#{seconds} s"
+      {0, minutes, 0} -> "#{minutes} min"
+      {0, minutes, seconds} -> "#{minutes} min #{seconds} s"
+      {hours, 0, _seconds} -> "#{hours} h"
+      {hours, minutes, _seconds} -> "#{hours} h #{minutes} min"
+    end
+  end
 end

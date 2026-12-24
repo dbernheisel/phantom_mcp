@@ -18,8 +18,8 @@ defmodule Phantom.Dashboard.History do
 
   Past `:max_entries`, each new entry drops the oldest one. The bound counts
   entries, not bytes, so what each entry holds decides how much memory the
-  history takes. As many elicitations are kept beside them, and those that still
-  wait for an answer are kept past the bound.
+  history takes. As many elicitations and tasks are kept beside them, and the
+  elicitations that still wait for an answer are kept past the bound.
 
   Each node keeps its own history, and nothing is shared between nodes. To read
   another node's, call it there, if it runs `phantom_mcp_dashboard` too:
@@ -46,6 +46,10 @@ defmodule Phantom.Dashboard.History do
   A question that a handler asks the client and waits for is an elicitation, listed
   by `elicitations/1` with the call's `:name` and `:request_id`. It has the question's
   message as the handler wrote it.
+
+  A task that a tool answered with is listed by `tasks/0`, with the state that a client
+  was last told. That includes the answers to `tasks/get`, which have no entry of their
+  own, as a client can poll a task every few seconds.
 
   A call has these keys besides the ones of `t:Phantom.Dashboard.History.Store.entry/0`:
 
@@ -100,6 +104,7 @@ defmodule Phantom.Dashboard.History do
   alias Phantom.Dashboard.History.ETSStore
   alias Phantom.Dashboard.History.Store
   alias Phantom.Dashboard.History.Table
+  alias Phantom.Dashboard.History.TaskStates
 
   @doc false
   def child_spec(config) do
@@ -154,8 +159,8 @@ defmodule Phantom.Dashboard.History do
   def counts(filters \\ []), do: store().counts(__MODULE__, filters)
 
   @doc """
-  Drop all but the newest `keep` entries, and all but as many elicitations, waiting or
-  not. `trim(0)` clears the history.
+  Drop all but the newest `keep` entries, and all but as many tasks, and elicitations,
+  waiting or not. `trim(0)` clears the history.
   """
   def trim(keep), do: store().trim(__MODULE__, keep)
 
@@ -197,6 +202,52 @@ defmodule Phantom.Dashboard.History do
   defp status(%{outcome: outcome}, _now) when not is_nil(outcome), do: :resolved
   defp status(%{expires_at: at}, now) when is_integer(at) and at <= now, do: :lapsed
   defp status(_elicitation, _now), do: :waiting
+
+  @doc """
+  Record that a client was told a task's `:status`, at `:sent_at`.
+
+      Phantom.Dashboard.History.record_task(%{
+        id: task.id,
+        status: :working,
+        sent_at: System.system_time(:microsecond)
+      })
+
+  Any other key is kept too, until it's given again. One that was sent before what's
+  already recorded only adds what that doesn't have. Past the bound, the task that was sent
+  longest ago is dropped.
+  """
+  def record_task(%{id: id, status: _status, sent_at: _at} = sent),
+    do: store().update_task(__MODULE__, id, &sent_again(&1, sent))
+
+  defp sent_again(nil, sent), do: Map.put(sent, :states, [{sent.sent_at, sent.status}])
+
+  # The process that sends a state times it, and records it later, so one can come after a
+  # newer one.
+  defp sent_again(task, sent) do
+    {older, newer} = if sent.sent_at < task.sent_at, do: {sent, task}, else: {task, sent}
+
+    older
+    |> Map.merge(newer)
+    |> Map.merge(last_asked(task, sent))
+    |> Map.put(:states, TaskStates.add(task.states, {sent.sent_at, sent.status}))
+  end
+
+  defp last_asked(%{asked_at: one}, %{asked_at: other}), do: %{asked_at: max(one, other)}
+  defp last_asked(_task, _sent), do: %{}
+
+  @doc """
+  The tasks, the one whose state was sent last first. Phantom doesn't store tasks, so each
+  has the state that it last sent to a client from this node:
+
+    * `:id` and `:status`, and `:sent_at`, when it was sent.
+    * `:states` - each state that was sent, as `{sent_at, status}`, the last first. Of many
+      polls that were told the same, only some are kept.
+    * `:name` and `:started_at` - the tool that answered with the task, and when.
+    * `:asked_at` - when a client last asked for it, with `tasks/get`.
+
+  The last three are only there once that happened on this node.
+  """
+  def tasks, do: store().tasks(__MODULE__)
 
   @typedoc "See `t:Phantom.Dashboard.History.Store.entry/0`."
   @type entry :: Store.entry()

@@ -88,6 +88,7 @@ shows.
 | Sessions | The live sessions on each node, with their client, age, last call, whether their stream is open, and how many calls they made |
 | Clients | Who connects, by name, version and protocol version, with their live sessions, how many calls they made and how often those fail |
 | Registry | The tools, prompts and resources each MCP router has now, who added each, how often it was called and when last, and the names clients called that no router has |
+| Tasks | The tasks that tools started, by the state a client was last told, and the questions waiting on a client or no longer waiting, with how each ended |
 | Overview | Memory by kind and its change over 5 seconds, I/O, run queues, and on request the allocators |
 | System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
@@ -133,7 +134,7 @@ add when picked:
 your supervision tree, which keeps the latest 500 errors. Without one, the page
 has only the errors logged in the second it listens for.
 
-**Calls**, **Sessions** and **Clients** are never dimmed either, but need
+**Calls**, **Sessions**, **Clients** and **Tasks** are never dimmed either, but need
 [`:capture`](#call-history), which is off until you turn it on. **Registry** needs it only for how often each item was called.
 
 ## Worth a look
@@ -257,6 +258,42 @@ Most routers load on their first request, on each node. Until one has, the page 
 shows no tables. Once one has, calls to a router that hasn't yet, which a history kept in a
 file can have after a restart, are under **Called, but not here**.
 
+## Tasks
+
+Tasks lists the [tasks](tasks.md) that tools started, and the [questions](elicitation.md) they
+ask clients. All of it is from the [call history](#call-history).
+
+Your application stores its tasks, and Phantom doesn't. So a task's state is the one that
+Phantom last sent to a client: in the tool's answer, when the client asked with `tasks/get`, or
+in a notification. If your application finishes a task and no client is told, the page still
+has the state before.
+
+- **Stuck** is a task that's still working, with no change for 10 minutes. Phantom has no such
+  state: the page works it out. **Last asked about** says whether its client is still polling.
+  When nodes sent different states, or a client polled for hours, it can show some minutes late.
+- A client that cancels a task is told the new state only when it asks again, so until then the
+  page has the old one.
+- **Tool** and **Started** are missing for a task that started before the history did.
+- A task's ID gives access to it, so the page shows only its first 8 characters.
+
+**Waiting on a client** has the questions that a handler is waiting for: the message as the
+handler wrote it, the names of a form's fields or the host of a page to open, the tool and
+request that asked, the client with its protocol version, since when it waits and when it gives
+up. **No longer waiting** says how the others ended: answered, declined, cancelled, with an
+error from the client, or timed out. One has **Lapsed** when its time ran out and nothing says
+how it ended, such as when its node restarted or its call was cancelled.
+
+The page can't show:
+
+- A client's answer. It's never stored.
+- A question that a handler asks with `state:`, without waiting for the answer. Its call on
+  Calls says "Asked the client a question".
+- That a client gave up before the time ran out. Until then the question is waiting.
+
+The page opens on all nodes, since a client on protocol `2026-07-28` can ask any of them about a
+task. With one node picked, it has only what that node sent, and another may have sent a newer
+state.
+
 ## Processes
 
 Pick a process to see it in detail. One with a registered name has a column for
@@ -342,13 +379,13 @@ them picked, each is listed once for each node.
 
 ## Nodes
 
-Each page opens on the node that serves it, except Worth a look, which opens on
+Each page opens on the node that serves it, except Worth a look and Tasks, which open on
 all of them. Pick another connected node, or all of them, in its header.
 Supervisors has a tab for each node instead, and a process has a column for
 each. The dashboard keeps the node picked from page to page, in the address. A
 node that doesn't answer in time is named on the page, beside what the others
 returned. A node must run `phantom_mcp` to be read, and `phantom_mcp_dashboard`
-too for Calls, Sessions, Clients and Registry.
+too for Calls, Sessions, Clients, Registry and Tasks.
 
 ## LiveDashboard pages
 
@@ -412,7 +449,7 @@ The dashboard keeps a bounded history of MCP calls on each node that runs
 | `Phantom.Dashboard.History.ETSStore` (default) | In memory | Lost |
 | `Phantom.Dashboard.History.DETSStore` | In memory and in a file | Loaded from the file |
 
-The Calls, Sessions, Clients and Registry pages show it. Recording is off until you turn on
+The Calls, Sessions, Clients, Registry and Tasks pages show it. Recording is off until you turn on
 `:capture`:
 
 ```elixir
@@ -442,8 +479,13 @@ answers to elicitations and the text of exceptions are never stored, but other
 arguments are, so protect the history as you do your logs. The docs of
 `Phantom.Dashboard.History` list all it stores.
 
+A client can poll a task every few seconds, so those requests aren't entries. The history
+has one record for each task instead, with the last 30 states that were sent and when. Of
+many polls that were told the same, it keeps only some.
+
 Past `:max_entries`, 1,000 by default, each new entry drops the oldest one, in
-memory and in the file. The bound counts entries, not bytes.
+memory and in the file. As many tasks and as many elicitations are kept beside the
+entries. The bound counts entries, not bytes.
 
 The history is per node: each node keeps the calls it handled, nothing is shared
 between nodes, and each node needs its own file. Read another node's history
@@ -452,8 +494,8 @@ with `:erpc.call(node, Phantom.Dashboard.History, :list, [])`.
 `Phantom.Dashboard.History.list/1` and `Phantom.Dashboard.History.counts/1`
 filter by method, name, session, trace, client, task and time.
 `Phantom.Dashboard.History.elicitations/1` lists the questions that wait for a
-client's answer, and how the others ended. For another store, implement
-`Phantom.Dashboard.History.Store`.
+client's answer, and how the others ended, and `Phantom.Dashboard.History.tasks/0`
+the tasks. For another store, implement `Phantom.Dashboard.History.Store`.
 
 ## A page in your own LiveView
 
@@ -465,6 +507,7 @@ Each page is a LiveComponent that works without the rest of the dashboard:
 
 The pages are `Phantom.Dashboard.WorthALook`, `Phantom.Dashboard.Calls`,
 `Phantom.Dashboard.Sessions`, `Phantom.Dashboard.Clients`, `Phantom.Dashboard.Registry`,
+`Phantom.Dashboard.Tasks`,
 `Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`, `Phantom.Dashboard.OS`,
 `Phantom.Dashboard.Processes`, `Phantom.Dashboard.Supervisors`,
 `Phantom.Dashboard.ETS`, `Phantom.Dashboard.Ports`, `Phantom.Dashboard.Errors`,

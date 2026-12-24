@@ -612,6 +612,106 @@ defmodule Phantom.Dashboard.History.CaptureTest do
              History.list(task_id: task_id)
   end
 
+  describe "a task" do
+    defp task(id) do
+      eventually(fn -> Enum.find(History.tasks(), &(&1.id == id)) end)
+    end
+
+    defp poll(id, task_id) do
+      modern(id, "tasks/get", %{"taskId" => task_id, "name" => task_id})
+      assert_receive {:conn, _conn}, @wait
+      :sys.get_state(Recorder)
+    end
+
+    test "has the tool that started it, and when", %{id: id} do
+      modern(id, "tools/call", tool("start_task"))
+      %{sent_at: at} = task = task("task-1")
+
+      assert task == %{
+               id: "task-1",
+               status: :working,
+               name: "start_task",
+               started_at: at,
+               sent_at: at,
+               states: [{at, :working}]
+             }
+
+      assert_in_delta at, System.system_time(:microsecond), 5_000_000
+    end
+
+    test "has what a client that polls it was last told, without an entry for each poll",
+         %{id: id} do
+      modern("start #{id}", "tools/call", tool("start_task"))
+      assert_receive {:conn, _conn}, @wait
+      %{started_at: started_at} = task("task-1")
+      for n <- 1..3, do: poll("#{n} #{id}", "task-1")
+
+      assert [%{status: :working, name: "start_task"} = task] = History.tasks()
+      assert length(task.states) == 4
+      assert List.last(task.states) == {started_at, :working}
+      assert task.asked_at == task.sent_at
+      assert task.asked_at > started_at
+      assert [%{method: "tools/call"}] = History.list()
+    end
+
+    test "has when each state was sent", %{id: id} do
+      :ok = History.record_task(%{id: "completed-1", status: :working, sent_at: 1})
+      :ok = History.record_task(%{id: "completed-1", status: :working, sent_at: 2})
+      poll(id, "completed-1")
+
+      assert [%{status: :completed, sent_at: at, asked_at: at} = task] = History.tasks()
+      assert task.states == [{at, :completed}, {2, :working}, {1, :working}]
+      refute stored() =~ "task_s3cret"
+    end
+
+    # Each is recorded from the process that sent it, so a quick poll can come first.
+    test "keeps its newest state when what was sent before that is recorded late" do
+      poll = %{id: "t1", status: :completed, sent_at: 20, asked_at: 20}
+      start = %{id: "t1", status: :working, sent_at: 10, name: "start_task", started_at: 10}
+      for sent <- [poll, start], do: :ok = History.record_task(sent)
+
+      task = Map.merge(start, poll)
+      assert History.tasks() == [Map.put(task, :states, [{20, :completed}, {10, :working}])]
+
+      :ok = History.record_task(%{id: "t1", status: :input_required, sent_at: 15, asked_at: 15})
+      states = [{20, :completed}, {15, :input_required}, {10, :working}]
+      assert History.tasks() == [Map.put(task, :states, states)]
+    end
+
+    test "has when a client last asked, when that's recorded after a state that was pushed" do
+      :ok = History.record_task(%{id: "t1", status: :completed, sent_at: 20})
+      :ok = History.record_task(%{id: "t1", status: :working, sent_at: 10, asked_at: 10})
+      :ok = History.record_task(%{id: "t1", status: :working, sent_at: 5, asked_at: 5})
+      assert [%{status: :completed, sent_at: 20, asked_at: 10}] = History.tasks()
+    end
+
+    test "has a state that was pushed, which no client asked for" do
+      execute([:phantom, :task, :sent], %{system_time: 1}, %{
+        task_id: "t1",
+        status: :failed,
+        session_id: "s1",
+        trace_id: nil,
+        trace_origin: nil
+      })
+
+      assert %{status: :failed} = task = task("t1")
+      refute is_map_key(task, :asked_at)
+      refute is_map_key(task, :name)
+    end
+
+    test "isn't there when Phantom has none, or sent no state of it", %{id: id} do
+      poll("1 #{id}", "missing-1")
+      modern("2 #{id}", "tasks/cancel", %{"taskId" => "task-1", "name" => "task-1"})
+      assert_receive {:conn, _conn}, @wait
+      modern("3 #{id}", "tools/call", tool("echo"))
+      assert_receive {:conn, _conn}, @wait
+      :sys.get_state(Recorder)
+
+      assert [%{name: "echo"}] = History.list()
+      assert History.tasks() == []
+    end
+  end
+
   describe "an elicitation" do
     test "of the older protocol waits, and then has its outcome", %{id: id} do
       session_id = initialize(id)

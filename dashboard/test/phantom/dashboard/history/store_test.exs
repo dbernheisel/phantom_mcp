@@ -172,6 +172,53 @@ defmodule Phantom.Dashboard.History.StoreTest do
     assert store.elicitations(name) == []
   end
 
+  defp put_task(%{store: store, name: name}, id, sent_at),
+    do: :ok = store.update_task(name, id, fn _previous -> task(id, sent_at) end)
+
+  defp task(id, sent_at),
+    do: %{id: id, status: :working, sent_at: sent_at, states: [{sent_at, :working}]}
+
+  test "keeps one record for each task, the last sent first", %{store: store, name: name} = ctx do
+    assert store.tasks(name) == []
+    for {id, at} <- [{"t1", 1}, {"t2", 2}], do: put_task(ctx, id, at)
+
+    test = self()
+
+    :ok =
+      store.update_task(name, "t1", fn previous ->
+        send(test, {:previous, previous})
+        %{previous | status: :completed, sent_at: 3}
+      end)
+
+    assert_received {:previous, previous}
+    assert previous == task("t1", 1)
+    assert store.tasks(name) == [%{previous | status: :completed, sent_at: 3}, task("t2", 2)]
+
+    record_all(ctx, [entry(1)])
+    assert recorded_at(store.list(name, [])) == [1]
+    assert store.elicitations(name) == []
+  end
+
+  test "past the bound, drops the tasks that were sent longest ago",
+       %{store: store, name: name} = ctx do
+    for n <- 1..@max_entries, do: put_task(ctx, "t#{n}", n)
+    put_task(ctx, "t1", @max_entries + 1)
+    record_all(ctx, Enum.map(1..(@max_entries * 2), &entry/1))
+    assert length(store.tasks(name)) == @max_entries
+
+    put_task(ctx, "new", @max_entries + 2)
+    assert ["new", "t1" | rest] = ids(store.tasks(name))
+    assert rest == for(n <- @max_entries..3//-1, do: "t#{n}")
+  end
+
+  test "trims tasks too", %{store: store, name: name} = ctx do
+    for n <- 1..3, do: put_task(ctx, "t#{n}", n)
+    :ok = store.trim(name, 1)
+    assert ids(store.tasks(name)) == ["t3"]
+    :ok = store.trim(name, 0)
+    assert store.tasks(name) == []
+  end
+
   test "refuses a filter it doesn't know", %{store: store, name: name} do
     assert_raise ArgumentError, ~r/:sesion/, fn -> store.list(name, sesion: "s1") end
     assert_raise ArgumentError, ~r/:sesion/, fn -> store.counts(name, sesion: "s1") end

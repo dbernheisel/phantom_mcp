@@ -435,6 +435,18 @@ code {
   border-left: 0;
 }
 
+/* Over a table, with more than fit on a narrow screen. */
+.page .seg.many {
+  flex-wrap: wrap;
+  gap: 4px 0;
+  margin-bottom: 12px;
+}
+
+.page .seg.many button + button {
+  margin-left: -1px;
+  border-left: 1px solid var(--line);
+}
+
 .page .seg button[aria-pressed="true"] {
   background: var(--sel);
   color: var(--accent);

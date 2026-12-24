@@ -119,6 +119,13 @@ defmodule Phantom.DashboardTest.MCPRouter do
 
   def broken(%{"id" => id}, _session), do: raise("can't read #{id}")
 
+  def get_task("missing" <> _, _session), do: {:error, :not_found}
+
+  def get_task("completed" <> _ = id, _session) do
+    result = Tool.response(Tool.text("task_s3cret"))
+    {:ok, Tasks.new(id: id, status: :completed, created_at: @created_at, result: result)}
+  end
+
   def get_task(id, _session), do: {:ok, task(id)}
 
   defp task(id), do: Tasks.new(id: id, status: :working, created_at: @created_at)
