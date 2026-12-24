@@ -57,6 +57,11 @@ defmodule Phantom.Dashboard.Router do
     with, such as `[timeout: 2_000, env_keys: ["RELEASE_NAME"]]`. They're kept
     in the page's signed session, which its viewer can decode, so never put a
     secret or a function in them. Default: none.
+  - `:additional_pages` - pages made for LiveDashboard to show beside the
+    dashboard's own, as `Phoenix.LiveDashboard.Router.live_dashboard/2` takes
+    them: `[checkouts: MyAppWeb.CheckoutsPage]`, or
+    `[checkouts: {MyAppWeb.CheckoutsPage, opts}]`. They need
+    `phoenix_live_dashboard` in your application. Default: none.
   """
   defmacro runtime_dashboard(path, opts \\ []) do
     # Naming a hook here doesn't need it compiled before the router.

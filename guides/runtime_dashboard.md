@@ -210,6 +210,41 @@ page, in the address. A node that doesn't answer in time is named on the page,
 beside what the others returned. A node must run `phantom_mcp` to be read, and
 `phantom_mcp_dashboard` too for Calls.
 
+## LiveDashboard pages
+
+A page made for [LiveDashboard](https://hexdocs.pm/phoenix_live_dashboard), a
+module that uses `Phoenix.LiveDashboard.PageBuilder`, can sit beside the
+dashboard's own. List it as you do for `live_dashboard`:
+
+```elixir
+runtime_dashboard "/runtime",
+  additional_pages: [checkouts: MyAppWeb.CheckoutsPage]
+```
+
+Your application must depend on `phoenix_live_dashboard`, 0.8.5 or later,
+though its router doesn't have to mount it:
+
+```elixir
+{:phoenix_live_dashboard, "~> 0.8.5"}
+```
+
+The page runs as it does in LiveDashboard and keeps its look, which is for light
+screens only. A few things differ:
+
+- It refreshes only when you pick **Refresh**.
+- `allow_destructive_actions` is always false, so LiveDashboard's own details of
+  a process never offer to kill it. The rest is up to the page: the dashboard
+  can't keep one that changes something from doing so.
+- It shows one node at a time. As LiveDashboard does, it loads LiveDashboard's
+  `Phoenix.LiveDashboard.SystemInfo` module on a node that doesn't have it.
+- Hooks that the page adds to LiveDashboard's JavaScript work, registered from
+  the `:on_mount` of `runtime_dashboard`.
+
+The page's options and what its `init/1` returns are kept in the page's signed
+session, which its viewer can decode, so never put a secret in them.
+LiveDashboard's stylesheet has its font and icons inside it, so a content
+security policy must allow `data:` in `font-src` and `img-src` to show them.
+
 ## Options for reading
 
 The pages read with the defaults of `Phantom.Tools.Runtime`, except that

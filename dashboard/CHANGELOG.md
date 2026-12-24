@@ -36,3 +36,6 @@
   [Lumis](https://lumis.sh). Oban shows each queue's throughput, failures, and
   run and wait times in an application that has
   [Oban Met](https://hexdocs.pm/oban_met).
+- New: the `:additional_pages` option of `runtime_dashboard` shows pages made
+  for LiveDashboard beside the dashboard's own. The application must depend on
+  `phoenix_live_dashboard`.
