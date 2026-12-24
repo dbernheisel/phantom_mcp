@@ -39,9 +39,7 @@ defmodule Phantom.DashboardTest.MCPRouter do
   tool(:ask_briefly, description: "Waits for a form, but not for long")
   tool(:ask_url, description: "Waits for a URL")
   tool(:ask_badly, description: "Waits for a form, and raises with the answer")
-  tool(:ask_and_forget, description: "Asks from a task, trims the history, and raises")
-  tool(:misspelled, description: "Raises with the session's assigns")
-  tool(:mismatched, description: "Raises with the request's params")
+  tool(:tell_all, description: "Raises with the session's assigns and the request's params")
   tool(:reenter_badly, description: "Asks, runs again, and raises with the answer")
 
   @description "Echoes"
@@ -103,20 +101,8 @@ defmodule Phantom.DashboardTest.MCPRouter do
     raise "can't use #{inspect(answer)}"
   end
 
-  def ask_and_forget(_params, session) do
-    {:ok, answer} =
-      Task.await(Task.async(fn -> Session.elicit(session, @form, await: true) end), :infinity)
-
-    Phantom.Dashboard.History.trim(0)
-    raise "can't use #{inspect(answer)}"
-  end
-
-  def misspelled(_params, session), do: Map.fetch!(session.assigns, :api_tokn)
-
-  def mismatched(_params, session) do
-    %{"nope" => nope} = Function.identity(session.request.params)
-    {:reply, Tool.text(nope), session}
-  end
+  def tell_all(_params, session),
+    do: raise("#{inspect(session.assigns)} #{inspect(session.request.params)}")
 
   def reenter_badly(params, %Session{state: :asked}), do: raise("can't use #{inspect(params)}")
 

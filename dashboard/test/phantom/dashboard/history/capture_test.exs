@@ -211,7 +211,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       assert %{outcome: :exception, error_code: -32603, error_class: "RuntimeError"} =
                entry = entry(name: "boom")
 
-      assert entry.error_message == "can't use this"
+      refute inspect(Map.delete(entry, :params)) =~ "can't use this"
       assert entry.params == tool("boom", %{"text" => "this"})
       assert entry.response_size == nil
 
@@ -233,12 +233,11 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       assert %{outcome: :cancelled, response_size: nil} = entry(name: "hang")
     end
 
-    test "that throws has no message, since that's what was thrown", %{id: id} do
+    test "that throws is recorded without what was thrown", %{id: id} do
       capture_log(fn ->
         stream = post(id, "tools/call", tool("throws"))
 
-        assert %{outcome: :exception, error_class: "throw", error_message: nil} =
-                 entry(name: "throws")
+        assert %{outcome: :exception, error_class: "throw"} = entry(name: "throws")
 
         Phantom.Session.finish(stream)
       end)
@@ -326,9 +325,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
 
       post("2 #{id}", "tools/call", tool("secret_boom", args))
 
-      assert %{error_class: "ArgumentError", error_message: nil} =
-               entry = entry(name: "secret_boom")
-
+      assert %{error_class: "ArgumentError"} = entry = entry(name: "secret_boom")
       assert entry.params["arguments"] == masked
       assert [_ | _] = entry.stacktrace
 
@@ -373,7 +370,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
         end
       end)
 
-      assert %{outcome: :exception, error_class: "RuntimeError", error_message: nil} =
+      assert %{outcome: :exception, error_class: "RuntimeError"} =
                entry = entry(name: "myapp://broken/{id}")
 
       assert Enum.any?(entry.stacktrace, &match?(%{module: MCPRouter, function: :broken}, &1))
@@ -430,12 +427,10 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       refute stored() =~ "s3cret"
     end
 
-    test "the session or _meta, in the message of an exception that prints a term", %{id: id} do
-      for {name, class} <- [{"misspelled", "KeyError"}, {"mismatched", "MatchError"}] do
-        modern("#{name} #{id}", "tools/call", tool(name), meta: %{"baggage" => "bag_s3cret"})
-        assert %{error_class: ^class, error_message: nil} = entry(name: name)
-      end
+    test "the text of an exception, which can hold the session or _meta", %{id: id} do
+      modern(id, "tools/call", tool("tell_all"), meta: %{"baggage" => "bag_s3cret"})
 
+      assert %{error_class: "RuntimeError", stacktrace: [_ | _]} = entry(name: "tell_all")
       refute stored() =~ "s3cret"
       refute stored() =~ "baggage"
     end
@@ -729,8 +724,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       post("1 #{id}", "tools/call", tool("ask_badly"), session_id: session_id)
       answer(session_id, elicitation(:waiting).id, accept)
 
-      assert %{error_class: "RuntimeError", error_message: nil} =
-               entry(name: "ask_badly", session_id: session_id)
+      assert %{error_class: "RuntimeError"} = entry(name: "ask_badly", session_id: session_id)
 
       modern("2 #{id}", "tools/call", tool("ask_badly"))
       follow_up("2 #{id}", "ask_badly", accept)
@@ -743,35 +737,26 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       follow_up("3 #{id}", "reenter_badly", accept)
       eventually(fn -> length(History.list(name: "reenter_badly")) == 2 end)
 
-      assert [%{outcome: :exception, error_message: nil}, %{outcome: :input_required}] =
+      assert [%{outcome: :exception}, %{outcome: :input_required}] =
                History.list(name: "reenter_badly")
 
       refute stored() =~ "s3cret"
     end
 
-    test "is in no message, even once the history has dropped the question", %{id: id} do
+    test "asked before capture was turned on isn't stored when its call raises", %{id: id} do
+      stop_supervised!(Recorder)
       session_id = initialize(id)
+      post(id, "tools/call", tool("ask_badly"), session_id: session_id)
+
+      assert_receive {:message, %{"method" => "elicitation/create", "id" => elicitation_id}},
+                     @wait
+
+      start_supervised!(Recorder)
       accept = %{"action" => "accept", "content" => %{"color" => "answer_s3cret"}}
+      answer(session_id, elicitation_id, accept)
 
-      post("1 #{id}", "tools/call", tool("ask_and_forget"), session_id: session_id)
-      answer(session_id, elicitation(:waiting).id, accept)
-
-      assert %{error_class: "RuntimeError", error_message: nil} =
-               entry(name: "ask_and_forget", session_id: session_id)
-
+      assert %{error_class: "RuntimeError"} = entry(name: "ask_badly")
       assert History.elicitations() == []
-
-      refute stored() =~ "s3cret"
-      History.trim(0)
-      modern("2 #{id}", "tools/call", tool("ask_and_forget"))
-      elicitation(:waiting)
-      follow_up("2 #{id}", "ask_and_forget", accept)
-
-      eventually(fn -> match?([%{outcome: :exception} | _], History.list()) end)
-
-      assert [%{error_message: nil, protocol_version: "2026-07-28"}] =
-               History.list(name: "ask_and_forget")
-
       refute stored() =~ "s3cret"
     end
   end

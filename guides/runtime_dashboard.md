@@ -182,10 +182,10 @@ a node that is killed loses its last few seconds of history.
 With `:capture`, each `tools/call`, `prompts/get` and `resources/read` is an entry
 with its duration, outcome, client, arguments, trace ID and span ID. The states of
 tasks, elicitations, A2A requests and A2A pushes are recorded too. The values of
-fields declared with `redact: true`, the parameters in a resource's URI, and a
-client's answers to elicitations are never stored, but other arguments are, so
-protect the history as you do your logs. The docs of `Phantom.Dashboard.History`
-list all it stores.
+fields declared with `redact: true`, the parameters in a resource's URI, a client's
+answers to elicitations and the text of exceptions are never stored, but other
+arguments are, so protect the history as you do your logs. The docs of
+`Phantom.Dashboard.History` list all it stores.
 
 Past `:max_entries`, 1,000 by default, each new entry drops the oldest one, in
 memory and in the file. The bound counts entries, not bytes.

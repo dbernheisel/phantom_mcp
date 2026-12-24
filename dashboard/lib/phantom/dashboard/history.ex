@@ -63,7 +63,7 @@ defmodule Phantom.Dashboard.History do
     * `:trace_id`, `:span_id`, `:parent_span_id` and `:trace_origin`. Your tracing tool
       doesn't know a trace whose origin is `:generated`. Under MCP `2026-07-28` each
       request has a session of its own, so group its calls by `:trace_id`.
-    * `:error_class`, `:error_message` and `:stacktrace` - only for an exception.
+    * `:error_class` and `:stacktrace` - only for an exception.
 
   `m:Phantom.Router#module-the-end-of-a-request` says where they come from. An A2A
   entry has no trace, client, session or params.
@@ -77,14 +77,11 @@ defmodule Phantom.Dashboard.History do
       `myapp://orders/{id}`.
     * A client's answer to an elicitation, or the request's `_meta`.
     * An A2A message, or more of a webhook's URL than its host.
-    * The arguments in a stack trace.
-    * An exception's message, unless a tool wrote it with `raise "text"`, has no
-      redacted field, and hasn't asked a client anything since the node started. Other
-      exceptions, such as a `KeyError`, can print the session.
+    * An exception's text, which can hold any of these, or the arguments in its stack
+      trace.
 
-  It does store the other arguments of a tool or prompt, up to the size of a request,
-  and whatever such a tool puts in the text it raises. A task's ID acts as a bearer
-  token, so protect the history as you do your logs.
+  It does store the other arguments of a tool or prompt, up to the size of a request. A
+  task's ID acts as a bearer token, so protect the history as you do your logs.
 
   ### A slow or failing store
 

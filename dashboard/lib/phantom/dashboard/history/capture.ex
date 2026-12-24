@@ -12,7 +12,6 @@ defmodule Phantom.Dashboard.History.Capture do
   alias Phantom.Dashboard.History
   alias Phantom.Dashboard.History.Recorder
   alias Phantom.Request
-  alias Phantom.Tool
   alias Phantom.Webhook
 
   @events [
@@ -66,8 +65,6 @@ defmodule Phantom.Dashboard.History.Capture do
   end
 
   defp capture([:phantom, :elicitation, :requested], _measurements, meta) do
-    put_asks_client(meta)
-
     elicitation = %{
       id: meta.elicitation_id,
       requested_at: now(),
@@ -161,10 +158,11 @@ defmodule Phantom.Dashboard.History.Capture do
 
   defp params(_meta), do: nil
 
+  # A handler can put anything it was given in an exception's text, such as a client's
+  # answer or the session, so that isn't stored.
   defp failure(%{outcome: :exception} = meta) do
     %{
       error_class: error_class(meta.kind, meta.reason, meta.stacktrace),
-      error_message: error_message(meta),
       stacktrace: Enum.map(meta.stacktrace, &frame/1)
     }
   end
@@ -178,31 +176,6 @@ defmodule Phantom.Dashboard.History.Capture do
     do: inspect(Exception.normalize(:error, reason, stacktrace).__struct__)
 
   def error_class(kind, _reason, _stacktrace), do: Atom.to_string(kind)
-
-  # Only a message the handler wrote, with `raise "text"`: a `KeyError`, for one,
-  # prints the map it looked in, which can be the session's. And only for a tool that
-  # was given nothing sensitive, as its text can still hold what it was given.
-  defp error_message(%{reason: %RuntimeError{message: message}, method: "tools/call"} = meta) do
-    if redacts?(meta.request.spec) or asks_client?(meta), do: nil, else: message
-  end
-
-  defp error_message(_meta), do: nil
-
-  defp redacts?(%Tool{input_schema: nil}), do: false
-  defp redacts?(%Tool{input_schema: %{redacted: redacted}}), do: redacted != %{}
-  defp redacts?(_unknown), do: true
-
-  defp asks_client?(%{request: %{params: %{"inputResponses" => _answers}}}), do: true
-  defp asks_client?(%{name: name}), do: :persistent_term.get({__MODULE__, :asks, name}, false)
-
-  # From its first question on, a tool's messages could hold a client's answer. The
-  # history can drop the question before its handler raises, and the handler can ask
-  # from another process, so this is kept apart, for as long as the node runs. There's
-  # one for each tool or prompt that asks.
-  defp put_asks_client(%{call: %{name: name}}) when is_binary(name),
-    do: :persistent_term.put({__MODULE__, :asks, copy(name)}, true)
-
-  defp put_asks_client(_meta), do: :ok
 
   # Without the frame's arguments, which are there instead of its arity.
   defp frame({module, function, arity, location}),
