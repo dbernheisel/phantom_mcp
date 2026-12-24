@@ -113,15 +113,13 @@ defmodule Phantom.Telemetry do
 
   @doc "End a request whose response couldn't be encoded, or written as the client is gone."
   def unsent(%{finishing: {request, _payload}, session: session}, kind, reason, stacktrace) do
-    case reason do
-      {:shutdown, {:stream_closed, _reason}} ->
-        stop(request, session, :cancelled, nil)
-
-      _ ->
-        exception(request, session, kind, reason, stacktrace, %{
-          request: request,
-          session: session
-        })
+    if client_gone?(reason) do
+      stop(request, session, :cancelled, nil)
+    else
+      # What can't be encoded is in the reason, and can hold a redacted value.
+      {reason, stacktrace} = JSONSchema.redact_failure(kind, reason, stacktrace)
+      metadata = %{request: request, session: session}
+      exception(request, session, kind, reason, stacktrace, metadata)
     end
 
     # The process may be on its way to `Phantom.Session.terminate/2`, with the
@@ -130,6 +128,9 @@ defmodule Phantom.Telemetry do
   end
 
   def unsent(_state, _kind, _reason, _stacktrace), do: :ok
+
+  defp client_gone?({:shutdown, {:stream_closed, _reason}}), do: true
+  defp client_gone?(reason), do: is_struct(reason, Bandit.TransportError)
 
   @doc """
   Emit `[:phantom, :dispatch, :stop]` for a request, unless the calling process was

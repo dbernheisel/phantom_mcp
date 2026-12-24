@@ -50,6 +50,11 @@ defmodule Phantom.TelemetryTest.Router do
     field :region, :string
   end
 
+  @description "Answers with a secret in a term that JSON can't hold"
+  tool :secret_term do
+    field :token, :string, redact: true
+  end
+
   @description "A greeting"
   prompt :greet, arguments: []
 
@@ -101,6 +106,10 @@ defmodule Phantom.TelemetryTest.Router do
 
   def throws(_params, _session), do: throw(:ball)
   def hang(_params, session), do: {:noreply, session}
+
+  def secret_term(%{"token" => token}, session),
+    do: {:reply, %{content: [], structuredContent: %{token: {:tuple, token}}}, session}
+
   def binary_text(_params, session), do: {:reply, Tool.text(<<255>>), session}
   def binary(_params, session), do: {:reply, text(<<255>>), session}
 
@@ -150,6 +159,12 @@ defmodule Phantom.TelemetryTest.ClosedAdapter do
   # The client is gone, so nothing can be written to it.
   defdelegate send_chunked(payload, status, headers), to: Plug.Adapters.Test.Conn
   def chunk(_payload, _body), do: {:error, :closed}
+end
+
+defmodule Phantom.TelemetryTest.ResetAdapter do
+  # Bandit raises when the client is gone before the response has started.
+  def send_chunked(_payload, _status, _headers),
+    do: raise(Bandit.TransportError, message: "closed", error: :closed)
 end
 
 defmodule Phantom.TelemetryTest do
@@ -416,6 +431,36 @@ defmodule Phantom.TelemetryTest do
         assert %{outcome: :cancelled, response_size: nil} = ended(ref, id)
         refute_ended(ref, id)
       end
+    end
+
+    test "a call whose response can't be started", %{ref: ref, id: id} do
+      Process.flag(:trap_exit, true)
+
+      reset = fn conn ->
+        conn = put_in(conn.adapter, {Phantom.TelemetryTest.ResetAdapter, elem(conn.adapter, 1)})
+
+        conn
+        |> put_req_header("mcp-protocol-version", "2026-07-28")
+        |> put_req_header("mcp-method", "tools/call")
+        |> put_req_header("mcp-name", "async")
+      end
+
+      capture_log(fn ->
+        params = Map.put(tool("async"), "_meta", modern_meta(%{}))
+        post(id, "tools/call", params, before_call: reset)
+        assert %{outcome: :cancelled} = ended(ref, id)
+        refute_ended(ref, id)
+      end)
+    end
+
+    test "a call whose response can't be encoded, without its values", %{ref: ref, id: id} do
+      Process.flag(:trap_exit, true)
+
+      capture_log(fn ->
+        post(id, "tools/call", tool("secret_term", %{"token" => "tok_s3cret"}))
+        assert %{outcome: :exception, reason: %Protocol.UndefinedError{}} = event = ended(ref, id)
+        refute inspect(event, limit: :infinity, printable_limit: :infinity) =~ "s3cret"
+      end)
     end
 
     test "a call whose response can't be encoded", %{ref: ref, id: id} do
