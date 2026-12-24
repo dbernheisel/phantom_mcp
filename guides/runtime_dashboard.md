@@ -86,6 +86,10 @@ shows.
 | Overview | Memory by kind and its change over 5 seconds, I/O, run queues, and on request the allocators |
 | System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
+| Processes | The processes with the most messages waiting, memory or reductions, and any one in detail, on every node side by side |
+| Supervisors | One application's supervision tree on each node, with how many of its children run and restart |
+| ETS | The ETS tables that take the most memory, with their owners, never what's in them |
+| Ports | Ports and sockets, with their addresses and how many bytes wait to be sent |
 | Errors | The errors logged, grouped by who failed, where and why |
 
 A page reads when it opens, when you pick a node and when you pick **Refresh**.
@@ -107,16 +111,35 @@ Two pages need something in your application:
   tree, which keeps the latest 500 errors. Without one, the page has only the
   errors logged in the second it listens for.
 
+## Processes
+
+Pick a process to see it in detail. One with a registered name has a column for
+each node, with its health there on top: 100 messages waiting is a warning, and
+1,000 needs you now. Pick a column to see what's around the process on that
+node. A pid means something on its own node only, so a process without a name
+has one column.
+
+The page never shows a process's state or messages. Of a label it shows atoms
+and module names, with `*` for any other value.
+
+Processes and Supervisors each have a **Map** beside the table. On Processes,
+it draws the 5 busiest and who monitors them. On Supervisors, it draws the tree,
+with a number in place of the children where a supervisor has more than 10. The
+dashboard serves the script that draws them, [Pele](https://pele.run),
+itself, and loads it with the first map you open.
+
 ## Nodes
 
 Each page opens on the node that serves it. Pick another connected node, or
-all of them, in its header. The dashboard keeps the node picked from page to
+all of them, in its header. Supervisors has a tab for each node instead, and a
+process has a column for each. The dashboard keeps the node picked from page to
 page, in the address. A node that doesn't answer in time is named on the page,
 beside what the others returned. A node must run `phantom_mcp` to be read.
 
 ## Options for reading
 
-The pages read with the defaults of `Phantom.Tools.Runtime`. Change them with
+The pages read with the defaults of `Phantom.Tools.Runtime`, except that
+Supervisors reads up to 1,000 rows and 500 KB from each node. Change them with
 `:runtime_opts`, such as to wait less for each node, or to name the environment
 variables that System shows:
 
@@ -126,6 +149,9 @@ runtime_dashboard "/runtime",
 ```
 
 System shows the variables' values as they are, so never name a secret.
+
+One process is read up to 1 MB, whatever `:max_bytes` says. A process with more
+links and monitors than that, some 50,000, shows as too large.
 
 ## Call history
 
@@ -173,11 +199,36 @@ Each page is a LiveComponent that works without the rest of the dashboard:
 ```
 
 The pages are `Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`,
-`Phantom.Dashboard.OS` and `Phantom.Dashboard.Errors`. Each takes
+`Phantom.Dashboard.OS`, `Phantom.Dashboard.Processes`,
+`Phantom.Dashboard.Supervisors`, `Phantom.Dashboard.ETS`,
+`Phantom.Dashboard.Ports` and `Phantom.Dashboard.Errors`. Each takes
 `runtime_opts` too.
 
 It keeps its node picker and Refresh, and takes your application's styles. The
 LiveView it's in decides who may see it.
+
+Processes and Supervisors have no maps there until your application serves the
+script that draws them. Copy
+`deps/phantom_mcp_dashboard/assets/pele.min.js` to `priv/static/assets`, add the
+hook to your `app.js`:
+
+```javascript
+import "../../deps/phantom_mcp_dashboard/assets/map.js"
+
+const liveSocket = new LiveSocket("/live", Socket, {
+  hooks: { RuntimeMap: window.RuntimeMap }
+})
+```
+
+and say where the script is:
+
+```elixir
+<.live_component
+  module={Phantom.Dashboard.Supervisors}
+  id="supervisors"
+  map_script={~p"/assets/pele.min.js"}
+/>
+```
 
 ## Reading from code
 

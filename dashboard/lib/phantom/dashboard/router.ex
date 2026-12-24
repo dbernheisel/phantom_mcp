@@ -68,6 +68,7 @@ defmodule Phantom.Dashboard.Router do
         # The params' long names keep them apart from the host's own.
         get "/css-:runtime_dashboard_hash", Phantom.Dashboard.Assets, :css, as: nil
         get "/js-:runtime_dashboard_hash", Phantom.Dashboard.Assets, :js, as: nil
+        get "/pele-:runtime_dashboard_hash", Phantom.Dashboard.Assets, :pele, as: nil
 
         live_session session_name, session_opts do
           live "/", Phantom.Dashboard.Live, :home, as: session_name

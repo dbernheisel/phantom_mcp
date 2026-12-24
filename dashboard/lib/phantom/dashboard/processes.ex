@@ -1,0 +1,461 @@
+defmodule Phantom.Dashboard.Processes do
+  @moduledoc """
+  The dashboard's Processes page: the busiest processes, and any one of them in
+  detail. A process with a registered name is shown on every node side by side.
+
+  It never shows a process's state or messages. Of a label it shows only the
+  atoms and module names, with `*` for the rest.
+
+  Show it in a LiveView of your own with only an `id`. That LiveView decides
+  who may see it:
+
+      <.live_component module={Phantom.Dashboard.Processes} id="processes" />
+
+  To draw maps too, give it `map_script`, as the
+  [Runtime Dashboard guide](https://hexdocs.pm/phantom_mcp/runtime_dashboard.html)
+  shows. Give it `runtime_opts` to read with options of
+  `Phantom.Tools.Runtime`, such as `runtime_opts={[max_rows: 500]}` to list
+  more than 100.
+  """
+  use Phoenix.LiveComponent
+
+  import Phantom.Dashboard.Components
+  import Phantom.Dashboard.Flowchart, only: [flowchart: 1]
+
+  alias Phantom.Dashboard.Flowchart
+  alias Phantom.Dashboard.Page
+  alias Phantom.Dashboard.ProcessReader
+  alias Phantom.Tools.Runtime
+
+  @orders [
+    {"message_queue_len", "Messages waiting", "messages waiting"},
+    {"memory", "Memory", "memory"},
+    {"reductions", "Reductions", "reductions"}
+  ]
+  @order_names Enum.map(@orders, &elem(&1, 0))
+
+  @impl true
+  def mount(socket) do
+    {:ok,
+     assign(socket, process: nil, view: "table", order_by: hd(@order_names), map_script: nil)}
+  end
+
+  @impl true
+  def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
+
+  @impl true
+  def handle_event("sort", %{"by" => order_by}, socket) when order_by in @order_names,
+    do: {:noreply, socket |> assign(order_by: order_by) |> read()}
+
+  def handle_event("show", %{"view" => view}, socket) when view in ~w[table map],
+    do: {:noreply, socket |> assign(view: view) |> read()}
+
+  def handle_event("open_process", %{"process" => process, "node" => node}, socket),
+    do: {:noreply, Page.update(%{process: process, selected: node}, socket, &read/1)}
+
+  def handle_event("close_process", _params, socket),
+    do: {:noreply, Page.update(%{process: nil}, socket, &read/1)}
+
+  def handle_event(event, params, socket),
+    do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
+
+  defp read(%{assigns: %{process: nil, view: "table"} = assigns} = socket),
+    do: Page.read(socket, :processes, &read_processes/2, %{"order_by" => assigns.order_by})
+
+  defp read(%{assigns: %{process: nil, view: "map"} = assigns} = socket) do
+    args = %{"order_by" => assigns.order_by}
+    Page.read(socket, :busiest, &ProcessReader.busiest/2, args, keep: false)
+  end
+
+  # Another column of the same process shows what was read until it's read again.
+  defp read(%{assigns: %{process: process, read: read}} = socket) do
+    keep? = match?({_node, ^process}, read)
+    args = %{"process" => process}
+    Page.read(socket, :detail, &ProcessReader.on_each_node/2, args, keep: keep?)
+  end
+
+  # With its order, for the rows to keep until they're read in another.
+  defp read_processes(args, opts) do
+    with {:ok, result} <- args |> Runtime.processes(opts) |> Page.without_count_note(),
+         do: {:ok, Map.put(result, :order_by, args["order_by"])}
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <div>
+      <%= cond do %>
+        <% @process -> %>
+          <.detail {assigns} />
+        <% @view == "map" -> %>
+          <.busiest {assigns} />
+        <% true -> %>
+          <.processes {assigns} />
+      <% end %>
+    </div>
+    """
+  end
+
+  ## The table
+
+  defp processes(assigns) do
+    ~H"""
+    <.page
+      :let={result}
+      id={@id}
+      title="Processes"
+      nodes={@nodes}
+      selected={@selected}
+      picker_target={@picker_target}
+      myself={@myself}
+      result={@processes}
+    >
+      <:meta :let={result}>
+        <span :if={result.rows != []}>
+          {top(result, "process", "processes")}, most {order_noun(result.order_by)} first
+        </span>
+      </:meta>
+      <:controls><.view_picker :if={@map_script} view={@view} myself={@myself} /></:controls>
+      <div :if={result.rows != []} class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Process</th>
+              <th>Label</th>
+              <th>Application</th>
+              <th :if={@selected == "all"}>Node</th>
+              <th
+                :for={{by, title, _noun} <- orders()}
+                class="num"
+                aria-sort={by == result.order_by && "descending"}
+              >
+                <button type="button" phx-click="sort" phx-value-by={by} phx-target={@myself}>
+                  {title}
+                </button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={row <- result.rows}>
+              <td class="wrap">
+                <button
+                  type="button"
+                  class="link"
+                  phx-click="open_process"
+                  phx-value-process={ref(row)}
+                  phx-value-node={row.node}
+                  phx-target={@picker_target}
+                >
+                  <code>{ref(row)}</code>
+                </button>
+              </td>
+              <td class="wrap"><code :if={row.label}>{row.label}</code></td>
+              <td>{row.application}</td>
+              <td :if={@selected == "all"}>{row.node}</td>
+              <td class={["num", queue_level(row.message_queue_len)]}>
+                {format_number(row.message_queue_len)}
+              </td>
+              <td class="num">{format_bytes(row.memory)}</td>
+              <td class="num">{format_rounded(row.reductions)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <.masked />
+    </.page>
+    """
+  end
+
+  defp masked(assigns) do
+    ~H"""
+    <p class="mute">Labels keep atoms and module names. Other values show as *.</p>
+    """
+  end
+
+  defp orders, do: @orders
+
+  for {order_by, _title, noun} <- @orders do
+    defp order_noun(unquote(order_by)), do: unquote(noun)
+  end
+
+  defp ref(row), do: row.registered_name || ProcessReader.local_pid(row.pid)
+
+  ## The map
+
+  defp busiest(assigns) do
+    ~H"""
+    <.page
+      :let={result}
+      id={@id}
+      title="Processes"
+      nodes={@nodes}
+      selected={@selected}
+      picker_target={@picker_target}
+      myself={@myself}
+      result={@busiest}
+    >
+      <:meta :let={result}>
+        <span :if={result.rows != []}>
+          The {length(result.rows)} with the most {order_noun(@order_by)}, and who monitors them
+        </span>
+      </:meta>
+      <:controls><.view_picker view={@view} myself={@myself} /></:controls>
+      <p :if={result.rows == [] and result.errors == []}>
+        No messages are waiting. To draw the largest processes, sort the table by memory.
+      </p>
+      <.map
+        :if={result.rows != []}
+        id={@id}
+        rows={result.rows}
+        order_by={@order_by}
+        grouped_by={:node}
+        script={@map_script}
+      />
+    </.page>
+    """
+  end
+
+  ## One process
+
+  defp detail(assigns) do
+    ~H"""
+    <.page
+      :let={result}
+      id={@id}
+      title={@process}
+      nodes={@nodes}
+      selected={@selected}
+      picker_target={@picker_target}
+      picker={!ProcessReader.pid?(@process)}
+      myself={@myself}
+      result={@detail}
+    >
+      <:controls>
+        <button type="button" phx-click="close_process" phx-target={@picker_target}>
+          All processes
+        </button>
+      </:controls>
+      <div class="scroll">
+        <table class="matrix">
+          <thead>
+            <tr>
+              <td></td>
+              <th
+                :for={node <- result.nodes}
+                scope="col"
+                class={drawn?(result, node) && "sel"}
+                aria-current={drawn?(result, node) && "true"}
+              >
+                <button
+                  type="button"
+                  class="link"
+                  phx-click="select_node"
+                  phx-value-node={node}
+                  phx-target={@picker_target}
+                >
+                  <code>{node}</code>
+                </button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Health</th>
+              <td
+                :for={{node, row} <- columns(result)}
+                class={[
+                  drawn?(result, node) && "sel",
+                  if(row, do: queue_level(row.message_queue_len), else: "mute")
+                ]}
+              >
+                {health(row, node, result)}
+              </td>
+            </tr>
+            <tr :for={{heading, value} <- facts()}>
+              <th scope="row">{heading}</th>
+              <td
+                :for={{node, row} <- columns(result)}
+                class={[
+                  drawn?(result, node) && "sel",
+                  row && heading == "Messages waiting" && queue_level(row.message_queue_len)
+                ]}
+              >
+                {row && value.(row)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <.masked />
+      <.around
+        :if={result.drawn}
+        id={@id}
+        row={result.drawn}
+        script={@map_script}
+      />
+      <p :if={!result.drawn && result.absent != []}>
+        {@process} isn't running on {Enum.join(result.absent, ", ")}.
+      </p>
+    </.page>
+    """
+  end
+
+  defp drawn?(result, node), do: match?(%{node: ^node}, result.drawn)
+
+  defp columns(result),
+    do: for(node <- result.nodes, do: {node, Enum.find(result.rows, &(&1.node == node))})
+
+  defp health(nil, node, result) do
+    case Enum.find(result.errors, &(&1.node == node)) do
+      %{error: error} when error in ["timeout", "noconnection", "not connected"] ->
+        "Didn't answer"
+
+      %{} ->
+        "Couldn't be read"
+
+      nil ->
+        if node in result.too_large, do: "Too large to show", else: "Not running here"
+    end
+  end
+
+  defp health(row, _node, _result) do
+    case queue_level(row.message_queue_len) do
+      :hot -> "Act now: messages are piling up"
+      :warn -> "Soon: messages are waiting"
+      nil -> "Fine"
+    end
+  end
+
+  defp facts do
+    [
+      {"Messages waiting", &format_number(&1.message_queue_len)},
+      {"Memory", &format_bytes(&1.memory)},
+      {"Status", & &1.status},
+      {"Running", &code(&1.current_function)},
+      {"Monitored by", &processes_count(&1.monitored_by)},
+      {"Process", &code(&1.pid)},
+      {"Label", &code(&1.label)},
+      {"Application", & &1.application},
+      {"Reductions", &format_rounded(&1.reductions)},
+      {"Group leader", &code(&1.group_leader)},
+      {"Stack size", &count(&1.stack_size, "word", "words")},
+      {"Garbage collection", &garbage_collection(&1.garbage_collection)},
+      {"Error handler", &code(&1.error_handler)},
+      {"Suspending", &processes_count(&1.suspending)}
+    ]
+  end
+
+  defp code(text) do
+    assigns = %{text: text}
+    ~H"<code :if={@text}>{@text}</code>"
+  end
+
+  defp processes_count(list), do: count(length(Enum.uniq(list)), "process", "processes")
+
+  defp garbage_collection(gc) do
+    "minor #{format_number(gc.minor_gcs)}, full sweep after #{format_number(gc.fullsweep_after)}"
+  end
+
+  ## Around it
+
+  defp around(assigns) do
+    ~H"""
+    <h2>Around it on {@row.node}</h2>
+    <.map
+      :if={@script}
+      id={@id}
+      rows={[@row]}
+      order_by="message_queue_len"
+      grouped_by={nil}
+      script={@script}
+    />
+    <p :if={!@script}>{in_words(@row)}</p>
+    """
+  end
+
+  defp map(assigns) do
+    ~H"""
+    <.flowchart
+      id={"#{@id}-map"}
+      source={source(@rows, @order_by, @grouped_by)}
+      label={Enum.map_join(@rows, " ", &"#{ProcessReader.name(&1)} on #{&1.node}: #{in_words(&1)}")}
+      script={@script}
+    />
+    <p class="mute">
+      Solid arrow: supervises. Plain line: linked. Dashed: monitors, which is how a caller waits for a
+      reply.
+    </p>
+    """
+  end
+
+  # Inside its node, unless it's the one process that the page says the node of.
+  defp source(rows, order_by, grouped_by) do
+    {boxes, edges} =
+      rows
+      |> Enum.with_index(&boxes(&1, "p#{&2}", order_by, grouped_by && &1.node))
+      |> Enum.unzip()
+
+    Flowchart.source(List.flatten(boxes), List.flatten(edges))
+  end
+
+  defp boxes(row, id, order_by, group) do
+    box = %{
+      id: id,
+      lines: [ProcessReader.name(row), measure(row, order_by)],
+      level: queue_level(row.message_queue_len),
+      group: group
+    }
+
+    {boxes, edges} =
+      row.around
+      |> Enum.with_index(fn group, index ->
+        other = "#{id}_#{index}"
+        box = %{id: other, lines: lines(group), group: box.group}
+        {box, Enum.map(group.relations, &edge(&1, id, other))}
+      end)
+      |> Enum.unzip()
+
+    {[box | boxes], edges}
+  end
+
+  defp measure(row, "memory"), do: format_bytes(row.memory)
+  defp measure(row, "reductions"), do: "#{format_rounded(row.reductions)} reductions"
+
+  defp measure(row, "message_queue_len"),
+    do: count(row.message_queue_len, "message waiting", "messages waiting")
+
+  defp edge(:supervised_by, process, other), do: {other, :supervises, process}
+  defp edge(:monitored_by, process, other), do: {other, :monitors, process}
+  defp edge(relation, process, other), do: {process, relation, other}
+
+  defp lines(%{kind: :named, name: name}), do: [name]
+
+  defp lines(%{kind: :unnamed} = group),
+    do: [group.name, count(group.count, "process", "processes")]
+
+  defp lines(%{kind: :port, count: count}), do: [count(count, "port", "ports")]
+
+  defp lines(%{kind: :unread, count: count}),
+    do: [count(count, "process", "processes") <> " that couldn't be read"]
+
+  defp lines(%{kind: :more, count: count}),
+    do: [count(count, "more process", "more processes")]
+
+  @relations [
+    supervised_by: "Supervised by",
+    supervises: "Supervises",
+    monitored_by: "Monitored by",
+    linked: "Linked to",
+    monitors: "Monitors"
+  ]
+
+  defp in_words(%{around: []}), do: "Nothing is linked to it, monitors it or supervises it."
+
+  defp in_words(%{around: around}) do
+    for {relation, words} <- @relations,
+        [_ | _] = groups <- [Enum.filter(around, &(relation in &1.relations))] do
+      "#{words} #{Enum.map_join(groups, ", ", &Enum.join(lines(&1), ", "))}."
+    end
+    |> Enum.join(" ")
+  end
+end

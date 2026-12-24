@@ -6,6 +6,7 @@
   --ink: #1e1b2e;
   --mute: #625f76;
   --accent: #5a4bc4;
+  --warn: #8f5200;
   --bad: #b3261e;
   --sel: #e8e5fb;
   --track: #ebe9f4;
@@ -19,6 +20,7 @@
     --ink: #eceaf6;
     --mute: #a5a2ba;
     --accent: #a59bf5;
+    --warn: #e8b063;
     --bad: #f4938a;
     --sel: #322d58;
     --track: #2b2939;
@@ -285,6 +287,195 @@ code {
 
 .page [role="alert"] {
   margin: 0 0 12px;
+}
+
+.page .mute {
+  color: var(--mute);
+}
+
+.page .warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.page .hot {
+  color: var(--bad);
+  font-weight: 650;
+}
+
+/* A button that reads as what it's in: a process's name, a column's heading. */
+.page :is(th, td) button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.page button.link {
+  color: var(--accent);
+}
+
+.page :is(th, td) button:hover {
+  text-decoration: underline;
+}
+
+.page th[aria-sort] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.page th[aria-sort]::after {
+  content: " ↓";
+}
+
+.page .indent {
+  display: inline-block;
+  width: 20px;
+}
+
+.page .seg {
+  display: inline-flex;
+}
+
+.page header .seg button {
+  border-color: var(--line);
+  border-radius: 0;
+  color: var(--ink);
+  font-weight: 400;
+}
+
+.page header .seg button:first-child {
+  border-radius: 5px 0 0 5px;
+}
+
+.page header .seg button:last-child {
+  border-left: 0;
+  border-radius: 0 5px 5px 0;
+}
+
+.page header .seg button[aria-pressed="true"] {
+  background: var(--sel);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* One process, with a column for each node. */
+.page .matrix :is(th, td) {
+  padding-left: 10px;
+  white-space: normal;
+}
+
+.page .matrix tbody th {
+  padding-left: 0;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.page .matrix td {
+  min-width: 120px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.page .matrix .sel {
+  background: var(--side);
+}
+
+.page .tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.page .tabs button {
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.page .tabs button:hover {
+  background: var(--sel);
+}
+
+.page .tabs button[aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+}
+
+.page .tabs span {
+  display: block;
+  font-size: 0.8125rem;
+}
+
+.page .tabs span:not(.warn) {
+  color: var(--mute);
+}
+
+/* Pele's colors, and room beside the drawing for the buttons. */
+.page .map {
+  --pele-bg: var(--panel);
+  --pele-fg: var(--ink);
+  --pele-muted: var(--mute);
+  --pele-line: var(--mute);
+  --pele-surface: var(--side);
+  --pele-surface-alt: var(--panel);
+  --pele-border: var(--line);
+  --pele-accent: var(--accent);
+  position: relative;
+  min-height: 100px;
+  margin: 12px 0;
+  padding-right: 44px;
+}
+
+.page .map [role="img"] {
+  overflow-x: auto;
+}
+
+.page .map button {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.page .map button:hover {
+  background: var(--sel);
+}
+
+.page .map button:nth-of-type(2) {
+  top: 34px;
+}
+
+.page .map button:nth-of-type(3) {
+  top: 68px;
+}
+
+/* The start of a box's ID is its level: see Phantom.Dashboard.Flowchart. */
+.page .map [data-id^="hot_"] rect {
+  stroke: var(--bad);
+  stroke-width: 2;
+}
+
+.page .map [data-id^="warn_"] rect {
+  stroke: var(--warn);
+  stroke-width: 2;
 }
 
 .page .notes {

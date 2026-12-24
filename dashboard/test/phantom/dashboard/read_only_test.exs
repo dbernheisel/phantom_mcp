@@ -1,0 +1,56 @@
+defmodule Phantom.Dashboard.ReadOnlyTest do
+  # The dashboard changes nothing in the node it shows.
+  use ExUnit.Case, async: true
+
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  alias Phantom.Dashboard
+
+  @endpoint Phantom.DashboardTest.Endpoint
+  @timeout to_timeout(second: 5)
+
+  @pages [
+    Dashboard.Overview,
+    Dashboard.System,
+    Dashboard.OS,
+    Dashboard.Processes,
+    Dashboard.Supervisors,
+    Dashboard.ETS,
+    Dashboard.Ports,
+    Dashboard.Errors
+  ]
+
+  # Every event a page's markup can send. Each reads, or changes only what's shown.
+  @events ~w[allocators close_process open_page open_process refresh select_application
+             select_node show sort]
+
+  test "no page handles an event that kills a process" do
+    pid = start_supervised!({Agent, fn -> :ok end})
+    params = %{"process" => inspect(pid), "pid" => inspect(pid), "node" => to_string(node())}
+
+    for module <- [Dashboard.Live | @pages], event <- ~w[kill kill_process exit stop terminate] do
+      assert_raise FunctionClauseError, fn ->
+        module.handle_event(event, params, %Phoenix.LiveView.Socket{})
+      end
+    end
+
+    assert Process.alive?(pid)
+  end
+
+  test "no page's markup sends any other event" do
+    paths =
+      ~w[overview system os processes supervisors ets ports errors] ++
+        ["processes?process=Phantom.Dashboard.Supervisor"]
+
+    for path <- paths do
+      {:ok, view, _html} = live(build_conn(), "/runtime/#{path}")
+      render_async(view, @timeout)
+      page = view |> render() |> LazyHTML.from_fragment()
+
+      for attribute <- ~w[phx-click phx-change phx-submit],
+          event <- page |> LazyHTML.query("[#{attribute}]") |> LazyHTML.attribute(attribute),
+          do: assert(event in @events)
+    end
+  end
+end

@@ -19,6 +19,9 @@ defmodule Phantom.Dashboard.PageTest do
           Phantom.Dashboard.Overview,
           Phantom.Dashboard.System,
           Phantom.Dashboard.OS,
+          Phantom.Dashboard.Processes,
+          Phantom.Dashboard.ETS,
+          Phantom.Dashboard.Ports,
           Phantom.Dashboard.Errors
         ] do
       test "#{inspect(page)} works alone in the host's own LiveView" do
@@ -53,7 +56,7 @@ defmodule Phantom.Dashboard.PageTest do
     System.put_env("DASHBOARD_REFRESH", "now set")
     on_exit(fn -> System.delete_env("DASHBOARD_REFRESH") end)
     {peer, other} = Peer.start(:dashboard_refresh)
-    on_exit(fn -> :peer.stop(peer) end)
+    on_exit(fn -> Peer.stop(peer, other) end)
     refute has_element?(view, "option[value='#{other}']")
 
     view |> element("#page button", "Refresh") |> render_click()
