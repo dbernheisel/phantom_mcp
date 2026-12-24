@@ -35,12 +35,19 @@ defmodule Phantom.Dashboard.AuthFailuresTest do
 
   defp rejection(reason, status, seconds_ago, attrs \\ []) do
     Map.merge(
-      %{at: ago(seconds_ago), reason: reason, status: status, path: "/mcp", origin: nil},
+      %{
+        kind: :auth_failure,
+        at: ago(seconds_ago),
+        reason: reason,
+        status: status,
+        path: "/mcp",
+        origin: nil
+      },
       Map.new(attrs)
     )
   end
 
-  defp record(rejection), do: :ok = History.record_rejection(rejection)
+  defp record(rejection), do: :ok = History.record(rejection)
 
   defp open(path \\ "/runtime/auth-failures") do
     {:ok, view, _html} = live(build_conn(), path)
@@ -148,6 +155,13 @@ defmodule Phantom.Dashboard.AuthFailuresTest do
     end
   end
 
+  test "shows one that an application recorded with no more than its time and reason" do
+    record(%{kind: :auth_failure, at: ago(10), reason: :banned})
+    view = open()
+    assert reasons(view) == ["banned – 1 10 s ago Your application"]
+    assert recent(view) == ["banned – – #{node()}"]
+  end
+
   describe "until the application turns it on" do
     test "it's dimmed in the sidebar, which says that it's off" do
       for config <- [[], [capture: true], [auth_failures: false]] do
@@ -242,7 +256,7 @@ defmodule Phantom.Dashboard.AuthFailuresTest do
       start_on(other, @on)
       record(rejection(:unauthorized, 401, 30))
       there = rejection(:unauthorized, 401, 20)
-      :ok = :erpc.call(other, History, :record_rejection, [there])
+      :ok = :erpc.call(other, History, :record, [there])
 
       assert reasons(open()) == [
                "Not signed in, or token refused 401 1 30 s ago Your router's connect/2"
@@ -264,7 +278,7 @@ defmodule Phantom.Dashboard.AuthFailuresTest do
       start_on(other, [])
       start_supervised!(Recorder)
       there = rejection(:origin_not_allowed, 403, 20, origin: "https://evil.example")
-      :ok = :erpc.call(other, History, :record_rejection, [there])
+      :ok = :erpc.call(other, History, :record, [there])
 
       view = open("/runtime/auth-failures?node=all")
       refute render(view) =~ "evil.example"
@@ -331,16 +345,15 @@ defmodule Phantom.Dashboard.AuthFailuresTest do
       assert_received {@event, ^ref, _, %{origin: nil} = refused_host}
 
       assert [%{origin: nil}, %{origin: "https://evil.example"}] =
-               rejections = History.rejections()
+               rejections = History.list(kind: :auth_failure)
 
       view = open()
 
       assert recent(view) ==
                [
-                 "Host not allowed … – #{node()}",
-                 "Origin not allowed … https://evil.example #{node()}"
+                 "Host not allowed /… – #{node()}",
+                 "Origin not allowed /… https://evil.example #{node()}"
                ]
-               |> Enum.map(&String.replace(&1, "…", "/…"))
 
       for shown <- [refused_origin, refused_host, rejections],
           do: refute(inspect(shown, limit: :infinity, printable_limit: :infinity) =~ "s3cret")

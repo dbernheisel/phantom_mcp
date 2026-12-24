@@ -385,7 +385,14 @@ Phantom's event from it:
 :telemetry.execute(
   [:phantom, :plug, :request, :rejected],
   %{system_time: System.system_time()},
-  %{reason: :rate_limited, status: 429, router: MyApp.MCP.Router, path: "/mcp", origin: nil}
+  %{
+    kind: :auth_failure,
+    reason: :rate_limited,
+    status: 429,
+    router: MyApp.MCP.Router,
+    path: "/mcp",
+    origin: nil
+  }
 )
 ```
 
@@ -598,7 +605,8 @@ with `:erpc.call(node, Phantom.Dashboard.History, :list, [])`.
 filter by method, name, session, trace, client, task and time.
 `Phantom.Dashboard.History.elicitations/1` lists the questions that wait for a
 client's answer, and how the others ended, `Phantom.Dashboard.History.tasks/0`
-the tasks, and `Phantom.Dashboard.History.rejections/0` the requests turned away. For another store, implement `Phantom.Dashboard.History.Store`.
+the tasks, and `Phantom.Dashboard.History.list(kind: :auth_failure)` the requests turned
+away. For another store, implement `Phantom.Dashboard.History.Store`.
 
 ## A page in your own LiveView
 

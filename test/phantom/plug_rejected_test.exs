@@ -84,6 +84,7 @@ defmodule Phantom.PlugRejectedTest do
     assert answer(ping([{"origin", "https://evil.example"}])) == 403
 
     assert event(ref) == %{
+             kind: :auth_failure,
              reason: :origin_not_allowed,
              status: 403,
              router: Gate,
@@ -118,6 +119,7 @@ defmodule Phantom.PlugRejectedTest do
       assert answer(ping([{"origin", @allowed} | headers]), opts) == status
 
       assert event(ref) == %{
+               kind: :auth_failure,
                reason: reason,
                status: status,
                router: Gate,

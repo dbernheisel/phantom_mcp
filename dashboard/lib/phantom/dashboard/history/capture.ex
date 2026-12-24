@@ -130,7 +130,8 @@ defmodule Phantom.Dashboard.History.Capture do
 
   # An application emits it too, for what it refuses itself, and can put anything in it.
   defp capture(@rejected, _measurements, %{reason: reason} = meta) when is_atom(reason) do
-    rejection = %{
+    auth_failure = %{
+      kind: :auth_failure,
       at: now(),
       reason: reason,
       status: if(is_integer(meta[:status]), do: meta[:status]),
@@ -138,7 +139,7 @@ defmodule Phantom.Dashboard.History.Capture do
       origin: if(reason == :origin_not_allowed and is_binary(meta[:origin]), do: meta[:origin])
     }
 
-    write(&History.record_rejection/1, [rejection])
+    write(&History.record/1, [auth_failure])
   end
 
   # Nothing in an A2A message can be marked as sensitive, so none of it is stored.

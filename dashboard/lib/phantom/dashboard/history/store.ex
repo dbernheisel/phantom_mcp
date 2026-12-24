@@ -11,21 +11,22 @@ defmodule Phantom.Dashboard.History.Store do
   The dashboard's application starts the store with `c:child_spec/1` and passes
   the `:name` it gave it to every other callback.
 
-  Capture calls `c:record/2`, `c:record_elicitation/2`, `c:resolve_elicitation/3`,
-  `c:update_task/3` and `c:record_rejection/2` one at a time from a process of its own. A slow
+  Capture calls `c:record/2`, `c:record_elicitation/2`, `c:resolve_elicitation/3`
+  and `c:update_task/3` one at a time from a process of its own. A slow
   one doesn't hold up a call, but some calls aren't recorded when it can't keep up. The
   dashboard may read while they run.
   """
 
   @typedoc """
-  One call, as plain data.
+  One call, or with `kind: :auth_failure`, one request that was turned away, as plain data.
 
-  `:at` is system time in microseconds. A store filters by the keys below and
-  keeps any others as they are.
+  `:at` is system time in microseconds. Every call has a `:method`, and an auth failure has
+  none. A store filters by the keys below and keeps any others as they are.
   """
   @type entry :: %{
           required(:at) => integer(),
-          required(:method) => String.t(),
+          optional(:kind) => :auth_failure,
+          optional(:method) => String.t(),
           optional(:name) => String.t() | nil,
           optional(:session_id) => String.t() | nil,
           optional(:trace_id) => String.t() | nil,
@@ -63,22 +64,13 @@ defmodule Phantom.Dashboard.History.Store do
         }
 
   @typedoc """
-  A request that was turned away, as plain data.
-
-  `:at` is system time in microseconds. A store keeps any other keys as they are.
-  """
-  @type rejection :: %{
-          required(:at) => integer(),
-          required(:reason) => atom(),
-          optional(atom()) => term()
-        }
-
-  @typedoc """
-  `:since` includes its time, and `:until` doesn't. The others match an entry whose
+  `:since` includes its time, and `:until` doesn't. With `kind: :auth_failure` only those
+  match, and without a `:kind` only calls do. The others match an entry whose
   key has that value, and `nil` one that has no such key too.
   """
   @type filter ::
-          {:method, String.t()}
+          {:kind, :auth_failure}
+          | {:method, String.t()}
           | {:name, String.t() | nil}
           | {:session_id, String.t() | nil}
           | {:trace_id, String.t() | nil}
@@ -92,7 +84,12 @@ defmodule Phantom.Dashboard.History.Store do
   @doc "Start the store under `:name`, with the options from the configuration."
   @callback child_spec(opts :: keyword()) :: Supervisor.child_spec()
 
-  @doc "Save an entry, dropping the oldest past the store's bound."
+  @doc """
+  Save an entry, dropping the oldest past the store's bound.
+
+  Keep the ones with `kind: :auth_failure` to a bound of their own: anyone who can reach the
+  server can cause them, so they mustn't push out the calls.
+  """
   @callback record(name :: atom(), entry()) :: :ok | {:error, term()}
 
   @doc "The entries that match every filter, newest first."
@@ -104,8 +101,8 @@ defmodule Phantom.Dashboard.History.Store do
             }
 
   @doc """
-  Drop all but the newest `keep` entries, and all but as many elicitations, tasks and
-  rejections.
+  Drop all but the newest `keep` calls, and all but as many auth failures, elicitations and
+  tasks.
   """
   @callback trim(name :: atom(), keep :: non_neg_integer()) :: :ok | {:error, term()}
 
@@ -138,13 +135,4 @@ defmodule Phantom.Dashboard.History.Store do
 
   @doc "Every task, the last sent first."
   @callback tasks(name :: atom()) :: [task()]
-
-  @doc """
-  Save a rejection. Past the store's bound, drop the oldest one, and nothing else: anyone
-  can cause them, so they mustn't push out the entries.
-  """
-  @callback record_rejection(name :: atom(), rejection()) :: :ok | {:error, term()}
-
-  @doc "Every rejection, newest first."
-  @callback rejections(name :: atom()) :: [rejection()]
 end

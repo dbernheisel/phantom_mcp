@@ -116,7 +116,7 @@ defmodule Phantom.Plug do
   - `[:phantom, :plug, :request, :disconnect]` with meta: `~w[session router conn]a`
   - `[:phantom, :plug, :request, :terminate]` with meta: `~w[session router conn]a`
   - `[:phantom, :plug, :request, :exception]` with meta: `~w[session router conn stacktrace request exception]a`
-  - `[:phantom, :plug, :request, :rejected]` with meta: `~w[reason status router path origin]a`
+  - `[:phantom, :plug, :request, :rejected]` with meta: `~w[kind reason status router path origin]a`
 
   ### Rejected requests
 
@@ -131,7 +131,7 @@ defmodule Phantom.Plug do
   | `:unauthorized` | 401 | `c:Phantom.Router.connect/2` answered `{:unauthorized, _}` |
   | `:forbidden` | 403 | `c:Phantom.Router.connect/2` answered `{:forbidden, _}` |
 
-  It never has the request itself, a token or a header's value, except for the `:origin` that
+  Its `:kind` is always `:auth_failure`. It never has the request itself, a token or a header's value, except for the `:origin` that
   was refused, which is `nil` for any other reason. An origin is any text that the client sent,
   so escape it where you show it.
 
@@ -147,7 +147,14 @@ defmodule Phantom.Plug do
       :telemetry.execute(
         [:phantom, :plug, :request, :rejected],
         %{system_time: System.system_time()},
-        %{reason: :rate_limited, status: 429, router: MyApp.MCP.Router, path: "/mcp", origin: nil}
+        %{
+          kind: :auth_failure,
+          reason: :rate_limited,
+          status: 429,
+          router: MyApp.MCP.Router,
+          path: "/mcp",
+          origin: nil
+        }
       )
   """
 
@@ -523,6 +530,7 @@ defmodule Phantom.Plug do
       [:phantom, :plug, :request, :rejected],
       %{system_time: System.system_time()},
       %{
+        kind: :auth_failure,
         reason: reason,
         status: status,
         router: conn.private.phantom.router,

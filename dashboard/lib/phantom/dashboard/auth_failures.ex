@@ -3,7 +3,7 @@ defmodule Phantom.Dashboard.AuthFailures do
   The dashboard's Auth failures page: the requests that were turned away for where they came
   from, who sent them or their size, counted by reason, and the latest ones.
 
-  It reads `Phantom.Dashboard.History.rejections/0`. It shows who was turned away, so it's off,
+  It reads the auth failures of `Phantom.Dashboard.History.list/1`. It shows who was turned away, so it's off,
   and nothing is recorded for it, until you turn it on beside `:capture`:
 
       config :phantom_mcp_dashboard, :history, capture: true, auth_failures: true

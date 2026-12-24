@@ -18,7 +18,7 @@ defmodule Phantom.Dashboard.History do
 
   Past `:max_entries`, each new entry drops the oldest one. The bound counts
   entries, not bytes, so what each entry holds decides how much memory the
-  history takes. As many elicitations, tasks and rejections are kept beside them, and the
+  history takes. As many auth failures, elicitations and tasks are kept beside them, and the
   elicitations that still wait for an answer are kept past the bound.
 
   Each node keeps its own history, and nothing is shared between nodes. To read
@@ -59,8 +59,16 @@ defmodule Phantom.Dashboard.History do
 
       config :phantom_mcp_dashboard, :history, capture: true, auth_failures: true
 
-  They're listed by `rejections/0`, apart from the entries, so that a client that's refused
-  over and over never pushes a call out of the history.
+  Each is an entry with `kind: :auth_failure`, which `list/1` has only when you ask for that
+  kind. They have a bound of their own, so that a client that's refused over and over never
+  pushes a call out of the history:
+
+    * `:at` - when, in microseconds of system time.
+    * `:reason` - as `m:Phantom.Plug#module-rejected-requests` has them, such as
+      `:unauthorized`, or your application's own, such as `:rate_limited`.
+    * `:status` - the HTTP status it was answered with.
+    * `:path` - where your router forwards to Phantom.
+    * `:origin` - the one that was refused, as the client sent it, when that's the reason.
 
   ### What a call has
 
@@ -155,6 +163,7 @@ defmodule Phantom.Dashboard.History do
 
   Filters:
 
+    * `:kind` - `:auth_failure` for the requests that were turned away. Without it, the calls.
     * `:method` - the MCP method, such as `"tools/call"`.
     * `:name` - what was called, such as a tool's name.
     * `:session_id` - the session that called it.
@@ -179,7 +188,7 @@ defmodule Phantom.Dashboard.History do
   def counts(filters \\ []), do: store().counts(__MODULE__, filters)
 
   @doc """
-  Drop all but the newest `keep` entries, and all but as many tasks, rejections, and
+  Drop all but the newest `keep` calls, and all but as many auth failures, tasks, and
   elicitations, waiting or not. `trim(0)` clears the history.
   """
   def trim(keep), do: store().trim(__MODULE__, keep)
@@ -268,24 +277,6 @@ defmodule Phantom.Dashboard.History do
   The last three are only there once that happened on this node.
   """
   def tasks, do: store().tasks(__MODULE__)
-
-  @doc """
-  Record a request that was turned away. Past the bound, the oldest of these is dropped, and
-  no entry.
-  """
-  def record_rejection(rejection), do: store().record_rejection(__MODULE__, rejection)
-
-  @doc """
-  The requests that were turned away, newest first:
-
-    * `:at` - when, in microseconds of system time.
-    * `:reason` - as `m:Phantom.Plug#module-rejected-requests` has them, such as
-      `:unauthorized`, or your application's own, such as `:rate_limited`.
-    * `:status` - the HTTP status it was answered with.
-    * `:path` - where your router forwards to Phantom.
-    * `:origin` - the one that was refused, as the client sent it, when that's the reason.
-  """
-  def rejections, do: store().rejections(__MODULE__)
 
   @doc false
   # Whether the application turned on recording and showing the requests turned away.

@@ -940,10 +940,11 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       before = System.system_time(:microsecond)
       turn_away([{"origin", "https://evil.example"}])
 
-      assert [%{at: at} = rejection] = History.rejections()
+      assert [%{at: at} = rejection] = History.list(kind: :auth_failure)
       assert at >= before
 
       assert Map.delete(rejection, :at) == %{
+               kind: :auth_failure,
                reason: :origin_not_allowed,
                status: 403,
                path: nil,
@@ -961,7 +962,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
         {"mcp-session-id", "session_s3cret"}
       ])
 
-      assert [_rejection] = History.rejections()
+      assert [_rejection] = History.list(kind: :auth_failure)
       refute stored() =~ "s3cret"
     end
 
@@ -981,7 +982,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       assert [
                %{reason: :banned, status: nil, path: nil, origin: nil},
                %{reason: :rate_limited, status: 429, path: "/mcp", origin: nil}
-             ] = History.rejections()
+             ] = History.list(kind: :auth_failure)
 
       refute stored() =~ "s3cret"
     end
@@ -998,7 +999,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
         origin: origin
       })
 
-      assert [%{origin: ^origin = kept}] = History.rejections()
+      assert [%{origin: ^origin = kept}] = History.list(kind: :auth_failure)
       assert :binary.referenced_byte_size(kept) < 1_000
     end
   end
@@ -1233,7 +1234,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       send(recorder, :go)
       sync()
       # The first was given to the store that broke.
-      assert length(History.rejections()) == 99
+      assert length(History.list(kind: :auth_failure)) == 99
       assert length(History.list()) == 900
     end
 

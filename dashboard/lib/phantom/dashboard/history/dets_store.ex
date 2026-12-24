@@ -13,7 +13,7 @@ defmodule Phantom.Dashboard.History.DETSStore do
     * `:path` - the file. Required. Each node needs its own, including nodes on
       the same machine.
     * `:max_entries` - entries kept, in memory and in the file, and as many
-      elicitations, tasks and rejections. Past it, the oldest are dropped from both.
+      auth failures, elicitations and tasks. Past it, the oldest are dropped from both.
       Default `1_000`.
 
   Entries are recorded and read in memory, as with `Phantom.Dashboard.History.ETSStore`,
@@ -90,12 +90,6 @@ defmodule Phantom.Dashboard.History.DETSStore do
 
   @impl Phantom.Dashboard.History.Store
   defdelegate tasks(name), to: Table
-
-  @impl Phantom.Dashboard.History.Store
-  defdelegate record_rejection(name, rejection), to: Table
-
-  @impl Phantom.Dashboard.History.Store
-  defdelegate rejections(name), to: Table
 
   @impl GenServer
   def init(opts) do

@@ -25,12 +25,6 @@ defmodule Phantom.DashboardTest.BrokenStore do
   def tasks(_name), do: break()
 
   @impl true
-  def record_rejection(_name, _rejection), do: break()
-
-  @impl true
-  def rejections(_name), do: break()
-
-  @impl true
   def list(_name, _filters), do: break()
 
   @impl true

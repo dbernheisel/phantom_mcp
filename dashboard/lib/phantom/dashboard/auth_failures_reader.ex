@@ -44,15 +44,27 @@ defmodule Phantom.Dashboard.AuthFailuresReader do
 
   @doc false
   def on_node do
-    rejections = if History.auth_failures?(), do: History.rejections(), else: []
+    rejections =
+      if History.auth_failures?(), do: History.list(kind: :auth_failure), else: []
 
     %{
-      rejections: Enum.map(rejections, &%{&1 | origin: text(&1.origin), path: text(&1.path)}),
+      rejections: Enum.map(rejections, &shown/1),
       history: %{
         oldest_at: rejections |> Enum.map(& &1.at) |> Enum.min(fn -> nil end),
         full: length(rejections) >= History.max_entries(),
         recording_since: Capture.recording_since(Capture.rejected())
       }
+    }
+  end
+
+  # An application can record one with less.
+  defp shown(rejection) do
+    %{
+      at: rejection.at,
+      reason: rejection[:reason],
+      status: rejection[:status],
+      path: text(rejection[:path]),
+      origin: text(rejection[:origin])
     }
   end
 
