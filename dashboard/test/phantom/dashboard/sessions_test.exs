@@ -112,6 +112,15 @@ defmodule Phantom.Dashboard.SessionsTest do
       refute html =~ short
     end
 
+    test "show nothing of an ID that ends in bytes that aren't text, which no browser could be sent" do
+      "made by the client" |> Kernel.<>(<<0xFF>>) |> Sessions.start() |> record(1)
+      html = render(open())
+
+      assert String.valid?(html)
+      refute html =~ "client" <> <<0xFF>>
+      assert html =~ "<code>…</code>"
+    end
+
     test "are those that Phantom still knows, not every one that called" do
       ended = Sessions.start(Sessions.id(60, "00000001"))
       record(ended, 1)

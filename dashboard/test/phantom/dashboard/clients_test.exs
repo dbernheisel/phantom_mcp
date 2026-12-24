@@ -144,6 +144,15 @@ defmodule Phantom.Dashboard.ClientsTest do
       refute render(view) =~ String.duplicate("é", 101)
     end
 
+    test "are one row for every protocol version that Phantom doesn't have, as a request can name any" do
+      for n <- 1..3, do: record(protocol_version: "#{n}" <> String.duplicate("x", 100_000))
+      view = open()
+
+      assert rows(view) == ["claude-ai 0.1.0 – 0 3 0% 1 min ago"]
+      assert texts(view, "#clients-protocols li") == ["Not known 3"]
+      refute render(view) =~ "xxx"
+    end
+
     test "are shown 100 at a time, and every one can be reached" do
       for n <- 1..101, do: record(client_name: "client #{n}")
       view = open()

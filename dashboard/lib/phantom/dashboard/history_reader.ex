@@ -135,8 +135,17 @@ defmodule Phantom.Dashboard.HistoryReader do
 
       iex> Phantom.Dashboard.HistoryReader.end_of_id("short-id")
       ""
+
+  A client can choose its own, of any bytes, and a page can only show text:
+
+      iex> Phantom.Dashboard.HistoryReader.end_of_id("made by the client" <> <<0xFF>>)
+      ""
   """
-  def end_of_id(id) when byte_size(id) > 8, do: String.slice(id, -8, 8)
+  def end_of_id(id) when byte_size(id) > 8 do
+    ending = binary_part(id, byte_size(id), -8)
+    if String.printable?(ending), do: ending, else: ""
+  end
+
   def end_of_id(_short), do: ""
 
   @doc "The start of a text that a client can make as long as it wants."

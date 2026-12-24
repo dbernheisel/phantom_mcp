@@ -234,6 +234,9 @@ defmodule Phantom.Dashboard.SessionReader do
   end
 
   defp identify(name, version, protocol) do
+    # A request can name any version. Phantom agrees only on those it has.
+    protocol = if protocol in Request.supported_protocols(), do: protocol
+
     %{
       # In place of the whole name and version, which can be megabytes.
       id: :crypto.hash(:sha256, :erlang.term_to_binary({name, version, protocol})),
