@@ -105,6 +105,35 @@ defmodule Phantom.Dashboard.TraceTest do
     assert has_element?(view, "[role=alert]", "Name a process, or give its pid.")
   end
 
+  test "ignores a form that its page can't send" do
+    view = open()
+
+    for params <- [
+          %{"mode" => "bogus", "target" => "Enum"},
+          %{"mode" => ["calls"], "target" => "Enum"},
+          %{"mode" => "calls", "target" => %{"a" => "b"}}
+        ],
+        event <- ~w[change_target start_trace] do
+      form = element(view, "form.start")
+
+      if event == "start_trace",
+        do: render_submit(form, params),
+        else: render_change(form, params)
+
+      render_async(view, @timeout)
+      assert has_element?(view, "#trace-start")
+    end
+
+    view |> element("form.start") |> render_submit(%{"mode" => "bogus", "target" => "Enum"})
+    assert has_element?(view, "[role=alert]", "Pick what to trace.")
+  end
+
+  test "says nothing of a trace on a node that's gone" do
+    view = open("/runtime/trace?node=gone@127.0.0.1")
+    assert has_element?(view, "[role=alert]", "gone@127.0.0.1: not connected")
+    refute has_element?(view, "header .meta span", ~r/^\s*$/)
+  end
+
   test "starts on a click only, and never while another runs" do
     # As a trace that runs, so another one fails.
     Process.register(self(), Runtime.Trace)

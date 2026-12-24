@@ -52,7 +52,8 @@ defmodule Phantom.Dashboard.Tracing do
 
   defp put_form(socket, params) do
     form = socket.assigns.form
-    assign(socket, form: Map.merge(form, Map.take(params, Map.keys(form))))
+    sent = for {name, "" <> _ = value} <- params, is_map_key(form, name), do: {name, value}
+    assign(socket, form: Map.merge(form, Map.new(sent)))
   end
 
   ## Reading

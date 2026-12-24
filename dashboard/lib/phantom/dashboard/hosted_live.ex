@@ -90,8 +90,8 @@ defmodule Phantom.Dashboard.HostedLive do
 
   # As LiveDashboard names them. The router's own names keep clear of the host's.
   defp page_params(params) do
-    names = %{"runtime_dashboard_page" => "page", "runtime_dashboard_node" => "node"}
-    Map.new(params, fn {name, value} -> {Map.get(names, name, name), value} end)
+    {own, params} = Map.split(params, ["runtime_dashboard_page", "runtime_dashboard_node"])
+    Map.merge(params, Map.new(own, fn {"runtime_dashboard_" <> name, value} -> {name, value} end))
   end
 
   # PageBuilder adds the endpoint's own path itself.
@@ -114,15 +114,29 @@ defmodule Phantom.Dashboard.HostedLive do
   @impl true
   def handle_event("runtime_open_page", %{"page" => path}, socket) do
     dashboard = socket.assigns.runtime_dashboard
-    page = Enum.find(dashboard.pages, &(&1.path == path))
-    {:noreply, redirect(socket, to: page_path(dashboard.base_path, page, dashboard.node))}
+
+    case Enum.find(dashboard.pages, &(&1.path == path)) do
+      nil ->
+        {:noreply, socket}
+
+      page ->
+        {:noreply, redirect(socket, to: page_path(dashboard.base_path, page, dashboard.node))}
+    end
   end
 
   def handle_event("runtime_select_node", %{"node" => node}, socket) do
-    dashboard = socket.assigns.runtime_dashboard
-    page = Enum.find(dashboard.pages, &(&1.path == dashboard.current))
-    {:noreply, redirect(socket, to: page_path(dashboard.base_path, page, node))}
+    %{runtime_dashboard: dashboard, page: page} = socket.assigns
+    to = page_path(dashboard.base_path, %{hosted: page.route}, node)
+    {:noreply, redirect(socket, to: to)}
   end
+
+  # The page never mounted, so none of the rest is for it.
+  def handle_event(
+        _event,
+        _params,
+        %{assigns: %{runtime_dashboard: %{problem: "" <> _}}} = socket
+      ),
+      do: {:noreply, socket}
 
   def handle_event("runtime_refresh", _params, socket) do
     socket
@@ -139,6 +153,9 @@ defmodule Phantom.Dashboard.HostedLive do
     do: socket.assigns.page.module.handle_event(event, params, socket)
 
   @impl true
+  def handle_info(_message, %{assigns: %{runtime_dashboard: %{problem: "" <> _}}} = socket),
+    do: {:noreply, socket}
+
   def handle_info(message, socket),
     do: apply_page(socket, :handle_info, [message], &{:noreply, &1})
 
@@ -185,7 +202,7 @@ defmodule Phantom.Dashboard.HostedLive do
         </div>
         <div :if={!@runtime_dashboard.problem} class="hosted">
           <PageBuilder.live_modal
-            :if={@page.info}
+            :if={info_component(@page.info)}
             id="modal"
             title={@page.info}
             return_to={info_path(@socket, @page).(@page.node, [])}
@@ -219,4 +236,5 @@ defmodule Phantom.Dashboard.HostedLive do
   defp info_component("Socket<" <> _), do: Phoenix.LiveDashboard.SocketInfoComponent
   defp info_component("ETS<" <> _), do: Phoenix.LiveDashboard.EtsInfoComponent
   defp info_component("App<" <> _), do: Phoenix.LiveDashboard.AppInfoComponent
+  defp info_component(_other), do: nil
 end

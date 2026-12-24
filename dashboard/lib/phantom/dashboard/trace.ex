@@ -43,6 +43,8 @@ defmodule Phantom.Dashboard.Trace do
   defp prepare(%{"mode" => mode, "target" => process}) when mode in ["messages_to", "exits"],
     do: {:ok, :trace, %{"mode" => mode, "process" => process}}
 
+  defp prepare(_form), do: {:error, "Pick what to trace."}
+
   @impl true
   def render(assigns) do
     assigns = assign(assigns, :modes, @modes)
@@ -61,7 +63,9 @@ defmodule Phantom.Dashboard.Trace do
         verb="checked"
       >
         <:meta :let={status}>
-          <span>{Tracing.running(status, @selected)}</span>
+          <span :if={Tracing.running(status, @selected)}>
+            {Tracing.running(status, @selected)}
+          </span>
         </:meta>
         <Tracing.trace_form
           id={@id}

@@ -118,7 +118,7 @@ code {
   list-style: none;
 }
 
-.sidebar a,
+.sidebar li > a,
 .sidebar button {
   display: block;
   width: 100%;
@@ -137,7 +137,7 @@ code {
   color: var(--mute);
 }
 
-.sidebar :is(a, button):hover,
+.sidebar :is(li > a, button):hover,
 .sidebar a[aria-current] {
   background: var(--sel);
 }
@@ -169,6 +169,10 @@ code {
 
 .sidebar [popover] p {
   margin: 4px 0 0;
+}
+
+.sidebar [popover] a {
+  color: var(--accent);
 }
 
 .dashboard > main {
@@ -792,7 +796,7 @@ code {
 
   /* The picker opens the pages. An unavailable one keeps its button, to say why. */
   .sidebar h2,
-  .sidebar li:has(a) {
+  .sidebar li:has(> a) {
     display: none;
   }
 

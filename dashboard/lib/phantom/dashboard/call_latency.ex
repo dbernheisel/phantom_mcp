@@ -45,7 +45,9 @@ defmodule Phantom.Dashboard.CallLatency do
         verb="checked"
       >
         <:meta :let={status}>
-          <span>{Tracing.running(status, @selected)}</span>
+          <span :if={Tracing.running(status, @selected)}>
+            {Tracing.running(status, @selected)}
+          </span>
         </:meta>
         <Tracing.trace_form
           id={@id}
@@ -74,6 +76,10 @@ defmodule Phantom.Dashboard.CallLatency do
 
   defp section(result, section), do: Enum.filter(result.rows, &(&1.section == section))
 
+  # Nil when the process exited while it was measured.
+  defp waiting(nil), do: "–"
+  defp waiting(count), do: format_number(count)
+
   defp measured(assigns) do
     ~H"""
     <section>
@@ -92,7 +98,7 @@ defmodule Phantom.Dashboard.CallLatency do
         <dd>{format_number(@summary.handled)}</dd>
         <dt>Waiting now</dt>
         <dd class={queue_level(@summary.message_queue_len || 0)}>
-          {format_number(@summary.message_queue_len || 0)}
+          {waiting(@summary.message_queue_len)}
         </dd>
       </dl>
       <p :if={@messages == []}>It handled no messages that arrived in that time.</p>

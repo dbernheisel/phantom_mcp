@@ -6,6 +6,7 @@ defmodule Phantom.Dashboard.HostedTest do
   import Phoenix.LiveViewTest
   import Plug.Conn
 
+  alias Phantom.Dashboard.Assets
   alias Phantom.Dashboard.HostedAssets
   alias Phantom.DashboardTest.Peer
   alias Phoenix.LiveDashboard
@@ -66,6 +67,15 @@ defmodule Phantom.Dashboard.HostedTest do
              )
 
       refute has_element?(view, "nav [href*=skipped]")
+    end
+
+    # On a narrow screen only the pages that can't be shown are listed below the
+    # picker. The link in one's popover doesn't make it a page that can.
+    test "keeps such a page on a narrow screen when it links to more about it" do
+      css = build_conn() |> get(Assets.css_path("/hosting")) |> response(200)
+      assert css =~ ".sidebar li:has(> a) {"
+      refute css =~ "li:has(a)"
+      assert open("/hosting") |> has_element?("nav li > [popover] a", "More about it")
     end
 
     test "opens pages of both kinds from the narrow screen's picker" do
@@ -149,6 +159,36 @@ defmodule Phantom.Dashboard.HostedTest do
       view = open("/hosting/pages/off")
       assert has_element?(view, "[role=alert]", "can't be shown")
       refute has_element?(view, "#plain")
+    end
+
+    test "leaves out what it can't show, but not the pickers, when it skips itself" do
+      view = open("/hosting/pages/skipped")
+      assert has_element?(view, "[role=alert]", "can't be shown")
+
+      # Nothing reaches a page that never mounted.
+      for {event, params} <- [
+            {"runtime_refresh", %{}},
+            {"show_info", %{"info" => "PID<0.1.0>"}},
+            {"its_own", %{}}
+          ],
+          do: render_hook(view, event, params)
+
+      send(view.pid, :a_message)
+      assert has_element?(view, "[role=alert]", "can't be shown")
+
+      view |> element("#hosted-nodes") |> render_change(%{"node" => to_string(node())})
+      assert_redirect(view, "/hosting/pages/skipped")
+    end
+
+    test "ignores details of something it doesn't know, and a page there isn't" do
+      view = open("/hosting/pages/sample?info=bogus")
+      assert has_element?(view, "#session")
+      refute has_element?(view, "#modal")
+
+      for path <- ["/hosting", "/hosting/pages/sample"], page <- ["pages/nope", "nope"] do
+        view = open(path)
+        assert render_hook(view, "runtime_open_page", %{"page" => page}) =~ "Runtime Dashboard"
+      end
     end
 
     test "is a 404 when the router doesn't list it" do

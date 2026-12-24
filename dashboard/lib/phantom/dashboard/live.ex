@@ -79,14 +79,15 @@ defmodule Phantom.Dashboard.Live do
   end
 
   @impl true
-  def handle_event("runtime_open_page", %{"page" => "pages/" <> _ = path}, socket) do
-    page = Enum.find(socket.assigns.pages, &(&1.path == path))
-    to = page_path(socket.assigns.base_path, page, socket.assigns.node)
-    {:noreply, redirect(socket, to: to)}
-  end
+  def handle_event("runtime_open_page", %{"page" => path}, socket) do
+    %{pages: pages, base_path: base_path, node: node} = socket.assigns
 
-  def handle_event("runtime_open_page", %{"page" => path}, socket),
-    do: {:noreply, open(socket, find_page(path), socket.assigns.node)}
+    case Enum.find(pages, &(&1.path == path)) do
+      nil -> {:noreply, socket}
+      %{hosted: _} = page -> {:noreply, redirect(socket, to: page_path(base_path, page, node))}
+      page -> {:noreply, open(socket, page, node)}
+    end
+  end
 
   def handle_event("select_node", %{"node" => node}, socket),
     do: {:noreply, open(socket, socket.assigns.page, node, socket.assigns.process)}

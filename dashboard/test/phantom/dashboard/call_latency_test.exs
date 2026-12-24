@@ -90,6 +90,12 @@ defmodule Phantom.Dashboard.CallLatencyTest do
     assert has_element?(view, "[role=alert]", "Name a GenServer, or give its pid.")
   end
 
+  test "says nothing of a trace on a node that's gone" do
+    view = open("/runtime/call-latency?node=gone@127.0.0.1")
+    assert has_element?(view, "[role=alert]", "gone@127.0.0.1: not connected")
+    refute has_element?(view, "header .meta span", ~r/^\s*$/)
+  end
+
   test "starts only when asked to" do
     # As a trace that runs, so another one fails.
     Process.register(self(), Runtime.Trace)
