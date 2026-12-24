@@ -125,6 +125,17 @@ defmodule Phantom.A2A.PushTest do
 
   def handle_push_stop(_event, _measurements, meta, test), do: send(test, {:telemetry, meta})
 
+  def handle_push_to(_event, _measurements, %{url: url} = meta, {test, url}),
+    do: send(test, {:telemetry, meta})
+
+  def handle_push_to(_event, _measurements, _another, _test_and_url), do: :ok
+
+  defp attach(event, url) do
+    id = {__MODULE__, make_ref()}
+    :telemetry.attach(id, event, &__MODULE__.handle_push_to/4, {self(), url})
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
   defp eventually(fun, tries \\ 50) do
     cond do
       fun.() ->
@@ -407,12 +418,17 @@ defmodule Phantom.A2A.PushTest do
         task_id: "t1"
       }
 
+      attach([:phantom, :a2a, :push, :stop], config.url)
       assert :ok = Push.deliver_async(config, Phantom.A2A.Task.status(:working), ref)
 
       assert_receive {:attempt, 1}, 2_000
       assert_receive {:attempt, 2}, 2_000
       assert_receive {:attempt, 3}, 2_000
       refute_receive {:attempt, 4}, 50
+
+      assert_receive {:telemetry, %{attempt: 1, retries_left: 3, result: {:error, _}}}
+      assert_receive {:telemetry, %{attempt: 2, retries_left: 2, result: {:error, _}}}
+      assert_receive {:telemetry, %{attempt: 3, retries_left: 0, result: :ok}}
     end
 
     test "waits for a retry without blocking, and can be stopped meanwhile" do
@@ -475,11 +491,16 @@ defmodule Phantom.A2A.PushTest do
         task_id: "t1"
       }
 
+      attach([:phantom, :a2a, :push, :stop], config.url)
+
       ExUnit.CaptureLog.capture_log(fn ->
         assert :ok = Push.deliver_async(config, Phantom.A2A.Task.status(:working), ref)
         assert_receive :attempt, 2_000
         refute_receive :attempt, 100
       end)
+
+      assert_receive {:telemetry,
+                      %{attempt: 1, retries_left: 0, result: {:error, {:status, 400}}}}
     end
 
     test "reaches a webhook that only has an IPv6 address" do
@@ -612,6 +633,8 @@ defmodule Phantom.A2A.PushTest do
         task_id: "full"
       }
 
+      attach([:phantom, :a2a, :push, :dropped], config.url)
+
       ExUnit.CaptureLog.capture_log(fn ->
         for _ <- 1..150,
             do: assert(:ok = Push.deliver_async(config, Phantom.A2A.Task.status(:working), ref))
@@ -619,6 +642,18 @@ defmodule Phantom.A2A.PushTest do
 
       assert [delivery] = deliveries()
       assert :queue.len(:sys.get_state(delivery).queue) == 100
+
+      for _dropped <- 1..50 do
+        assert_received {:telemetry,
+                         %{
+                           config_id: "c1",
+                           task_id: "full",
+                           event: %Phantom.A2A.StatusUpdate{},
+                           reason: :queue_full
+                         }}
+      end
+
+      refute_received {:telemetry, _meta}
       :ok = DynamicSupervisor.terminate_child(Phantom.A2A.PushSupervisor, delivery)
     end
 

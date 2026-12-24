@@ -19,7 +19,7 @@ defmodule Phantom.A2A.Push.Delivery do
     end
   end
 
-  defp start(key, {config, _event} = item, opts, backoff) do
+  defp start(key, {config, event} = item, opts, backoff) do
     case DynamicSupervisor.start_child(@supervisor, {__MODULE__, {key, item, opts, backoff}}) do
       {:ok, _pid} ->
         :ok
@@ -29,6 +29,7 @@ defmodule Phantom.A2A.Push.Delivery do
 
       {:error, reason} ->
         Logger.warning("A2A push to #{redact(config.url)} dropped: #{inspect(reason)}")
+        Push.dropped(config, event, :not_started)
     end
   end
 
@@ -56,9 +57,10 @@ defmodule Phantom.A2A.Push.Delivery do
   def init(state), do: {:ok, state, {:continue, :deliver}}
 
   @impl GenServer
-  def handle_call({:push, {config, _event} = item}, _from, state) do
+  def handle_call({:push, {config, event} = item}, _from, state) do
     if :queue.len(state.queue) >= @max_queue do
       Logger.warning("A2A push to #{redact(config.url)} dropped: #{@max_queue} events waiting")
+      Push.dropped(config, event, :queue_full)
       {:reply, :ok, state}
     else
       {:reply, :ok, %{state | queue: :queue.in(item, state.queue)}}
@@ -69,11 +71,17 @@ defmodule Phantom.A2A.Push.Delivery do
   def handle_continue(:deliver, state) do
     case :queue.peek(state.queue) do
       {:value, {config, event}} ->
+        retries_left = length(state.backoff)
+        attempt = length(state.retry_backoff) - retries_left + 1
+
+        opts =
+          [attempt: attempt, retries_left: retries_left, retryable?: &retryable?/1] ++ state.opts
+
         task =
           Task.Supervisor.async_nolink(Phantom.A2A.PushTasks, Push, :deliver, [
             config,
             event,
-            state.opts
+            opts
           ])
 
         {:noreply, %{state | attempt: {:task, task.ref}}}

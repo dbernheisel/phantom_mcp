@@ -12,6 +12,8 @@ defmodule Phantom.Dashboard.HistoryReader do
   # A client can send any text.
   @max_text_bytes 200
 
+  @needed_for %{50 => 1, 95 => 20, 99 => 100}
+
   @failures [:jsonrpc_error, :tool_error, :exception]
 
   @doc "The outcomes of a call that failed."
@@ -57,16 +59,20 @@ defmodule Phantom.Dashboard.HistoryReader do
 
   @doc "The calls in this node's history, newest first, and how far back it goes."
   def on_node do
+    {entries, history} = entries()
+    %{calls: Enum.filter(entries, &(&1.method in Capture.calls())), history: history}
+  end
+
+  @doc "Every entry in this node's history, newest first, and how far back it goes."
+  def entries do
     entries = Enum.sort_by(History.list(), & &1.at, :desc)
 
-    %{
-      calls: Enum.filter(entries, &(&1.method in Capture.calls())),
-      history: %{
-        oldest_at: oldest_at(entries),
-        full: length(entries) >= History.max_entries(),
-        recording_since: Capture.recording_since()
-      }
-    }
+    {entries,
+     %{
+       oldest_at: oldest_at(entries),
+       full: length(entries) >= History.max_entries(),
+       recording_since: Capture.recording_since()
+     }}
   end
 
   defp oldest_at([]), do: nil
@@ -111,6 +117,18 @@ defmodule Phantom.Dashboard.HistoryReader do
     if answered > 0, do: failed / answered
   end
 
+  @doc """
+  A percentile of sorted durations. With too few to have one, a slow call would read as a
+  trend, so it's nil.
+
+      iex> for percent <- [50, 95, 99], do: Phantom.Dashboard.HistoryReader.percentile(Enum.to_list(1..20), percent)
+      [10, 19, nil]
+  """
+  def percentile(sorted, percent) do
+    calls = length(sorted)
+    if calls >= @needed_for[percent], do: Enum.at(sorted, ceil(calls * percent / 100) - 1)
+  end
+
   @doc "A client's name and version, as it gave them, or nil without a name."
   def client(name, version),
     do: if(name = given(name), do: cut(String.trim("#{name} #{version}")))
@@ -151,6 +169,18 @@ defmodule Phantom.Dashboard.HistoryReader do
   end
 
   def end_of_id(_short), do: ""
+
+  @doc """
+  The first 8 characters of a task's ID. Whoever has a whole one can use it.
+
+      iex> Phantom.Dashboard.HistoryReader.start_of_id("7f20c1d0-5a10-7000-8000-0000a90c11e2")
+      "7f20c1d0"
+
+      iex> Phantom.Dashboard.HistoryReader.start_of_id("short-id")
+      ""
+  """
+  def start_of_id(id) when byte_size(id) > 8, do: :binary.copy(String.byte_slice(id, 0, 8))
+  def start_of_id(_short), do: ""
 
   @doc "The start of a text that a client can make as long as it wants."
   def cut(text, max_bytes \\ @max_text_bytes)

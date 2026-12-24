@@ -124,7 +124,7 @@ defmodule Phantom.Dashboard.Tasks do
   defp tasks(%{history: %{tasks: []}} = assigns) do
     ~H"""
     <p>
-      No tasks yet{where(@history)}. A tool starts one by answering with <code>Phantom.Tasks</code>.
+      No tasks yet{on_nodes_read(@history)}. A tool starts one by answering with <code>Phantom.Tasks</code>.
     </p>
     """
   end
@@ -180,7 +180,7 @@ defmodule Phantom.Dashboard.Tasks do
         </tbody>
       </table>
     </div>
-    <.more id={@id} list="tasks" shown={length(@rows)} total={@total} myself={@myself} />
+    <.show_more id={@id} list="tasks" shown={length(@rows)} total={@total} myself={@myself} />
     <p class="fine">
       Your application stores its tasks, and Phantom doesn't, so a state is the one Phantom last sent to a client.
       <span :if={@history.picked != "all" and @others?}>Another node may have sent a newer one.</span>
@@ -228,7 +228,7 @@ defmodule Phantom.Dashboard.Tasks do
         </tbody>
       </table>
     </div>
-    <.more id={@id} list="waiting" shown={length(@rows)} total={@total} myself={@myself} />
+    <.show_more id={@id} list="waiting" shown={length(@rows)} total={@total} myself={@myself} />
     """
   end
 
@@ -260,7 +260,7 @@ defmodule Phantom.Dashboard.Tasks do
         </tbody>
       </table>
     </div>
-    <.more id={@id} list="ended" shown={length(@rows)} total={@total} myself={@myself} />
+    <.show_more id={@id} list="ended" shown={length(@rows)} total={@total} myself={@myself} />
     """
   end
 
@@ -310,10 +310,6 @@ defmodule Phantom.Dashboard.Tasks do
 
   ## In words
 
-  defp where(%{errors: [_ | _]}), do: " on the nodes that answered"
-  defp where(%{picked: "all"}), do: nil
-  defp where(%{picked: node}), do: " on #{node}"
-
   defp none_waiting(%{errors: [_ | _]}),
     do: "The nodes that answered have no question waiting on a client."
 
@@ -322,19 +318,4 @@ defmodule Phantom.Dashboard.Tasks do
 
   defp code(%{text: nil} = assigns), do: ~H"<.value text={nil} />"
   defp code(assigns), do: ~H"<code>{@text}</code>"
-
-  defp more(assigns) do
-    ~H"""
-    <p :if={@shown < @total} id={"#{@id}-more-#{@list}"} class="fine">
-      Showing {format_number(@shown)} of {format_number(@total)}.
-      <button
-        type="button"
-        class="link"
-        phx-click="show_more"
-        phx-value-list={@list}
-        phx-target={@myself}
-      >Show more</button>
-    </p>
-    """
-  end
 end

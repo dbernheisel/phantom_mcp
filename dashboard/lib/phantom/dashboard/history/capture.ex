@@ -9,6 +9,7 @@ defmodule Phantom.Dashboard.History.Capture do
   # `Phantom.Dashboard.History.Recorder` calls the store. `:telemetry` detaches a
   # handler that raises, so it never does.
 
+  alias Phantom.A2A
   alias Phantom.Dashboard.History
   alias Phantom.Dashboard.History.Recorder
   alias Phantom.Request
@@ -23,7 +24,8 @@ defmodule Phantom.Dashboard.History.Capture do
     [:phantom, :a2a, :dispatch, :stop],
     [:phantom, :a2a, :dispatch, :exception],
     [:phantom, :a2a, :push, :stop],
-    [:phantom, :a2a, :push, :exception]
+    [:phantom, :a2a, :push, :exception],
+    [:phantom, :a2a, :push, :dropped]
   ]
 
   @calls ["tools/call", "prompts/get", "resources/read"]
@@ -118,24 +120,53 @@ defmodule Phantom.Dashboard.History.Capture do
 
   # Nothing in an A2A message can be marked as sensitive, so none of it is stored.
   defp capture([:phantom, :a2a, :dispatch, _last], %{duration: duration}, meta) do
-    %{at: now(), method: meta.method, name: meta.agent_id, duration_us: microseconds(duration)}
+    %{
+      at: now(),
+      method: meta.method,
+      name: meta.agent_id,
+      agent_id: meta.agent_id,
+      duration_us: microseconds(duration)
+    }
     |> Map.merge(a2a_outcome(meta))
     |> record()
   end
 
-  # A webhook's URL can hold a token.
+  defp capture([:phantom, :a2a, :push, :dropped], _measurements, meta) do
+    meta
+    |> push()
+    |> Map.merge(%{outcome: :dropped, error_class: Atom.to_string(meta.reason)})
+    |> record()
+  end
+
   defp capture([:phantom, :a2a, :push, _last], %{duration: duration}, meta) do
+    meta
+    |> push()
+    |> Map.merge(%{
+      duration_us: microseconds(duration),
+      attempt: meta.attempt,
+      retries_left: meta.retries_left
+    })
+    |> Map.merge(push_outcome(meta))
+    |> record()
+  end
+
+  # A webhook's URL can hold a token, and an update what its agent answered.
+  defp push(meta) do
     %{
       at: now(),
       method: "a2a/push",
       name: URI.parse(meta.url).host,
-      duration_us: microseconds(duration),
       task_id: meta.task_id,
-      config_id: meta.config_id
+      config_id: meta.config_id,
+      update: kind_of_update(meta.event)
     }
-    |> Map.merge(push_outcome(meta))
-    |> record()
   end
+
+  defp kind_of_update(%A2A.StatusUpdate{}), do: :status
+  defp kind_of_update(%A2A.ArtifactUpdate{}), do: :artifact
+  defp kind_of_update(%A2A.Task{}), do: :task
+  defp kind_of_update(%A2A.Message{}), do: :message
+  defp kind_of_update(_another), do: nil
 
   defp call(meta, duration) do
     params = params(meta)

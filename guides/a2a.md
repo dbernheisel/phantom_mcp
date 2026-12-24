@@ -415,13 +415,20 @@ defmodule MyApp.Workers.Push do
   use Oban.Worker, queue: :a2a_push, max_attempts: 10
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"config_id" => id, "event" => event}}) do
+  def perform(%Oban.Job{args: %{"config_id" => id, "event" => event}} = job) do
     config = MyApp.PushConfigs.get!(id)
     event = event |> Base.decode64!() |> :erlang.binary_to_term([:safe])
-    Phantom.A2A.Push.deliver(config, event)
+
+    Phantom.A2A.Push.deliver(config, event,
+      attempt: job.attempt,
+      retries_left: job.max_attempts - job.attempt
+    )
   end
 end
 ```
+
+`:attempt` and `:retries_left` are for telemetry only, such as for the
+[Runtime Dashboard](runtime_dashboard.md#a2a).
 
 Set `a2a: [allow_private_push_urls: true]` on the router to allow `http` and
 private addresses, such as in development.
@@ -525,8 +532,9 @@ test agent; see `test/acts/README.md` in the repository.
 
 ## Telemetry
 
-Each request is a `[:phantom, :a2a, :dispatch]` span, and each push
-delivery a `[:phantom, :a2a, :push]` span. The dispatch metadata carries the
+Each request is a `[:phantom, :a2a, :dispatch]` span, and each attempt to deliver
+a push a `[:phantom, :a2a, :push]` span, which says how many retries are left. A
+push that's dropped emits `[:phantom, :a2a, :push, :dropped]`. The dispatch metadata carries the
 W3C trace context the client sent in its `traceparent`, `tracestate`, and
 `baggage` headers, for your tracer. See `Phantom.A2A.Plug` and
 `Phantom.A2A.Push` for the metadata.

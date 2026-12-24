@@ -464,6 +464,33 @@ defmodule Phantom.Dashboard.Components do
     """
   end
 
+  @doc "After `No calls yet`, on which nodes that is, unless it's all of them."
+  def on_nodes_read(%{errors: [_ | _]}), do: " on the nodes that answered"
+  def on_nodes_read(%{picked: "all"}), do: nil
+  def on_nodes_read(%{picked: node}), do: " on #{node}"
+
+  @doc "How many rows of a `list` are shown, with a button that sends `show_more` with it."
+  attr :id, :string, required: true, doc: "the page's own id"
+  attr :list, :string, required: true
+  attr :shown, :integer, required: true
+  attr :total, :integer, required: true
+  attr :myself, :any, required: true
+
+  def show_more(assigns) do
+    ~H"""
+    <p :if={@shown < @total} id={"#{@id}-more-#{@list}"} class="fine">
+      Showing {format_number(@shown)} of {format_number(@total)}.
+      <button
+        type="button"
+        class="link"
+        phx-click="show_more"
+        phx-value-list={@list}
+        phx-target={@myself}
+      >Show more</button>
+    </p>
+    """
+  end
+
   @doc "A cell's text, or a dash without one."
   attr :text, :any, required: true
   def value(%{text: nil} = assigns), do: ~H|<span class="mute">–</span>|

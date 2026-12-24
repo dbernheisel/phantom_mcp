@@ -27,6 +27,9 @@
 - New: the Tasks page, with the tasks that tools started, by the state a client was last
   told, which ones are stuck, and the questions waiting on a client or no longer waiting,
   with how each ended.
+- New: the A2A page, with what other agents ask of yours, how often each method fails and
+  how long it takes, the updates pushed to each webhook that were delivered, given up on
+  or dropped, and the latest pushes that failed.
 - New: `Phantom.Dashboard.History.tasks/0` and `record_task/1`. The history has one record
   for each task, updated each time Phantom sends its state, also when a client polls it.
   A `Phantom.Dashboard.History.Store` implements `update_task/3` and `tasks/1` for it.

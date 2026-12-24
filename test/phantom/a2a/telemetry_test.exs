@@ -28,7 +28,8 @@ defmodule Phantom.A2A.TelemetryTest do
         [:phantom, :a2a, :dispatch, :stop],
         [:phantom, :a2a, :dispatch, :exception],
         [:phantom, :a2a, :push, :start],
-        [:phantom, :a2a, :push, :stop]
+        [:phantom, :a2a, :push, :stop],
+        [:phantom, :a2a, :push, :exception]
       ],
       &__MODULE__.handle_event/4,
       self()
@@ -101,6 +102,44 @@ defmodule Phantom.A2A.TelemetryTest do
     assert_received {:telemetry, [:phantom, :a2a, :push, :start], _,
                      %{task_id: "t1", config_id: "c1"}}
 
-    assert_received {:telemetry, [:phantom, :a2a, :push, :stop], _, %{result: {:error, _}}}
+    assert_received {:telemetry, [:phantom, :a2a, :push, :stop], _,
+                     %{result: {:error, _}, attempt: nil, retries_left: nil}}
+  end
+
+  describe "a push says which attempt it is, and how many are left" do
+    @config %Phantom.A2A.PushConfig{id: "c1", task_id: "t1", url: "http://127.0.0.1:1/hook"}
+
+    test "when it can be tried again" do
+      assert {:error, _reason} =
+               Phantom.A2A.Push.deliver(@config, Phantom.A2A.Task.status(:completed),
+                 allow_private_networks: true,
+                 attempt: 2,
+                 retries_left: 3
+               )
+
+      for event <- [:start, :stop] do
+        assert_received {:telemetry, [:phantom, :a2a, :push, ^event], _,
+                         %{attempt: 2, retries_left: 3}}
+      end
+    end
+
+    test "when the application decides what to retry, also after a failure Phantom doesn't" do
+      assert {:error, "must use https"} =
+               Phantom.A2A.Push.deliver(@config, Phantom.A2A.Task.status(:completed),
+                 attempt: 1,
+                 retries_left: 3
+               )
+
+      assert_received {:telemetry, [:phantom, :a2a, :push, :stop], _, %{retries_left: 3}}
+    end
+
+    test "when it raises" do
+      assert_raise FunctionClauseError, fn ->
+        Phantom.A2A.Push.deliver(@config, :not_an_event, attempt: 1, retries_left: 3)
+      end
+
+      assert_received {:telemetry, [:phantom, :a2a, :push, :exception], _,
+                       %{attempt: 1, retries_left: 3}}
+    end
   end
 end
