@@ -37,7 +37,47 @@ defmodule Phantom.Dashboard.Oban do
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
   defp read(socket), do: Page.read(socket, :queues, &read_queues/2, %{"show" => "queues"})
+
+  # The runtime lists all nodes' queues node by node, and its caps would leave
+  # out a later node's longest. So each node is read apart, and `max_rows` is
+  # for all of them together again.
+  defp read_queues(%{"nodes" => ["all"]} = args, opts) do
+    opts = Keyword.put_new(opts, :max_rows, 100)
+
+    results =
+      for {_node, result} <- Page.read_each(Page.every_node("all"), &Runtime.oban/2, args, opts) do
+        {:ok, result} = Page.without_count_note({:ok, result})
+        result
+      end
+
+    cut = results |> Enum.map(&longest_cut/1) |> Enum.max()
+
+    rows =
+      results
+      |> Enum.flat_map(& &1.rows)
+      |> Enum.filter(&(available(&1) >= cut))
+      |> Enum.sort_by(&{-available(&1), &1.queue, &1.node})
+      |> Enum.take(opts[:max_rows])
+
+    {:ok,
+     %{
+       rows: rows,
+       total: Enum.sum_by(results, & &1.total),
+       notes: results |> Enum.flat_map(& &1.notes) |> Enum.uniq(),
+       errors: Enum.flat_map(results, & &1.errors)
+     }}
+  end
+
   defp read_queues(args, opts), do: args |> Runtime.oban(opts) |> Page.without_count_note()
+
+  # The most jobs that a queue the caps left out can have: as many as the last
+  # one listed. Another node's shorter queues don't belong above it.
+  defp longest_cut(%{rows: [_ | _] = rows, total: total}) when length(rows) < total,
+    do: rows |> List.last() |> available()
+
+  defp longest_cut(_result), do: 0
+
+  defp available(queue), do: queue.available || 0
 
   @impl true
   def render(assigns) do

@@ -1,21 +1,45 @@
 defmodule Phantom.Dashboard.ObanTest do
-  # Not async: one test unloads Oban.
+  # Not async: one test unloads Oban, and one starts a node, which every node
+  # picker lists.
   use ExUnit.Case, async: false
 
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
 
+  import Phantom.DashboardTest.ObanNode, only: [insert_jobs: 3]
+
   alias Phantom.DashboardTest.Library
   alias Phantom.DashboardTest.ObanMigration
+  alias Phantom.DashboardTest.ObanNode
   alias Phantom.DashboardTest.ObanRepo
+  alias Phantom.DashboardTest.PageLive
+  alias Phantom.DashboardTest.Peer
 
   @endpoint Phantom.DashboardTest.Endpoint
   @timeout to_timeout(second: 5)
+  # Bytes. A row has about 200.
+  @two_rows 500
 
   defp open(path \\ "/runtime/oban") do
     {:ok, view, _html} = live(build_conn(), path)
     render_async(view, @timeout)
     view
+  end
+
+  defp open_all(runtime_opts) do
+    session = %{"page" => Phantom.Dashboard.Oban, "runtime_opts" => runtime_opts}
+    {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: session)
+    view |> element("form[phx-change=select_node]") |> render_change(%{"node" => "all"})
+    render_async(view, @timeout)
+    view
+  end
+
+  defp queues(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("tbody td:first-child")
+    |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
   end
 
   defp start_oban(%{tmp_dir: tmp_dir}) do
@@ -33,12 +57,6 @@ defmodule Phantom.Dashboard.ObanTest do
     )
 
     :ok
-  end
-
-  defp insert_jobs(queue, state, count) do
-    for _job <- 1..count do
-      ObanRepo.insert!(%Oban.Job{worker: "MyApp.Worker", queue: queue, state: state, args: %{}})
-    end
   end
 
   describe "with an Oban instance" do
@@ -62,6 +80,29 @@ defmodule Phantom.Dashboard.ObanTest do
       refute has_element?(open(), "th", "Node")
       view = open("/runtime/oban?node=all")
       assert has_element?(view, "tbody tr", ~r/mailers\s+#{node()}\s+0/)
+    end
+
+    test "lists the longest queues of all nodes first, and never cuts one for a shorter",
+         %{tmp_dir: tmp_dir} do
+      for {queue, count} <- [{"a", 9}, {"b", 6}, {"c", 5}],
+          do: insert_jobs(queue, "available", count)
+
+      {peer, other} = Peer.start(:dashboard_oban)
+      on_exit(fn -> Peer.stop(peer, other) end)
+      ObanNode.start(other, Path.join(tmp_dir, "other.db"), [{"x", 20}, {"y", 3}, {"z", 1}])
+
+      view = open("/runtime/oban?node=all")
+      assert has_element?(view, "header .meta", "7 queues, most available jobs first")
+      assert queues(view) == ~w[x a b c y z mailers]
+
+      view = open_all(max_rows: 3)
+      assert has_element?(view, "header .meta", "Top 3 of 7, most available jobs first")
+      assert queues(view) == ~w[x a b]
+
+      # Room for two of each node's. It leaves out c, so y, which is shorter, too.
+      view = open_all(max_bytes: @two_rows)
+      assert has_element?(view, "header .meta", "Top 3 of 7, most available jobs first")
+      assert queues(view) == ~w[x a b]
     end
 
     test "doesn't show jobs it couldn't count as none" do

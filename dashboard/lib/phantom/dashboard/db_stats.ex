@@ -29,9 +29,9 @@ defmodule Phantom.Dashboard.DBStats do
   alias Phantom.Tools.Runtime
 
   @libraries [
-    {EctoPSQLExtras, "PostgreSQL via ecto_psql_extras"},
-    {EctoMySQLExtras, "MySQL via ecto_mysql_extras"},
-    {EctoSQLite3Extras, "SQLite via ecto_sqlite3_extras"}
+    {EctoPSQLExtras, Ecto.Adapters.Postgres, "PostgreSQL via ecto_psql_extras"},
+    {EctoMySQLExtras, Ecto.Adapters.MyXQL, "MySQL via ecto_mysql_extras"},
+    {EctoSQLite3Extras, Ecto.Adapters.SQLite3, "SQLite via ecto_sqlite3_extras"}
   ]
 
   # The queries that a library lists only for a database with the extension they
@@ -85,16 +85,16 @@ defmodule Phantom.Dashboard.DBStats do
     do: Page.read(socket, :stats, &Runtime.db_stats/2, %{"show" => socket.assigns.query}, keep)
 
   defp loaded,
-    do: for({library, _source} = loaded <- @libraries, Code.ensure_loaded?(library), do: loaded)
+    do: for({library, _, _} <- @libraries, Code.ensure_loaded?(library), do: library)
 
-  # Each query's name, with the modules that say what its columns are: one for
-  # each library that has it.
+  # Each query's name, with the module that says what its columns are for each
+  # library that has it.
   defp queries do
-    for {library, _source} <- loaded(),
+    for library <- loaded(),
         {name, module} <- offered(library),
         name not in @not_offered,
         reduce: %{},
-        do: (queries -> Map.update(queries, to_string(name), [module], &[module | &1]))
+        do: (queries -> put_in(queries, [Access.key(to_string(name), %{}), library], module))
   end
 
   defp offered(library),
@@ -115,7 +115,7 @@ defmodule Phantom.Dashboard.DBStats do
         result={@stats}
       >
         <:meta :let={stats}>
-          <span :if={stats.rows != []}>{sources()}</span>
+          <span :if={sources(stats.rows) != ""}>{sources(stats.rows)}</span>
         </:meta>
         <:controls>
           <form :if={@names != []} id={"#{@id}-query"} phx-change="select_query" phx-target={@myself}>
@@ -171,14 +171,32 @@ defmodule Phantom.Dashboard.DBStats do
     """
   end
 
-  defp sources, do: Enum.map_join(loaded(), ", ", fn {_library, source} -> source end)
+  defp sources(rows),
+    do: Enum.map_join(libraries(rows), ", ", fn {_library, _adapter, source} -> source end)
+
+  # The libraries that the rows come from. The runtime goes by the adapter of
+  # the repo too. Without one that only another node has.
+  defp libraries(rows) do
+    adapters =
+      for repo <- rows |> Enum.map(& &1.repo) |> Enum.uniq(),
+          module = Module.concat([repo]),
+          Code.ensure_loaded?(module),
+          function_exported?(module, :__adapter__, 0),
+          do: module.__adapter__()
+
+    Enum.filter(@libraries, fn {_library, adapter, _source} -> adapter in adapters end)
+  end
 
   # The columns the rows have, which leave out those with SQL, in the library's
   # order and with its type for each. The rows' other keys aren't the
-  # database's, and are atoms.
+  # database's, and are atoms. When the rows' library isn't known, any loaded
+  # here that has the query says.
   defp columns(rows, modules) do
+    modules = modules || %{}
+    known = for {library, _adapter, _source} <- libraries(rows), do: library
+
     types =
-      for module <- List.wrap(modules),
+      for module <- Map.values(if known == [], do: modules, else: Map.take(modules, known)),
           Code.ensure_loaded?(module),
           %{name: name, type: type} <- module.info().columns,
           do: {to_string(name), type}

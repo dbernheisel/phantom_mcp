@@ -1,5 +1,6 @@
 defmodule Phantom.Dashboard.DBStatsTest do
-  # Not async: one repo has a registered name, and one test unloads the library.
+  # Not async: one repo has a registered name, one test unloads the libraries,
+  # and one starts a node, which every node picker lists.
   use ExUnit.Case, async: false
 
   import Phoenix.ConnTest
@@ -7,7 +8,9 @@ defmodule Phantom.Dashboard.DBStatsTest do
 
   alias Phantom.Dashboard.DBStats
   alias Phantom.DashboardTest.Library
+  alias Phantom.DashboardTest.ObanRepo
   alias Phantom.DashboardTest.PageLive
+  alias Phantom.DashboardTest.Peer
   alias Phantom.DashboardTest.PostgresRepo
 
   @endpoint Phantom.DashboardTest.Endpoint
@@ -15,7 +18,11 @@ defmodule Phantom.Dashboard.DBStatsTest do
   @hidden "SQL text is hidden unless the host enables it."
 
   defp open(runtime_opts \\ []) do
-    session = %{"page" => DBStats, "runtime_opts" => [repo: PostgresRepo] ++ runtime_opts}
+    session = %{
+      "page" => DBStats,
+      "runtime_opts" => Keyword.merge([repo: PostgresRepo], runtime_opts)
+    }
+
     {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: session)
     render_async(view, @timeout)
     view
@@ -58,6 +65,53 @@ defmodule Phantom.Dashboard.DBStatsTest do
     assert texts(view, "th") == ["Name", "Ratio"]
     assert texts(view, "td") == ["index hit rate", "0.9877", "table hit rate", ""]
     assert has_element?(view, "td.num", "0.9877")
+  end
+
+  @tag :tmp_dir
+  test "names only the database that the rows come from", %{tmp_dir: tmp_dir} do
+    start_repo(~w[name ratio], [["index hit rate", 0.99]])
+    view = open()
+    assert has_element?(view, "header .meta", "PostgreSQL via ecto_psql_extras")
+    refute has_element?(view, "header .meta", "SQLite")
+
+    start_supervised!(
+      {ObanRepo, database: Path.join(tmp_dir, "stats.db"), pool_size: 1, log: false}
+    )
+
+    ObanRepo.query!("CREATE TABLE orders (id INTEGER PRIMARY KEY)")
+    view = open(repo: ObanRepo)
+    pick(view, "table_size")
+    assert has_element?(view, "td", "orders")
+    assert has_element?(view, "header .meta", "SQLite via ecto_sqlite3_extras")
+    refute has_element?(view, "header .meta", "PostgreSQL")
+  end
+
+  test "names no database for a repo that only another node has" do
+    {peer, other} = Peer.start(:dashboard_stats)
+    on_exit(fn -> Peer.stop(peer, other) end)
+
+    {:ok, _} = :erpc.call(other, Application, :ensure_all_started, [:elixir])
+
+    :erpc.call(other, Code, :eval_string, [
+      """
+      defmodule Elsewhere.Repo do
+        def __adapter__, do: Ecto.Adapters.Postgres
+        def checkout(fun, _opts), do: fun.()
+        def query!(_sql, [], _opts),
+          do: %{columns: ~w[schema name size], rows: [["public", "orders", 1_258_291]], num_rows: 1}
+      end
+
+      Process.register(spawn(fn -> Process.sleep(:infinity) end), Elsewhere.Repo)
+      """
+    ])
+
+    view = open(repo: Elsewhere.Repo)
+    view |> element("#page-nodes") |> render_change(%{"node" => to_string(other)})
+    pick(view, "table_size")
+
+    assert texts(view, "th") == ["Schema", "Name", "Size"]
+    assert texts(view, "td") == ["public", "orders", "1.2 MB"]
+    refute has_element?(view, "header .meta", "via")
   end
 
   test "reads another statistic when it's picked" do
@@ -117,6 +171,10 @@ defmodule Phantom.Dashboard.DBStatsTest do
     assert has_element?(view, "nav a", "DB stats")
 
     Library.unload(:ecto_psql_extras, EctoPSQLExtras)
+    {:ok, view, _html} = live(build_conn(), "/runtime")
+    assert has_element?(view, "nav a", "DB stats")
+
+    Library.unload(:ecto_sqlite3_extras, EctoSQLite3Extras)
     {:ok, view, _html} = live(build_conn(), "/runtime")
     refute has_element?(view, "nav a", "DB stats")
     assert has_element?(view, "nav button[popovertarget=unavailable-db-stats]", "DB stats")
