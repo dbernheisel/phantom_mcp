@@ -41,7 +41,23 @@ defmodule Phantom.Dashboard.Oban do
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp read(socket), do: Page.read(socket, :queues, &read_queues/2, %{"show" => "queues"})
+  # What a node with an earlier phantom_mcp doesn't say about a queue.
+  @unsent %{
+    running: nil,
+    limit: nil,
+    paused_count: 0,
+    finished_per_min: nil,
+    failed_per_min: nil,
+    run_p95_ms: nil,
+    wait_p95_ms: nil
+  }
+
+  defp read(socket), do: Page.read(socket, :queues, &read_all/2, %{"show" => "queues"})
+
+  defp read_all(args, opts) do
+    with {:ok, result} <- read_queues(args, opts),
+         do: {:ok, %{result | rows: Enum.map(result.rows, &Map.merge(@unsent, &1))}}
+  end
 
   # The runtime lists all nodes' queues node by node, and its caps would leave
   # out a later node's longest. So each node is read apart, and `max_rows` is
@@ -140,10 +156,10 @@ defmodule Phantom.Dashboard.Oban do
                 <td class="num">{age(queue.oldest_available_s)}</td>
                 <%= if met?(queues) do %>
                   <td><.trend counts={queue.available_by_minute} /></td>
-                  <td class="num">{queue.finished_per_min || "–"}</td>
+                  <td class="num">{rate(queue.finished_per_min)}</td>
                   <td class="num">
                     <span class={queue.failed_per_min not in [nil, 0.0] && "warn"}>
-                      {queue.failed_per_min || "–"}
+                      {rate(queue.failed_per_min)}
                     </span>
                   </td>
                   <td class="num">{duration(queue.run_p95_ms)}</td>
@@ -170,11 +186,18 @@ defmodule Phantom.Dashboard.Oban do
   defp met?(queues), do: Enum.any?(queues.rows, & &1.available_by_minute)
 
   defp limit_used(%{producer_count: 0}), do: "none"
-  defp limit_used(%{limit: nil}), do: "no answer"
+
+  defp limit_used(%{limit: nil, producers: producers}),
+    do: if(Enum.any?(producers, & &1.responding), do: "–", else: "no answer")
+
   defp limit_used(queue), do: "#{format_number(queue.running)} of #{format_number(queue.limit)}"
 
   defp paused(%{paused_count: count, producer_count: count}), do: "paused"
   defp paused(queue), do: "#{queue.paused_count} of #{queue.producer_count} paused"
+
+  defp rate(nil), do: "–"
+  defp rate(rate) when rate < 100, do: :erlang.float_to_binary(rate, decimals: 1)
+  defp rate(rate), do: rate |> round() |> format_number()
 
   defp age(nil), do: "–"
   defp age(seconds) when seconds < 120, do: "#{seconds} s"

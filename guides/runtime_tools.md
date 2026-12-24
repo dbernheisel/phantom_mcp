@@ -551,8 +551,9 @@ your application depends on Oban, 2.19 or later, even if `:only` names it.
 When [Oban Met](https://hexdocs.pm/oban_met) runs, `queues` takes its counts,
 which cover the cluster's producers and don't query the table, and adds what
 each queue did in the last ten minutes: `available_by_minute`, the most jobs
-available in each; `finished_per_min` and `failed_per_min`, over the minutes
-Met has recorded; and `run_p95_ms` and `wait_p95_ms`, how long 95% of the jobs
+available in each, or null when Met counted none, such as while the table is
+empty; `finished_per_min` and `failed_per_min`, over those ten minutes or since
+the node started, if that's later; and `run_p95_ms` and `wait_p95_ms`, how long 95% of the jobs
 ran and waited at most, within 2%. A job counts each time it ran, and as failed
 when it's then retried or discarded. Met keeps these in memory, so they start
 over when it does. Past 50,000 jobs in a state, Met estimates that state's counts on

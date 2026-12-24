@@ -155,7 +155,7 @@ defmodule Phantom.Tools.RuntimeObanTest do
     })
   end
 
-  defp store_metric(series, value, queue, state) do
+  defp store_metric(series, value, queue, state, seconds_ago \\ 0) do
     labels = %{
       "node" => "worker1",
       "queue" => queue,
@@ -164,7 +164,7 @@ defmodule Phantom.Tools.RuntimeObanTest do
     }
 
     Oban.Met.Recorder.store(Oban.Registry.via(@oban, Oban.Met.Recorder), series, value, labels,
-      time: System.system_time(:second)
+      time: System.system_time(:second) - seconds_ago
     )
   end
 
@@ -296,7 +296,8 @@ defmodule Phantom.Tools.RuntimeObanTest do
       start_met()
       eventually(fn -> Oban.Met.latest(@oban, :full_count) != %{} end)
 
-      store_metric(:exec_count, Oban.Met.Values.Gauge.new(8), "idle", "completed")
+      # The only count of the table is this minute's, but Met has recorded for ten.
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(97), "idle", "completed", 590)
       store_metric(:exec_count, Oban.Met.Values.Gauge.new(2), "idle", "retryable")
       store_metric(:exec_count, Oban.Met.Values.Gauge.new(1), "idle", "discarded")
 
@@ -306,8 +307,8 @@ defmodule Phantom.Tools.RuntimeObanTest do
       store_metric(:wait_time, wait, "idle", "completed")
 
       assert %{rows: rows} = oban(session, "queues")
-      # Met started a moment ago, so this is one minute's.
-      assert %{finished_per_min: 11.0, failed_per_min: 3.0} =
+
+      assert %{finished_per_min: 10.0, failed_per_min: 0.3} =
                idle = Enum.find(rows, &(&1.queue == "idle"))
 
       # Within the 2% that Met's sketches are off.
@@ -316,6 +317,25 @@ defmodule Phantom.Tools.RuntimeObanTest do
 
       assert %{finished_per_min: +0.0, failed_per_min: +0.0, run_p95_ms: nil, wait_p95_ms: nil} =
                Enum.find(rows, &(&1.queue == "busy"))
+    end
+
+    test "still says what ran once the jobs are pruned", %{session: session} do
+      start_met()
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(50), "idle", "completed", 590)
+      store_metric(:exec_time, Oban.Met.Values.Sketch.new([native(200)]), "idle", "completed")
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(20), "stopped", "completed")
+
+      assert %{rows: rows, notes: [note], errors: []} = oban(session, "queues")
+      assert note =~ "query of oban_jobs"
+
+      assert %{available: 0, finished_per_min: 5.0, run_p95_ms: run} =
+               Enum.find(rows, &(&1.queue == "idle"))
+
+      assert run in 196..204
+
+      # Also of a queue that nothing works on any more.
+      assert %{producer_count: 0, finished_per_min: 2.0} =
+               Enum.find(rows, &(&1.queue == "stopped"))
     end
 
     test "counts the jobs that Oban ran", %{session: session} do

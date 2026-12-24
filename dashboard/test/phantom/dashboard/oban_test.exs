@@ -55,7 +55,7 @@ defmodule Phantom.Dashboard.ObanTest do
     end
   end
 
-  defp store_metric(series, value, state) do
+  defp store_metric(series, value, state, seconds_ago \\ 0) do
     labels = %{
       "node" => "worker1",
       "queue" => "mailers",
@@ -64,7 +64,7 @@ defmodule Phantom.Dashboard.ObanTest do
     }
 
     Oban.Met.Recorder.store(Oban.Registry.via(Oban, Oban.Met.Recorder), series, value, labels,
-      time: System.system_time(:second)
+      time: System.system_time(:second) - seconds_ago
     )
   end
 
@@ -130,8 +130,8 @@ defmodule Phantom.Dashboard.ObanTest do
       insert_jobs("mailers", "available", 3)
       start_met()
 
-      store_metric(:exec_count, Oban.Met.Values.Gauge.new(8), "completed")
-      store_metric(:exec_count, Oban.Met.Values.Gauge.new(2), "retryable")
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(129_980), "completed", 590)
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(20), "retryable")
       run = Oban.Met.Values.Sketch.new([native(50)])
       store_metric(:exec_time, run, "completed")
       wait = Oban.Met.Values.Sketch.new([native(4_000)])
@@ -139,11 +139,49 @@ defmodule Phantom.Dashboard.ObanTest do
 
       view = open()
       assert has_element?(view, "th", "Finished/min")
-      assert has_element?(view, "tbody tr", ~r/10\.0\s+2\.0\s+\d\d ms\s+4 s\s*$/)
+      assert has_element?(view, "tbody tr", ~r/13,000\s+2\.0\s+\d\d ms\s+4 s\s*$/)
       assert has_element?(view, "td .warn", "2.0")
       assert has_element?(view, "svg.trend title", ~r/last ten minutes: .*no count, 3$/)
       assert has_element?(view, "svg.trend rect")
       refute has_element?(view, "#oban p", "Add :oban_met")
+    end
+
+    test "keeps the Oban Met columns once the jobs are pruned" do
+      start_supervised!({Oban.Met, conf: Oban.config()})
+      store_metric(:exec_count, Oban.Met.Values.Gauge.new(50), "completed", 590)
+      assert has_element?(open(), "tbody tr", ~r/mailers\s+0\s+0\s+0\s.*5\.0\s+0\.0/s)
+    end
+
+    test "shows the queues of a node whose phantom_mcp says less about them" do
+      {peer, other} = Peer.start(:dashboard_oban_older)
+      on_exit(fn -> Peer.stop(peer, other) end)
+
+      {:ok, _} = :erpc.call(other, :application, :ensure_all_started, [:elixir])
+
+      :erpc.call(other, Code, :eval_string, [
+        """
+        Code.compiler_options(ignore_module_conflict: true)
+
+        defmodule Phantom.Tools.Runtime.ObanCollect do
+          def queues(_opts) do
+            producer = %{node: node(), responding: true, paused: false, limit: 5, running: 1}
+
+            row = %{
+              node: node(), queue: "older", available: 7, scheduled: 0, retryable: 0,
+              executing: 1, discarded: 0, oldest_available_s: 3, available_by_minute: nil,
+              producer_count: 1, producers: [producer]
+            }
+
+            %{rows: [row], total: 1, notes: []}
+          end
+        end
+        """
+      ])
+
+      for node <- [other, "all"] do
+        view = open("/runtime/oban?node=#{node}")
+        assert has_element?(view, "tbody tr", ~r/older\s.*7\s+1\s+0\s+–\s+3 s/s)
+      end
     end
 
     test "names each queue's node while it shows all of them" do
