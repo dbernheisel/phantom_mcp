@@ -28,7 +28,7 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
 
   # Every event a page's markup can send. Each reads, or changes only what's shown.
   @events ~w[allocators close_process open_page open_process refresh select_application
-             select_node select_query show show_kind show_more sort toggle_failure]
+             select_node select_query show show_kind show_more sort toggle_failure turn_page]
 
   test "no page handles an event that kills a process" do
     pid = start_supervised!({Agent, fn -> :ok end})

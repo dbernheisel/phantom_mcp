@@ -360,6 +360,11 @@ code {
   cursor: pointer;
 }
 
+.page button.link:disabled {
+  color: var(--mute);
+  cursor: default;
+}
+
 .page :is(th, td) button:hover {
   text-decoration: underline;
 }

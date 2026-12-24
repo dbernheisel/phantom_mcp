@@ -129,7 +129,7 @@ until you turn it on.
 ## Calls
 
 Calls has a row for each tool, prompt and resource template that was called, the
-ones that fail most first. A call fails in one of three ways:
+ones that fail most first, 100 at a time. A call fails in one of three ways:
 
 - **Protocol**: Phantom answered with a JSON-RPC error, such as for arguments that
   don't match the tool's schema.

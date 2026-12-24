@@ -26,6 +26,7 @@ defmodule Phantom.Dashboard.Calls do
   @kinds [jsonrpc_error: "Protocol", tool_error: "Tool", exception: "Exception"]
   @kind_names ["all" | Enum.map(@kinds, fn {kind, _title} -> to_string(kind) end)]
 
+  @rows_per_page 100
   @shown_first 5
   @shown_more 20
 
@@ -53,18 +54,32 @@ defmodule Phantom.Dashboard.Calls do
 
   @impl true
   def mount(socket) do
-    {:ok, assign(socket, kind: "all", limit: @shown_first, opened: MapSet.new(), tasks_path: nil)}
+    {:ok,
+     assign(socket,
+       rows_page: nil,
+       kind: "all",
+       limit: @shown_first,
+       opened: MapSet.new(),
+       tasks_path: nil
+     )}
   end
 
   @impl true
-  def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
+  def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read_again/1)}
 
   @impl true
   def handle_event("show_kind", %{"kind" => kind}, socket) when kind in @kind_names,
     do: {:noreply, socket |> assign(kind: kind, limit: @shown_first) |> read()}
 
   def handle_event("show_more", _params, socket),
-    do: {:noreply, socket |> update(:limit, &(&1 + @shown_more)) |> read()}
+    do: {:noreply, socket |> as_shown() |> update(:limit, &(&1 + @shown_more)) |> read()}
+
+  def handle_event("turn_page", %{"to" => to}, socket) when to in ["previous", "next"] do
+    %{rows_page: page, selected: selected, calls: calls} = socket.assigns
+    {page, _last} = rows_page(page, selected, if(calls.ok?, do: calls.result.rows, else: []))
+    page = if to == "next", do: page + 1, else: page - 1
+    {:noreply, assign(socket, rows_page: {selected, page})}
+  end
 
   def handle_event("toggle_failure", %{"failure" => id}, socket) do
     opened = socket.assigns.opened
@@ -76,7 +91,16 @@ defmodule Phantom.Dashboard.Calls do
   end
 
   def handle_event(event, params, socket),
-    do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
+    do: {:noreply, Page.handle_event(event, params, socket, &read_again/1)}
+
+  defp read_again(socket), do: socket |> as_shown() |> read()
+
+  # After a read fails, the page still shows the failures of the one before.
+  defp as_shown(%{assigns: %{calls: %{ok?: true, failed: failed, result: shown}}} = socket)
+       when failed != nil,
+       do: assign(socket, kind: shown.kind, limit: shown.limit)
+
+  defp as_shown(socket), do: socket
 
   defp read(%{assigns: %{kind: kind, limit: limit}} = socket),
     do: Page.read(socket, :calls, &CallReader.read/2, %{"kind" => kind, "limit" => limit})
@@ -100,7 +124,13 @@ defmodule Phantom.Dashboard.Calls do
         </:meta>
         <.no_calls :if={calls.total == 0} calls={calls} />
         <%= if calls.total > 0 do %>
-          <.by_name id={@id} calls={calls} tasks_path={@tasks_path} />
+          <.by_name
+            id={@id}
+            calls={calls}
+            page={rows_page(@rows_page, @selected, calls.rows)}
+            tasks_path={@tasks_path}
+            myself={@myself}
+          />
           <.failures
             id={@id}
             calls={calls}
@@ -152,7 +182,29 @@ defmodule Phantom.Dashboard.Calls do
 
   ## The calls
 
-  defp by_name(assigns) do
+  # Of the node picked, as another's rows start at the first page. A read can have
+  # fewer rows than the one before.
+  defp rows_page(picked, node, rows) do
+    last = max(1, ceil(length(rows) / @rows_per_page))
+
+    case picked do
+      {^node, page} -> {page |> max(1) |> min(last), last}
+      _first -> {1, last}
+    end
+  end
+
+  defp by_name(%{calls: %{rows: all}, page: {page, last}} = assigns) do
+    before = (page - 1) * @rows_per_page
+    rows = Enum.slice(all, before, @rows_per_page)
+
+    assigns =
+      assign(assigns,
+        rows: rows,
+        first?: page == 1,
+        last?: page == last,
+        shown: "#{format_number(before + 1)}–#{format_number(before + length(rows))}"
+      )
+
     ~H"""
     <div class="scroll">
       <table id={"#{@id}-by-name"}>
@@ -175,7 +227,7 @@ defmodule Phantom.Dashboard.Calls do
           </tr>
         </thead>
         <tbody>
-          <tr :for={row <- @calls.rows}>
+          <tr :for={row <- @rows}>
             <td class="wrap">
               <code>{row.name || row.method}</code>
               <small :if={row.name}>{row.method}</small>
@@ -201,6 +253,19 @@ defmodule Phantom.Dashboard.Calls do
         </tbody>
       </table>
     </div>
+    <p :if={not (@first? and @last?)} id={"#{@id}-rows"} class="fine">
+      Showing {@shown} of {format_number(length(@calls.rows))} tools, prompts and resources,
+      the ones that fail most first.
+      <button
+        :for={{to, title, end?} <- [{"previous", "Previous", @first?}, {"next", "Next", @last?}]}
+        type="button"
+        class="link"
+        disabled={end?}
+        phx-click="turn_page"
+        phx-value-to={to}
+        phx-target={@myself}
+      >{title}</button>
+    </p>
     """
   end
 

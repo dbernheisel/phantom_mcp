@@ -158,12 +158,62 @@ defmodule Phantom.Dashboard.CallsTest do
       assert ["refund_order tools/call 2 0% " <> _] = rows(open())
     end
 
-    test "are at most 100 rows, with names cut short, as a client can call any name" do
-      for n <- 1..101, do: record(name: "#{n}#{String.duplicate("x", 5_000)}")
+    test "are shown 100 at a time, and every one can be reached" do
+      for n <- 1..201, do: record(name: "tool #{n}")
+      record(outcome: :tool_error, name: "fails")
+      names = fn view -> texts(view, "#calls-by-name tbody code") end
+
       view = open()
-      assert length(rows(view)) == 100
-      assert has_element?(view, "#calls .notes", "Showing 100 of 101")
-      refute render(view) =~ String.duplicate("x", 201)
+      first = names.(view)
+      assert length(first) == 100
+      assert hd(first) == "fails"
+      assert has_element?(view, "#calls-rows", "Showing 1–100 of 202 tools, prompts and")
+      assert has_element?(view, "#calls-rows button[disabled]", "Previous")
+
+      click(view, "#calls-rows button", "Next")
+      second = names.(view)
+      assert has_element?(view, "#calls-rows", "Showing 101–200 of 202")
+
+      click(view, "#calls-rows button", "Next")
+      third = names.(view)
+      assert has_element?(view, "#calls-rows", "Showing 201–202 of 202")
+      assert has_element?(view, "#calls-rows button[disabled]", "Next")
+
+      assert Enum.sort(first ++ second ++ third) ==
+               Enum.sort(["fails" | for(n <- 1..201, do: "tool #{n}")])
+
+      click(view, "#calls-rows button", "Previous")
+      assert names.(view) == second
+
+      # With fewer rows than before, there's no such page to stay on.
+      click(view, "#calls-rows button", "Next")
+      History.trim(101)
+      click(view, "#calls header button", "Refresh")
+      assert has_element?(view, "#calls-rows", "Showing 101–101 of 101")
+
+      History.trim(50)
+      click(view, "#calls header button", "Refresh")
+      assert length(rows(view)) == 50
+      refute has_element?(view, "#calls-rows")
+    end
+
+    test "have the start and the end of a long name, as a client can call any" do
+      record(name: "start#{String.duplicate("é", 5_000)}end")
+      view = open()
+      assert [name] = texts(view, "#calls-by-name tbody code")
+      assert name =~ ~r/^starté+…é+end$/u
+      assert byte_size(name) <= 203
+      refute render(view) =~ String.duplicate("é", 101)
+    end
+
+    test "are apart when only their names' ends differ, past what's shown" do
+      uri = "myapp://#{String.duplicate("x", 5_000)}/"
+      record(method: "resources/read", name: uri <> "{id}")
+      record(method: "resources/read", name: uri <> "{slug}", outcome: :tool_error)
+
+      assert [failed, fine] = rows(open())
+      assert failed =~ ~r"/{slug} resources/read 1 100%"
+      assert fine =~ ~r"/{id} resources/read 1 0%"
     end
   end
 
@@ -291,6 +341,29 @@ defmodule Phantom.Dashboard.CallsTest do
       assert has_element?(view, "[role=alert]", "This is what was read before.")
       assert has_element?(view, "#page-failures-kind [aria-pressed=true]", "All 1")
       assert has_element?(view, "#page-failures", "96 bytes")
+
+      send(view.pid, {:runtime_opts, []})
+      click(view, "#page header button", "Refresh")
+      refute has_element?(view, "[role=alert]")
+      assert has_element?(view, "#page-failures-kind [aria-pressed=true]", "All 1")
+      assert has_element?(view, "#page-failures", "96 bytes")
+    end
+
+    test "are as many as before when reading more fails, and then on Refresh" do
+      for n <- 1..41, do: record(outcome: :tool_error, at: @at + n)
+      {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: %{"page" => Calls})
+      render_async(view, @timeout)
+
+      send(view.pid, {:runtime_opts, timeout: :never})
+      click(view, "#page button", "Show more")
+      assert has_element?(view, "[role=alert]", "This is what was read before.")
+      assert has_element?(view, "#page", "Showing 5 of 41.")
+
+      send(view.pid, {:runtime_opts, []})
+      click(view, "#page header button", "Refresh")
+      assert has_element?(view, "#page", "Showing 5 of 41.")
+      click(view, "#page button", "Show more")
+      assert has_element?(view, "#page", "Showing 25 of 41.")
     end
 
     test "show 5, and more on request" do
@@ -537,6 +610,35 @@ defmodule Phantom.Dashboard.CallsTest do
       assert first =~ to_string(other)
       assert second =~ to_string(node())
       assert length(texts(view, "#calls-history li")) == 2
+    end
+
+    test "keeps long names apart, and adds up the same one", %{other: other} do
+      start_history(other)
+      long = String.duplicate("x", 5_000)
+      middle = fn text -> long <> text <> long end
+      record(name: middle.("one"))
+      :ok = :erpc.call(other, History, :record, [call(name: middle.("one"))])
+
+      :ok =
+        :erpc.call(other, History, :record, [call(name: middle.("two"), outcome: :tool_error)])
+
+      assert [two, one] = rows(open("/runtime/calls?node=all"))
+      assert two =~ "tools/call 1 100%"
+      assert one =~ "tools/call 2 0%"
+    end
+
+    test "starts at the first rows of another node", %{other: other} do
+      start_history(other)
+      for n <- 1..101, do: record(name: "tool #{n}")
+      for n <- 1..101, do: :ok = :erpc.call(other, History, :record, [call(name: "tool #{n}")])
+
+      view = open()
+      click(view, "#calls-rows button", "Next")
+      assert has_element?(view, "#calls-rows", "Showing 101–101 of 101")
+
+      view |> element("#calls-nodes") |> render_change(%{"node" => to_string(other)})
+      render_async(view, @timeout)
+      assert has_element?(view, "#calls-rows", "Showing 1–100 of 101")
     end
 
     test "names one that keeps no history, beside what the others have", %{other: other} do

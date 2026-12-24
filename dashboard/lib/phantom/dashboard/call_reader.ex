@@ -11,10 +11,10 @@ defmodule Phantom.Dashboard.CallReader do
   alias Phantom.Request
 
   @timeout to_timeout(second: 5)
-  @max_rows 100
 
   # A client can send any name, and a request as large as the host's parser allows.
   @max_text_bytes 200
+  @end_bytes 80
   @max_request_bytes 10_000
 
   @failures [:jsonrpc_error, :tool_error, :exception]
@@ -33,7 +33,7 @@ defmodule Phantom.Dashboard.CallReader do
       for {node, {class, reason}} when class != :ok <- Enum.zip(nodes, results),
           do: %{node: to_string(node), error: error(class, reason)}
 
-    {:ok, answers |> add_up(limit, errors ++ failed) |> Map.put(:kind, kind)}
+    {:ok, answers |> add_up(limit, errors ++ failed) |> Map.merge(%{kind: kind, limit: limit})}
   end
 
   defp resolve("all"), do: {[node() | Node.list()], []}
@@ -61,15 +61,15 @@ defmodule Phantom.Dashboard.CallReader do
     rows =
       answers
       |> Enum.flat_map(fn {_node, answer} -> answer.rows end)
-      |> Enum.group_by(&{&1.method, &1.name})
+      |> Enum.group_by(& &1.id)
       |> Enum.map(fn {_call, rows} -> rows |> Enum.reduce(&merge_rows/2) |> summarize() end)
       |> Enum.sort_by(&{-(&1.error_rate || 0), -&1.calls, &1.name, &1.method})
 
     failures = for {node, answer} <- answers, failure <- answer.failures, do: {node, failure}
 
     %{
-      rows: Enum.take(rows, @max_rows),
-      notes: rows |> length() |> notes(),
+      rows: rows,
+      notes: [],
       errors: errors,
       total: sum(rows, & &1.calls),
       failed: Map.new(@failures, fn kind -> {kind, sum(rows, &count(&1, kind))} end),
@@ -81,11 +81,6 @@ defmodule Phantom.Dashboard.CallReader do
       histories: for({node, answer} <- answers, do: Map.put(answer.history, :node, node))
     }
   end
-
-  defp notes(rows) when rows > @max_rows,
-    do: ["Showing #{@max_rows} of #{rows} tools, prompts and resources, the ones that fail most."]
-
-  defp notes(_rows), do: []
 
   defp sum(rows, fun), do: rows |> Enum.map(fun) |> Enum.sum()
 
@@ -112,7 +107,7 @@ defmodule Phantom.Dashboard.CallReader do
     durations = Enum.sort(row.durations)
 
     row
-    |> Map.drop([:outcomes, :durations])
+    |> Map.drop([:id, :outcomes, :durations])
     |> Map.merge(%{
       asked: asked,
       failed: Map.new(@failures, &{&1, count(row, &1)}),
@@ -163,13 +158,15 @@ defmodule Phantom.Dashboard.CallReader do
     elicited = elicited(asked)
 
     calls
-    |> Enum.group_by(&{&1.method, cut(&1[:name], @max_text_bytes)})
-    |> Enum.map(fn {{method, name}, calls} ->
+    |> Enum.group_by(&{&1.method, &1[:name]})
+    |> Enum.map(fn {{method, name} = call, calls} ->
       last_failure = Enum.find(calls, &failed?/1)
 
       %{
+        # In place of the whole name, which can be megabytes.
+        id: :crypto.hash(:sha256, :erlang.term_to_binary(call)),
         method: method,
-        name: name,
+        name: cut_middle(name),
         calls: length(calls),
         outcomes: Enum.frequencies_by(calls, & &1[:outcome]),
         durations: for(%{duration_us: us} when is_integer(us) <- calls, do: us),
@@ -206,7 +203,7 @@ defmodule Phantom.Dashboard.CallReader do
     |> Map.merge(%{
       id: "#{:erlang.phash2({node(), entry})}",
       method: entry.method,
-      name: cut(entry[:name], @max_text_bytes),
+      name: cut_middle(entry[:name]),
       duration_us: entry[:duration_us],
       client: client(entry[:client_name], entry[:client_version]),
       session: session(entry),
@@ -281,4 +278,12 @@ defmodule Phantom.Dashboard.CallReader do
     do: :binary.copy(String.byte_slice(text, 0, max_bytes)) <> "…"
 
   defp cut(text, _max_bytes), do: text
+
+  # Long names are mostly resources' templates, which differ at the end.
+  defp cut_middle(name) when is_binary(name) and byte_size(name) > @max_text_bytes do
+    ending = String.byte_slice(name, byte_size(name) - @end_bytes, @end_bytes)
+    cut(name, @max_text_bytes - @end_bytes) <> ending
+  end
+
+  defp cut_middle(name), do: name
 end
