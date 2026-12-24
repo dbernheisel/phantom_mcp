@@ -28,7 +28,7 @@ defmodule MyApp.MCP.Router do
 end
 ```
 
-See `Phantom.Prompt` and `Phantom.PromptArgument` for every option.
+See `Phantom.Prompt` and `Phantom.Prompt.Argument` for every option.
 
 ## Implementing prompts
 
