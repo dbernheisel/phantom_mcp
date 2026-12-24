@@ -26,7 +26,7 @@ defmodule Phantom.Dashboard.HistoryTest do
   test "`config :phantom_mcp_dashboard, :history` picks the store and its options", %{
     tmp_dir: tmp_dir
   } do
-    path = Path.join(tmp_dir, "history.dets")
+    path = Path.join([tmp_dir, "new", "history.dets"])
     config = [store: History.DETSStore, path: path, max_entries: 2]
     Application.put_env(:phantom_mcp_dashboard, :history, config)
 

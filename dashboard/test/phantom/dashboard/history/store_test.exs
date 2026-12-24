@@ -17,7 +17,7 @@ defmodule Phantom.Dashboard.History.StoreTest do
   end
 
   defp store_options(%{store: Phantom.Dashboard.History.DETSStore, tmp_dir: tmp_dir}),
-    do: [path: Path.join(tmp_dir, "history.dets")]
+    do: [path: Path.join([tmp_dir, "new", "history.dets"])]
 
   defp store_options(_ctx), do: []
 

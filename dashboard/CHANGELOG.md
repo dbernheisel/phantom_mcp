@@ -6,7 +6,9 @@
 - New: `Phantom.Dashboard.History`, a bounded history of MCP calls on each node.
   `Phantom.Dashboard.History.ETSStore`, the default, keeps the latest 1,000
   entries in memory, and `Phantom.Dashboard.History.DETSStore` also keeps them
-  in a file across restarts.
+  in a file across restarts. When the file's folder doesn't exist, the store
+  creates it so that only the application's user can enter it. It doesn't change a
+  folder that exists, and logs a warning when other users have access to it.
 - New: `config :phantom_mcp_dashboard, :history, capture: true` records each tool,
   prompt and resource call in the history, with its duration, outcome, client, trace
   ID and span ID, and also the states of tasks, elicitations, A2A requests and A2A

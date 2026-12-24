@@ -31,6 +31,16 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
     :sys.get_state(name)
   end
 
+  defp mode(path), do: Bitwise.band(File.stat!(path).mode, 0o777)
+
+  # What a node killed during a write leaves: the third word of a DETS file
+  # says whether it was closed.
+  defp mark_not_closed(path) do
+    {:ok, file} = :file.open(path, [:read, :write, :raw, :binary])
+    :ok = :file.pwrite(file, 8, <<0::32>>)
+    :ok = :file.close(file)
+  end
+
   test "reopens its file after its process restarts", %{name: name} = ctx do
     start_store(ctx)
     record_all(name, 1..3)
@@ -225,7 +235,62 @@ defmodule Phantom.Dashboard.History.DETSStoreTest do
 
   test "keeps the file private to the application's user", ctx do
     start_store(ctx)
-    assert Bitwise.band(File.stat!(ctx.path).mode, 0o777) == 0o600
+    assert mode(ctx.path) == 0o600
+  end
+
+  test "creates a folder only the application's user can enter", ctx do
+    start_store(ctx)
+    assert mode(Path.dirname(ctx.path)) == 0o700
+
+    :ok = stop_supervised(DETSStore)
+    refute capture_log(fn -> start_store(ctx) end) =~ "#{Path.dirname(ctx.path)} is open"
+  end
+
+  test "creates a private folder for a path with dots in it", %{tmp_dir: tmp_dir} = ctx do
+    start_store(ctx, path: Path.join(tmp_dir, "dots/missing/../history.dets"))
+
+    assert mode(Path.join(tmp_dir, "dots")) == 0o700
+    assert mode(Path.join(tmp_dir, "dots/history.dets")) == 0o600
+  end
+
+  @tag :capture_log
+  test "repairs its file in that folder", %{name: name, path: path} = ctx do
+    start_store(ctx)
+    record_all(name, 1..3)
+    :ok = stop_supervised(DETSStore)
+    mark_not_closed(path)
+    %{inode: inode} = File.stat!(path)
+
+    start_store(ctx)
+
+    # A repair replaces the file with its temporary one.
+    assert File.stat!(path).inode != inode
+    assert recorded_at(name) == [3, 2, 1]
+    assert mode(Path.dirname(path)) == 0o700
+    assert mode(path) == 0o600
+  end
+
+  test "warns about a folder that others can enter, and keeps its mode", ctx do
+    folder = Path.dirname(ctx.path)
+    File.mkdir!(folder)
+    File.chmod!(folder, 0o755)
+
+    log = capture_log(fn -> start_store(ctx) end)
+
+    assert log =~ "#{folder} is open to other users (mode 755)"
+    assert log =~ "history.dets"
+    assert mode(folder) == 0o755
+    assert mode(ctx.path) == 0o600
+  end
+
+  @tag :capture_log
+  test "doesn't start when a file is in its folder's place", ctx do
+    File.write!(Path.dirname(ctx.path), "")
+
+    assert {:error, {{:history_file, path, :enotdir}, _child}} =
+             start_supervised({DETSStore, name: ctx.name, path: ctx.path})
+
+    assert path == ctx.path
   end
 
   @tag :capture_log

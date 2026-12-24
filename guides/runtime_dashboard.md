@@ -405,6 +405,11 @@ file on a disk that outlives a deploy, such as a mounted volume. Calls never
 wait for the file: the store saves to it every few seconds and when it stops, so
 a node that is killed loses its last few seconds of history.
 
+Keep the file in a folder that only your application's user can enter. The store
+creates a missing folder that way (mode `0700`). It never changes a folder that
+exists, and logs a warning when it starts if other users have access to it: they
+may read the file while it's created or repaired.
+
 With `:capture`, each `tools/call`, `prompts/get` and `resources/read` is an entry
 with its duration, outcome, client, arguments, trace ID and span ID. The states of
 tasks, elicitations, A2A requests and A2A pushes are recorded too. The values of

@@ -20,8 +20,19 @@ defmodule Phantom.Event.Webhook.DETSStore do
     events: [webhook_store: Phantom.Event.Webhook.DETSStore]
   ```
 
-  Every write is synced to disk. The file holds each client's signing secret,
-  so only the application's user can read it.
+  Every write is synced to disk.
+
+  ## Who can read the file
+
+  The file holds each client's signing secret, so keep it in a folder that only
+  the application's user can enter. When the folder doesn't exist, the store
+  creates it that way, with mode `0700`.
+
+  The store never changes a folder that exists, and logs a warning when it starts
+  if its mode gives other users access. It doesn't check access control lists.
+  The file itself is set to `0600` once it's open, but in such a folder others may
+  read it for a moment when it's created, and its temporary copies while it's
+  repaired, which happens when a node was killed during a write.
 
   ## Options
 
@@ -65,12 +76,21 @@ defmodule Phantom.Event.Webhook.DETSStore do
 
   @impl GenServer
   def init(opts) do
-    path = Keyword.fetch!(opts, :path)
-    File.mkdir_p!(Path.dirname(path))
+    path = opts |> Keyword.fetch!(:path) |> create_folder!()
     Process.flag(:trap_exit, true)
     {:ok, @table} = :dets.open_file(@table, file: String.to_charlist(path), type: :set)
     File.chmod!(path, 0o600)
     {:ok, nil}
+  end
+
+  defp create_folder!(path) do
+    case Phantom.Utils.create_private_folder(path) do
+      {:ok, path} ->
+        path
+
+      {:error, reason} ->
+        raise File.Error, reason: reason, action: "make directory", path: Path.dirname(path)
+    end
   end
 
   @impl GenServer

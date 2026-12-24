@@ -274,6 +274,12 @@ use Phantom.Router,
   events: [webhook_store: Phantom.Event.Webhook.DETSStore]
 ```
 
+The file holds each client's signing secret, so keep it in a folder that only
+your application's user can enter. The store creates a missing folder that way
+(mode `0700`). It never changes a folder that exists, and logs a warning when it
+starts if other users have access to it: they may read the file while it's
+created or repaired.
+
 A durable store can grant subscriptions that never expire, when a client asks
 with `ttlMs: null`.
 
