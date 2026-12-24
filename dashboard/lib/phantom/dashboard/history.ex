@@ -174,7 +174,7 @@ defmodule Phantom.Dashboard.History do
     * `:waiting` - it has no outcome yet.
     * `:resolved` - it has an `:outcome`, at `:resolved_at`.
     * `:lapsed` - it has no outcome, and is past its `:expires_at`. Its call was
-      cancelled, or the node stopped.
+      cancelled, the node stopped, or its outcome couldn't be recorded.
 
   Give a `:status` to list only those:
 

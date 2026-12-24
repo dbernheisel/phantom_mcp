@@ -14,4 +14,8 @@ defmodule Phantom.Dashboard.Application do
       name: Phantom.Dashboard.Supervisor
     )
   end
+
+  # The recorder detaches capture itself, unless it's killed because its store hangs.
+  @impl Application
+  def stop(_state), do: History.Capture.detach()
 end

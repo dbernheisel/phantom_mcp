@@ -167,6 +167,20 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       capture_log(fn -> Application.stop(:phantom_mcp_dashboard) end)
       assert attached() == []
     end
+
+    test "detaches when the application stops while its store hangs" do
+      restart(capture: true)
+      break_store({:wait, self()})
+      :telemetry.execute([:phantom, :dispatch, :stop], %{duration: 1}, event())
+      assert_receive {:store_waits, recorder}, @wait
+
+      Phantom.Dashboard.Supervisor |> Process.whereis() |> Process.exit(:kill)
+      eventually(fn -> attached() == [] end)
+
+      ref = Process.monitor(recorder)
+      send(recorder, :go)
+      assert_receive {:DOWN, ^ref, _, _, _}, @wait
+    end
   end
 
   describe "a call" do
