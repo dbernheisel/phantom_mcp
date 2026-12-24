@@ -307,6 +307,17 @@ defmodule Phantom.Dashboard.A2ATest do
              ]
     end
 
+    test "are still one update when others of the same task are dropped between its tries" do
+      dropped = [outcome: :dropped, error_class: "queue_full", attempt: nil, retries_left: nil]
+      record(push("a.example", [at: ago(9)] ++ failed(attempt: 1, retries_left: 1)))
+      record(push("a.example", [at: ago(8)] ++ dropped))
+      record(push("a.example", [at: ago(7)] ++ failed(attempt: 2, retries_left: 0)))
+
+      view = open()
+      assert webhooks(view) == ["a.example 2 0 1 1 1 –"]
+      assert failures(view) == ["a.example t-7f20c1… Status 503 Gave up after 2 tries"]
+    end
+
     test "whose first tries have dropped out of the history still say which try it was" do
       record(push("a.example", attempt: 3))
       assert failures(open()) == ["a.example t-7f20c1… Status – Delivered on try 3"]

@@ -98,14 +98,18 @@ defmodule Phantom.Dashboard.A2AReader do
     end)
   end
 
-  # Each update's tries, the last one first.
+  # Each update's tries, the last one first. Updates are dropped while another one is
+  # tried again, so those are put apart.
   defp updates(pushes) do
-    pushes
+    {dropped, tries} = Enum.split_with(pushes, &(&1.outcome == :dropped))
+
+    tries
     |> Enum.reverse()
     |> Enum.group_by(&{&1.name, &1.task_id, &1.config_id})
     |> Enum.flat_map(fn {_webhook, tries} ->
       Enum.chunk_while(tries, [], &put_try/2, &{:cont, &1, []})
     end)
+    |> Enum.concat(Enum.map(dropped, &[&1]))
   end
 
   defp put_try(try, []), do: {:cont, [try]}
@@ -116,7 +120,7 @@ defmodule Phantom.Dashboard.A2AReader do
       else: {:cont, [try | tries]}
   end
 
-  defp ended?(last), do: last.outcome in [:ok, :dropped] or last[:retries_left] in [nil, 0]
+  defp ended?(last), do: last.outcome == :ok or last[:retries_left] in [nil, 0]
 
   defp count_updates(updates) do
     updates
