@@ -360,6 +360,10 @@ code {
   cursor: pointer;
 }
 
+.page button.link + button.link {
+  margin-left: 8px;
+}
+
 .page button.link:disabled {
   color: var(--mute);
   cursor: default;
