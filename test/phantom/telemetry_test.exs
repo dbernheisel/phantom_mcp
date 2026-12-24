@@ -39,6 +39,7 @@ defmodule Phantom.TelemetryTest.Router do
   tool :ask_badly, description: "Waits for a form, and raises with the answer"
   tool :throws, description: "Throws"
   tool :hang, description: "Never answers"
+  tool :binary_text, description: "Answers with text that JSON can't hold"
   tool :ask_url, description: "Waits for a URL"
   tool :reenter, description: "Asks, and runs again with the answer"
   tool :url_required, description: "Needs a URL visited first"
@@ -60,6 +61,9 @@ defmodule Phantom.TelemetryTest.Router do
 
   @description "An order answered from a task"
   resource "myapp://async/:id", :async_order, mime_type: "text/plain"
+
+  @description "Text that JSON can't hold"
+  resource "myapp://binary", :binary, mime_type: "text/plain"
 
   @description "The settings"
   resource "myapp://settings", :settings, mime_type: "text/plain"
@@ -97,6 +101,8 @@ defmodule Phantom.TelemetryTest.Router do
 
   def throws(_params, _session), do: throw(:ball)
   def hang(_params, session), do: {:noreply, session}
+  def binary_text(_params, session), do: {:reply, Tool.text(<<255>>), session}
+  def binary(_params, session), do: {:reply, text(<<255>>), session}
 
   def ask_url(_params, session), do: answer(Session.elicit(session, @url, await: true), session)
 
@@ -138,6 +144,12 @@ end
 
 defmodule Phantom.TelemetryTest.PlainRouter do
   use Phantom.Router, name: "Plain", vsn: "1.0"
+end
+
+defmodule Phantom.TelemetryTest.ClosedAdapter do
+  # The client is gone, so nothing can be written to it.
+  defdelegate send_chunked(payload, status, headers), to: Plug.Adapters.Test.Conn
+  def chunk(_payload, _body), do: {:error, :closed}
 end
 
 defmodule Phantom.TelemetryTest do
@@ -386,6 +398,62 @@ defmodule Phantom.TelemetryTest do
       assert_receive {:plug_conn, :sent}, @wait
       Phantom.Session.finish(stream)
       assert %{outcome: :cancelled} = ended(ref, id)
+    end
+
+    test "a call whose response can't be written", %{ref: ref, id: id} do
+      Process.flag(:trap_exit, true)
+
+      closed = fn conn ->
+        put_in(conn.adapter, {Phantom.TelemetryTest.ClosedAdapter, elem(conn.adapter, 1)})
+      end
+
+      for {method, params} <- [
+            {"tools/call", tool("async")},
+            {"resources/read", %{"uri" => "myapp://settings"}}
+          ] do
+        id = "#{method} #{id}"
+        post(id, method, params, before_call: closed)
+        assert %{outcome: :cancelled, response_size: nil} = ended(ref, id)
+        refute_ended(ref, id)
+      end
+    end
+
+    test "a call whose response can't be encoded", %{ref: ref, id: id} do
+      Process.flag(:trap_exit, true)
+
+      capture_log(fn ->
+        for {method, params} <- [
+              {"tools/call", tool("binary_text")},
+              {"resources/read", %{"uri" => "myapp://binary"}}
+            ] do
+          id = "#{method} #{id}"
+          post(id, method, params)
+          assert %{outcome: :exception, kind: :error, stacktrace: [_ | _]} = ended(ref, id)
+          refute_ended(ref, id)
+        end
+      end)
+    end
+
+    test "each call of a batch, which are all answered", %{ref: ref, id: id} do
+      calls = [
+        {"slow #{id}", "tools/call", tool("async")},
+        {"quick #{id}", "ping", %{}},
+        {"last #{id}", "tools/call", tool("async")}
+      ]
+
+      batch =
+        for {id, method, params} <- calls,
+            do: %{"jsonrpc" => "2.0", "id" => id, "method" => method, "params" => params}
+
+      :post
+      |> conn("/mcp", JSON.encode!(batch))
+      |> put_req_header("content-type", "application/json")
+      |> call(%{router: Router})
+
+      for {id, _method, _params} <- calls do
+        assert_receive {:response, ^id, "message", %{result: _}}, @wait
+        assert %{outcome: :ok} = ended(ref, id)
+      end
     end
 
     test "a handler that throws, and isn't answered", %{ref: ref, id: id} do
@@ -652,6 +720,12 @@ defmodule Phantom.TelemetryTest do
       ExUnit.CaptureIO.capture_io(:stderr, fn ->
         MockIO.push_input(ctx.input, JSON.encode!(message) <> "\n")
         assert %{outcome: :exception, name: "myapp://broken/{id}"} = ended(ctx.ref, id)
+
+        id = "binary #{ctx.id}"
+        message = %{message | id: id, params: %{uri: "myapp://binary"}}
+        MockIO.push_input(ctx.input, JSON.encode!(message) <> "\n")
+        assert %{outcome: :exception, name: "myapp://binary"} = ended(ctx.ref, id)
+        refute_ended(ctx.ref, id)
       end)
     end
   end

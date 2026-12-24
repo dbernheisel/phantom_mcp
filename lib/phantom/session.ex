@@ -941,7 +941,7 @@ defmodule Phantom.Session do
     end
 
     {request, requests} = Map.pop(state.session.requests, request_id)
-    if request, do: Telemetry.cancelled(request, state.session)
+    if request, do: Telemetry.answered(request, state.session, :cancelled)
     state = %{state | session: %{state.session | requests: requests}}
     maybe_finish(Map.put(state, :workers, workers))
   end
@@ -1233,8 +1233,8 @@ defmodule Phantom.Session do
   end
 
   @doc false
-  # Send the final response to a request. The transport tells telemetry that the
-  # request finished, because it knows the response's size once it's encoded.
+  # Send the final response to a request. The transport tells telemetry when it's
+  # written, because it knows the response's size.
   def write_response(state, request, payload) do
     # No request is waiting for some responses, or it's a notification.
     state =
@@ -1242,10 +1242,16 @@ defmodule Phantom.Session do
         do: Map.put(state, :finishing, {request, payload}),
         else: state
 
-    state
-    |> state.stream_fun.(payload.id, "message", payload)
-    # In case the transport had nowhere left to write it.
-    |> Telemetry.finish(nil)
+    try do
+      state
+      |> state.stream_fun.(payload.id, "message", payload)
+      # In case the transport had nowhere left to write it.
+      |> Telemetry.finish(nil)
+    catch
+      kind, reason ->
+        Telemetry.unsent(state, kind, reason, __STACKTRACE__)
+        :erlang.raise(kind, reason, __STACKTRACE__)
+    end
   end
 
   defp maybe_finish(state) do
@@ -1267,9 +1273,9 @@ defmodule Phantom.Session do
   end
 
   # The worker's error response comes next, unless its handler threw or exited.
-  def handle_info({:phantom_raised, request_id}, state)
+  def handle_info({:phantom_ended, request_id}, state)
       when is_map_key(state.session.requests, request_id) do
-    {:noreply, update_in(state.session.requests[request_id], &Telemetry.put_raised/1)}
+    {:noreply, update_in(state.session.requests[request_id], &Telemetry.put_ended/1)}
   end
 
   def handle_info({:DOWN, monitor_ref, :process, _pid, _reason}, state) do
@@ -1407,7 +1413,7 @@ defmodule Phantom.Session do
     end)
 
     for {_id, request} <- state.session.requests,
-        do: Telemetry.cancelled(request, state.session)
+        do: Telemetry.answered(request, state.session, :cancelled)
 
     # The HTTP transport runs this loop in its own process and returns the
     # conn as it was last sent.

@@ -204,7 +204,7 @@ the request are included).
 
 ### Durations and outcomes
 
-Attach to `[:phantom, :dispatch, :stop]`, which Phantom emits as it sends a
+Attach to `[:phantom, :dispatch, :stop]`, which Phantom emits once it has sent a
 response, and to `[:phantom, :dispatch, :exception]`, which it emits instead when
 a handler raises:
 
@@ -225,8 +225,8 @@ end
 Both events have a `trace_id` and a `span_id`. The trace ID is the client's when it
 sent a `traceparent`, or the current OpenTelemetry span's when your application
 uses OpenTelemetry. Otherwise Phantom generates one, which your tracing tool won't
-know; `trace_origin` tells them apart. Handlers run before the response is
-written, so hand slow work to another process.
+know; `trace_origin` tells them apart. Handlers run in the request's process, so
+hand slow work to another one.
 
 See `m:Phantom.Router#module-the-end-of-a-request` for everything they hold.
 

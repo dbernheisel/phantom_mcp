@@ -929,7 +929,8 @@ defmodule Phantom.Plug do
       state.conn.private.phantom.session
       |> hydrate_from_meta(request)
 
-    put_in(state.session, session)
+    # Earlier calls of a batch may still be running.
+    put_in(state.session, %{session | requests: state.session.requests})
   end
 
   defp put_request_log_level(state, %Request{} = request) do
@@ -1125,14 +1126,13 @@ defmodule Phantom.Plug do
     case payload do
       %{error: %{code: code}} when is_map_key(@error_http_statuses, code) ->
         json = JSON.encode!(payload)
-        state = Telemetry.finish(state, byte_size(json))
 
         conn =
           conn
           |> put_resp_content_type("application/json")
           |> send_resp(Map.fetch!(@error_http_statuses, code), json)
 
-        put_in(state.conn, conn)
+        Telemetry.finish(put_in(state.conn, conn), byte_size(json))
 
       _ ->
         stream_fun(put_in(state.conn, send_chunked(conn, 200)), id, event, payload)
@@ -1143,7 +1143,7 @@ defmodule Phantom.Plug do
 
   defp stream_fun(%{conn: %{halted: false}} = state, id, event, %{} = payload) do
     json = JSON.encode!(payload)
-    state |> Telemetry.finish(byte_size(json)) |> stream_fun(id, event, json)
+    state |> stream_fun(id, event, json) |> Telemetry.finish(byte_size(json))
   end
 
   defp stream_fun(%{conn: %{halted: false} = conn} = state, _id, event, payload) do

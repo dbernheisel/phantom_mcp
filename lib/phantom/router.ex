@@ -39,7 +39,8 @@ defmodule Phantom.Router do
   - `[:phantom, :dispatch, :stop]`, when the request is answered. See
     [below](#module-the-end-of-a-request).
   - `[:phantom, :dispatch, :exception]`, when its handler raises, throws or exits,
-    with the same meta and: `~w[kind reason stacktrace request session]a`
+    or its response can't be encoded as JSON, with the same meta and:
+    `~w[kind reason stacktrace request session]a`
   - `[:phantom, :task, :sent]`, when a task's state is pushed to a client that
     subscribed to it, with meta: `~w[task_id status session_id trace_id trace_origin]a`
   - `[:phantom, :elicitation, :requested]` and
@@ -58,11 +59,14 @@ defmodule Phantom.Router do
 
   Each request ends in one `[:phantom, :dispatch, :stop]` or
   `[:phantom, :dispatch, :exception]`, with the same `:telemetry_span_context` as
-  its `[:phantom, :dispatch, :start]`. A request stops right before its response is
-  written, whether the handler returned it or sent it later with
+  its `[:phantom, :dispatch, :start]`. A request stops once its response is written,
+  whether the handler returned it or sent it later with
   `Phantom.Session.respond/2`. A request that has no response, such as a
-  notification, stops once it's handled. The `duration` is from when Phantom read
+  notification, stops once it's dispatched. The `duration` is from when Phantom read
   the request.
+
+  Only a tool or prompt whose handler raises when its request has already stopped
+  has both events: after it answered, or when it was called without a request ID.
 
   Both events have this meta:
 
@@ -75,8 +79,8 @@ defmodule Phantom.Router do
     `[:phantom, :dispatch, :start]`.
   - `:outcome` — `:ok`, `:tool_error` for a result with `isError`,
     `:jsonrpc_error`, `:input_required` when the client must answer an elicitation
-    first, or `:cancelled` when the call was cancelled or its stream closed first,
-    which is also how a `subscriptions/listen` ends. It's `:exception` in
+    first, or `:cancelled` when the call was cancelled or the client was gone before
+    its response, which is also how a `subscriptions/listen` ends. It's `:exception` in
     `[:phantom, :dispatch, :exception]`.
   - `:error_code` — the code of a JSON-RPC error, or `nil`.
   - `:request_id`, `:session_id` and `:protocol_version`. Under MCP `2026-07-28`
@@ -2482,7 +2486,7 @@ defmodule Phantom.Router do
       session: session
     })
 
-    send(Process.get(:phantom_adopter), {:phantom_raised, request_id})
+    send(Process.get(:phantom_adopter), {:phantom_ended, request_id})
   end
 
   # An elicitation's answer is masked before it's merged in, as in the request:

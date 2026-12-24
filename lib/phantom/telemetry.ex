@@ -22,7 +22,7 @@ defmodule Phantom.Telemetry do
       started_at: System.monotonic_time(),
       span_context: make_ref(),
       task: nil,
-      raised: false
+      ended: false
     })
   end
 
@@ -33,7 +33,7 @@ defmodule Phantom.Telemetry do
   def put_task(session, _task), do: session
 
   @doc "Record that a request's `[:phantom, :dispatch, :exception]` is out, so it doesn't stop."
-  def put_raised(%Request{call: %{}} = request), do: put_in(request.call.raised, true)
+  def put_ended(%Request{call: %{}} = request), do: put_in(request.call.ended, true)
 
   @doc """
   Run a request's dispatch. This is `:telemetry.span/3`, except that a tool or a
@@ -102,7 +102,7 @@ defmodule Phantom.Telemetry do
   @doc """
   Emit `[:phantom, :dispatch, :stop]` for the response that
   `Phantom.Session.write_response/3` is sending, if it's sending one. The
-  transport calls this once it has encoded the response, to pass its size.
+  transport calls this once it has written the response, to pass its size.
   """
   def finish(%{finishing: {request, payload}, session: session} = state, response_size) do
     stop(request, session, payload, response_size)
@@ -111,23 +111,40 @@ defmodule Phantom.Telemetry do
 
   def finish(state, _response_size), do: state
 
-  @doc "Emit `[:phantom, :dispatch, :stop]` for a request that won't be answered any more."
-  def cancelled(%Request{} = request, session), do: stop(request, session, :cancelled, nil)
+  @doc "End a request whose response couldn't be encoded, or written as the client is gone."
+  def unsent(%{finishing: {request, _payload}, session: session}, kind, reason, stacktrace) do
+    case reason do
+      {:shutdown, {:stream_closed, _reason}} ->
+        stop(request, session, :cancelled, nil)
+
+      _ ->
+        exception(request, session, kind, reason, stacktrace, %{
+          request: request,
+          session: session
+        })
+    end
+
+    # The process may be on its way to `Phantom.Session.terminate/2`, with the
+    # state from before.
+    send(self(), {:phantom_ended, request.id})
+  end
+
+  def unsent(_state, _kind, _reason, _stacktrace), do: :ok
 
   @doc """
-  Emit `[:phantom, :dispatch, :stop]` for a request that the calling process
-  dispatched and awaited, in place of a session.
+  Emit `[:phantom, :dispatch, :stop]` for a request, unless the calling process was
+  told that it ended.
   """
   def answered(%Request{id: id} = request, session, payload) do
     receive do
-      {:phantom_raised, ^id} -> :ok
+      {:phantom_ended, ^id} -> :ok
     after
       0 -> stop(request, session, payload, nil)
     end
   end
 
   # It ended in an exception, or was never dispatched, so it didn't start.
-  defp stop(%{call: %{raised: true}}, _session, _payload, _response_size), do: :ok
+  defp stop(%{call: %{ended: true}}, _session, _payload, _response_size), do: :ok
   defp stop(%{call: nil}, _session, _payload, _response_size), do: :ok
 
   defp stop(request, session, payload, response_size) do
