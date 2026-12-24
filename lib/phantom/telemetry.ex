@@ -324,16 +324,19 @@ defmodule Phantom.Telemetry do
     }
   end
 
+  @no_trace_id String.duplicate("0", 32)
+  @no_span_id String.duplicate("0", 16)
+
   # https://www.w3.org/TR/trace-context/#traceparent-header. A later version may
   # add fields after the ones of version 00.
-  defp client_trace(%{meta: %{"traceparent" => traceparent}}) when is_binary(traceparent) do
-    with [version, trace_id, parent_span_id, rest] <-
-           Regex.run(
-             ~r/\A(?!ff)([0-9a-f]{2})-(?!0{32})([0-9a-f]{32})-(?!0{16})([0-9a-f]{16})-[0-9a-f]{2}(\z|-)/,
-             traceparent,
-             capture: :all_but_first
-           ),
-         true <- version != "00" or rest == "" do
+  defp client_trace(%{meta: %{"traceparent" => traceparent}}) do
+    with <<version::binary-size(2), ?-, trace_id::binary-size(32), ?-,
+           parent_span_id::binary-size(16), ?-, flags::binary-size(2), rest::binary>> <-
+           traceparent,
+         true <- rest == "" or (version != "00" and String.starts_with?(rest, "-")),
+         true <- version != "ff" and hex?(version) and hex?(flags),
+         true <- trace_id != @no_trace_id and hex?(trace_id),
+         true <- parent_span_id != @no_span_id and hex?(parent_span_id) do
       {copy(trace_id), copy(parent_span_id)}
     else
       _ -> nil
@@ -341,6 +344,9 @@ defmodule Phantom.Telemetry do
   end
 
   defp client_trace(_request), do: nil
+
+  defp hex?(<<char, rest::binary>>) when char in ?0..?9 or char in ?a..?f, do: hex?(rest)
+  defp hex?(rest), do: rest == ""
 
   # Whatever made a span current has loaded this module, so there's no need to
   # look for it.
