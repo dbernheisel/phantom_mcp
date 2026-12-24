@@ -321,6 +321,43 @@ defmodule Phantom.Dashboard.A2ATest do
       assert failures(view) == ["a.example t-7f20c1… Status 503 Gave up after 2 tries"]
     end
 
+    test "are told apart by their tries when an application delivers several at once" do
+      record(push("a.example", [at: ago(9)] ++ failed(attempt: 1, retries_left: 9)))
+      record(push("a.example", [at: ago(8)] ++ failed(attempt: 1, retries_left: 9)))
+      record(push("a.example", at: ago(7), attempt: 2, retries_left: 0))
+      record(push("a.example", at: ago(6), attempt: 2, retries_left: 0))
+
+      view = open()
+      assert ["a.example 2 2 0 0 2 " <> _ago] = webhooks(view)
+
+      assert failures(view) ==
+               List.duplicate("a.example t-7f20c1… Status 503 Delivered on try 2", 2)
+    end
+
+    test "say what is known, whichever of the try and the retries left an application gives" do
+      for {attempt, left, outcome} <- [
+            {nil, nil, "Failed"},
+            {nil, 2, "Failed"},
+            {nil, 0, "Gave up"},
+            {1, nil, "Failed on try 1"},
+            {1, 2, "Failed on try 1 of 3"},
+            {1, 0, "Gave up after 1 try"}
+          ] do
+        History.trim(0)
+        record(push("a.example", failed(attempt: attempt, retries_left: left)))
+        assert failures(open()) == ["a.example t-7f20c1… Status 503 #{outcome}"]
+      end
+    end
+
+    test "are put together by their try alone" do
+      record(push("a.example", [at: ago(9)] ++ failed(attempt: 1, retries_left: nil)))
+      record(push("a.example", at: ago(8), attempt: 2, retries_left: nil))
+
+      view = open()
+      assert ["a.example 1 1 0 0 1 " <> _ago] = webhooks(view)
+      assert failures(view) == ["a.example t-7f20c1… Status 503 Delivered on try 2"]
+    end
+
     test "whose first tries have dropped out of the history still say which try it was" do
       record(push("a.example", attempt: 3))
       assert failures(open()) == ["a.example t-7f20c1… Status – Delivered on try 3"]
@@ -404,8 +441,10 @@ defmodule Phantom.Dashboard.A2ATest do
       there = [
         request("orders", "GetTask", duration_us: 3_000, outcome: :jsonrpc_error),
         request("billing", "GetTask"),
-        # The same task's, but this node sends updates of its own.
-        push("a.example", [at: ago(20)] ++ failed(attempt: 2, retries_left: 0))
+        push(
+          "a.example",
+          [at: ago(20), task_id: "t-91c07e-and-more"] ++ failed(attempt: 2, retries_left: 0)
+        )
       ]
 
       Enum.each(here, &record/1)
@@ -424,9 +463,20 @@ defmodule Phantom.Dashboard.A2ATest do
       assert webhooks(view) == ["a.example 2 0 1 0 1 –"]
 
       assert failures(view) == [
-               "a.example t-7f20c1… Status 503 Gave up after 2 tries",
+               "a.example t-91c07e… Status 503 Gave up after 2 tries",
                "a.example t-7f20c1… Status 503 Failed on try 1 of 4"
              ]
+    end
+
+    test "puts an update's tries on different nodes together", %{other: other} do
+      {:ok, _apps} = :erpc.call(other, Application, :ensure_all_started, [:phantom_mcp_dashboard])
+      first = push("a.example", [at: ago(9)] ++ failed(attempt: 1, retries_left: 9))
+      :ok = :erpc.call(other, History, :record, [first])
+      record(push("a.example", at: ago(8), attempt: 2, retries_left: 0))
+
+      view = open("/runtime/a2a?node=all")
+      assert ["a.example 1 1 0 0 1 " <> _ago] = webhooks(view)
+      assert failures(view) == ["a.example t-7f20c1… Status 503 Delivered on try 2"]
     end
 
     test "names the routers without agents, unless one has some", %{other: other} do

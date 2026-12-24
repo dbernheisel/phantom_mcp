@@ -291,11 +291,14 @@ defmodule Phantom.Dashboard.A2A do
 
   defp outcome(%{state: :delivered, attempt: attempt}), do: "Delivered on try #{attempt}"
 
+  # An application that delivers it can leave out which try it was, or how many are left.
+  defp outcome(%{state: :gave_up, attempt: nil}), do: "Gave up"
+
   defp outcome(%{state: :gave_up, attempt: attempt}),
     do: "Gave up after #{count(attempt, "try", "tries")}"
 
-  # The application delivers it, and didn't say which try it was.
   defp outcome(%{attempt: nil}), do: "Failed"
+  defp outcome(%{attempt: attempt, retries_left: nil}), do: "Failed on try #{attempt}"
 
   defp outcome(%{attempt: attempt, retries_left: left}),
     do: "Failed on try #{attempt} of #{attempt + left}"

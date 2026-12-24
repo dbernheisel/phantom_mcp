@@ -321,7 +321,8 @@ webhook answered to the last try that failed, and whether Phantom gave up, deliv
 later try, or may try again.
 
 If your agent delivers its pushes itself with `Phantom.A2A.Push.deliver/3`, give that
-`:attempt` and `:retries_left`. Without them, each try counts as an update of its own.
+`:attempt` and `:retries_left`. Without `:attempt`, each try counts as an update of its own.
+A job can be tried again on another node: pick all nodes to see its tries as one update.
 
 What a message or an update says is never stored. A webhook shows as its host only, since the
 rest of its URL can hold a secret, and a task's ID as its first 8 characters, since the whole

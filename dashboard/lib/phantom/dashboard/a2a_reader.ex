@@ -2,9 +2,10 @@ defmodule Phantom.Dashboard.A2AReader do
   @moduledoc false
   # Reads the A2A requests and pushes in each node's history for the A2A page.
   #
-  # The history has an entry for each try to deliver an update. The node that made an
-  # update delivers it, one at a time for each task and webhook, so each node puts its own
-  # tries together.
+  # The history has an entry for each try to deliver an update. Phantom delivers a task's
+  # updates one at a time, from the node that made them. An application that delivers them
+  # from jobs can try several at once, and each try on another node, so the tries are put
+  # together here and not on each node.
   #
   # The history can't say that a router has no agents, so the routers themselves do.
 
@@ -20,6 +21,7 @@ defmodule Phantom.Dashboard.A2AReader do
   def read(%{"nodes" => [picked]}, opts) do
     {answers, errors} = HistoryReader.read(picked, __MODULE__, [], opts)
     each = fn key -> Enum.flat_map(answers, fn {_node, answer} -> answer[key] end) end
+    updates = updates(each.(:pushes))
 
     {:ok,
      %{
@@ -27,8 +29,8 @@ defmodule Phantom.Dashboard.A2AReader do
        notes: [],
        errors: errors,
        requests: requests(each.(:requests)),
-       webhooks: webhooks(each.(:webhooks)),
-       failures: Enum.sort_by(each.(:failures), & &1.at, :desc),
+       webhooks: webhooks(updates),
+       failures: failures(updates),
        without_agents: without_agents(each.(:routers)),
        histories: HistoryReader.histories(answers)
      }}
@@ -66,18 +68,102 @@ defmodule Phantom.Dashboard.A2AReader do
 
   defp add(one, other), do: Map.merge(one, other, fn _key, a, b -> a + b end)
 
-  defp webhooks(rows) do
-    rows
-    |> Enum.group_by(& &1.host)
-    |> Enum.map(fn {host, rows} ->
-      last = for %{last_delivered_at: at} when at != nil <- rows, do: at
+  ## The tries of the pushes, from every node
 
-      rows
-      |> Enum.map(& &1.counts)
-      |> Enum.reduce(&add/2)
-      |> Map.merge(%{host: host, last_delivered_at: Enum.max(last, fn -> nil end)})
+  # Each update's tries, the last one first. A dropped one has none.
+  defp updates(pushes) do
+    {dropped, tries} = Enum.split_with(pushes, &(&1.outcome == :dropped))
+
+    tries
+    |> Enum.sort_by(& &1.at)
+    |> Enum.group_by(&{&1.host, &1.task_id, &1.config_id, &1.update})
+    |> Enum.flat_map(fn {_webhook, tries} ->
+      {open, ended} = Enum.reduce(tries, {[], []}, &put_try/2)
+      open ++ ended
+    end)
+    |> Enum.concat(Enum.map(dropped, &[&1]))
+  end
+
+  # The history doesn't say which update a try is of. It's put with the newest one that
+  # waits for it, and the counts are the same if that was another one's.
+  defp put_try(try, {open, ended}) do
+    {earlier, open} = pop_earlier(try, open)
+    update = [try | earlier]
+    if ended?(try), do: {open, [update | ended]}, else: {[update | open], ended}
+  end
+
+  defp pop_earlier(%{attempt: attempt}, open) do
+    earlier =
+      for {[last | _], index} <- Enum.with_index(open),
+          is_integer(attempt) and last.attempt < attempt,
+          do: {attempt - last.attempt, index}
+
+    case earlier do
+      [] -> {[], open}
+      earlier -> List.pop_at(open, earlier |> Enum.min() |> elem(1))
+    end
+  end
+
+  # Without its number, a try can't be put with another.
+  defp ended?(try), do: try.outcome == :ok or try.attempt == nil or try.retries_left == 0
+
+  defp webhooks(updates) do
+    updates
+    |> Enum.group_by(fn [last | _] -> last.host end)
+    |> Enum.map(fn {host, updates} ->
+      states = Enum.frequencies_by(updates, &state/1)
+
+      %{
+        host: host,
+        updates: length(updates),
+        delivered: Map.get(states, :delivered, 0),
+        gave_up: Map.get(states, :gave_up, 0),
+        dropped: Map.get(states, :dropped, 0),
+        retries: updates |> Enum.concat() |> Enum.count(&retry?/1),
+        last_delivered_at:
+          for([%{outcome: :ok, at: at} | _] <- updates, do: at) |> Enum.max(fn -> nil end)
+      }
     end)
     |> Enum.sort_by(&{-(&1.gave_up + &1.dropped), -&1.updates, &1.host})
+  end
+
+  defp state([%{outcome: :ok} | _]), do: :delivered
+  defp state([%{outcome: :dropped} | _]), do: :dropped
+  defp state([%{retries_left: 0} | _]), do: :gave_up
+  defp state(_may_be_tried_again), do: :failed
+
+  defp retry?(try), do: is_integer(try.attempt) and try.attempt > 1
+
+  defp failures(updates) do
+    updates
+    |> Enum.filter(&failed?/1)
+    |> Enum.map(&failure/1)
+    |> Enum.sort_by(& &1.at, :desc)
+  end
+
+  # A dropped update was never tried, so it's only counted.
+  defp failed?([last | _] = tries) do
+    case state(tries) do
+      :delivered -> retry?(last)
+      :dropped -> false
+      _failed -> true
+    end
+  end
+
+  defp failure([last | _] = tries) do
+    failed = Enum.find(tries, &(&1.outcome != :ok))
+
+    %{
+      at: last.at,
+      host: last.host,
+      task: start_of_id(last.task_id),
+      update: last.update,
+      state: state(tries),
+      attempt: last.attempt,
+      retries_left: last.retries_left,
+      error_code: failed[:error_code],
+      error_class: failed[:error_class]
+    }
   end
 
   ## On each node
@@ -85,12 +171,10 @@ defmodule Phantom.Dashboard.A2AReader do
   @doc false
   def on_node do
     {entries, history} = HistoryReader.entries()
-    updates = entries |> Enum.filter(&push?/1) |> updates()
 
     %{
       requests: entries |> Enum.filter(&is_map_key(&1, :agent_id)) |> count_requests(),
-      webhooks: count_updates(updates),
-      failures: updates |> Enum.filter(&failed?/1) |> Enum.map(&failure/1),
+      pushes: for(entry <- Enum.reverse(entries), push?(entry), do: push(entry)),
       routers:
         for({router, agents?} <- Router.A2A.loaded_routers(), do: {inspect(router), agents?}),
       history: history
@@ -113,80 +197,18 @@ defmodule Phantom.Dashboard.A2AReader do
     end)
   end
 
-  # Each update's tries, the last one first. Updates are dropped while another one is
-  # tried again, so those are put apart.
-  defp updates(pushes) do
-    {dropped, tries} = Enum.split_with(pushes, &(&1.outcome == :dropped))
-
-    tries
-    |> Enum.reverse()
-    |> Enum.group_by(&{&1.name, &1.task_id, &1.config_id})
-    |> Enum.flat_map(fn {_webhook, tries} ->
-      Enum.chunk_while(tries, [], &put_try/2, &{:cont, &1, []})
-    end)
-    |> Enum.concat(Enum.map(dropped, &[&1]))
-  end
-
-  defp put_try(try, []), do: {:cont, [try]}
-
-  defp put_try(try, [last | _] = tries) do
-    if ended?(last) or try[:attempt] in [nil, 1],
-      do: {:cont, tries, [try]},
-      else: {:cont, [try | tries]}
-  end
-
-  defp ended?(last), do: last.outcome == :ok or last[:retries_left] in [nil, 0]
-
-  defp count_updates(updates) do
-    updates
-    |> Enum.group_by(fn [last | _] -> last.name end)
-    |> Enum.map(fn {host, updates} ->
-      states = Enum.frequencies_by(updates, &state/1)
-
-      %{
-        host: host |> given() |> cut(),
-        counts: %{
-          updates: length(updates),
-          delivered: Map.get(states, :delivered, 0),
-          gave_up: Map.get(states, :gave_up, 0),
-          dropped: Map.get(states, :dropped, 0),
-          retries: updates |> Enum.concat() |> Enum.count(&retry?/1)
-        },
-        last_delivered_at:
-          for([%{outcome: :ok, at: at} | _] <- updates, do: at) |> Enum.max(fn -> nil end)
-      }
-    end)
-  end
-
-  defp state([%{outcome: :ok} | _]), do: :delivered
-  defp state([%{outcome: :dropped} | _]), do: :dropped
-  defp state([%{retries_left: 0} | _]), do: :gave_up
-  defp state(_may_be_tried_again), do: :failed
-
-  defp retry?(try), do: is_integer(try[:attempt]) and try.attempt > 1
-
-  # A dropped update was never tried, so it's only counted.
-  defp failed?([last | _] = tries) do
-    case state(tries) do
-      :delivered -> retry?(last)
-      :dropped -> false
-      _failed -> true
-    end
-  end
-
-  defp failure([last | _] = tries) do
-    failed = Enum.find(tries, &(&1.outcome != :ok))
-
+  defp push(entry) do
     %{
-      at: last.at,
-      host: last.name |> given() |> cut(),
-      task: start_of_id(last.task_id),
-      update: last[:update],
-      state: state(tries),
-      attempt: last[:attempt],
-      retries_left: last[:retries_left],
-      error_code: failed[:error_code],
-      error_class: failed[:error_class]
+      at: entry.at,
+      host: entry.name |> given() |> cut(),
+      task_id: entry.task_id,
+      config_id: entry.config_id,
+      update: entry[:update],
+      attempt: entry[:attempt],
+      retries_left: entry[:retries_left],
+      outcome: entry.outcome,
+      error_code: entry[:error_code],
+      error_class: entry[:error_class]
     }
   end
 end
