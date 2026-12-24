@@ -262,6 +262,37 @@ defmodule Phantom.Dashboard.CallsTest do
       assert length(rows(view)) == 1
     end
 
+    test "of the kind picked before don't show while the page reads" do
+      {os_pid, stuck} = Peer.start_stuck(:dashboard_calls_slow)
+      on_exit(fn -> Peer.kill(os_pid, stuck) end)
+      record(outcome: :tool_error)
+      view = open("/hurried/calls?node=all")
+
+      for {pick, read} <- [{"Exception 0", "No failures of this kind."}, {"All 1", "96 bytes"}] do
+        view |> element("#calls-failures-kind button", pick) |> render_click()
+        assert has_element?(view, "#calls-failures-kind [aria-pressed=true]", pick)
+        assert has_element?(view, "#calls [role=status]", "Loading…")
+        refute has_element?(view, "#calls-failures")
+        refute has_element?(view, "#calls", "No failures of this kind.")
+
+        render_async(view, @timeout)
+        refute has_element?(view, "#calls [role=status]")
+        assert has_element?(view, "#calls", read)
+      end
+    end
+
+    test "stay, with their own kind picked, when reading another fails" do
+      record(outcome: :tool_error)
+      {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: %{"page" => Calls})
+      render_async(view, @timeout)
+
+      send(view.pid, {:runtime_opts, timeout: :never})
+      click(view, "#page-failures-kind button", "Exception 0")
+      assert has_element?(view, "[role=alert]", "This is what was read before.")
+      assert has_element?(view, "#page-failures-kind [aria-pressed=true]", "All 1")
+      assert has_element?(view, "#page-failures", "96 bytes")
+    end
+
     test "show 5, and more on request" do
       for n <- 1..41, do: record(outcome: :tool_error, at: @at + n)
       view = open()
@@ -422,6 +453,24 @@ defmodule Phantom.Dashboard.CallsTest do
       view = open()
       assert has_element?(view, "#calls", ~r/No calls yet\. Phantom has recorded since \d\d:\d\d/)
       assert has_element?(view, "#calls", "A call shows here after it finishes.")
+    end
+
+    test "doesn't say none were made when other entries took their place" do
+      start_supervised!(Recorder)
+      record([])
+      for n <- 1..999, do: record(method: "a2a/push", name: "example.com", at: @at + n)
+      assert ["refund_order " <> _] = rows(open())
+
+      record(method: "a2a/push", name: "example.com", at: @at + 1_000_000)
+      view = open()
+      refute has_element?(view, "#calls", "No calls yet")
+      assert has_element?(view, "#calls", "No calls in the history.")
+      assert has_element?(view, "#calls", "It has only other entries, such as A2A requests.")
+
+      assert texts(view, "#calls-history li") == [
+               "History on #{node()} goes back to 2026-12-23 14:00:00. " <>
+                 "It's full, so each new entry drops the oldest."
+             ]
     end
   end
 

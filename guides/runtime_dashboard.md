@@ -156,8 +156,9 @@ request, and an exception's stack trace:
 - The trace ID says where it's from. Phantom makes one only when the client sent none
   and no OpenTelemetry span was current, and your tracing tool doesn't know that one.
 
-The page counts what the history still has. Under the failures it says how far back
-that goes on each node, and whether the history is full.
+The page counts what the history still has. At the end it says how far back that goes
+on each node, and whether the history is full. Other traffic, such as A2A requests,
+shares the history's bound, so a lot of it can push calls out.
 
 ## Processes
 

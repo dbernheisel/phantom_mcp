@@ -104,7 +104,7 @@ defmodule Phantom.Dashboard.Calls do
           <.failures
             id={@id}
             calls={calls}
-            kind={@kind}
+            kind={if @calls.loading, do: @kind, else: calls.kind}
             opened={@opened}
             all_nodes?={@selected == "all"}
             myself={@myself}
@@ -129,10 +129,13 @@ defmodule Phantom.Dashboard.Calls do
     ~H"""
     <%= if @since do %>
       <p>
-        No calls yet{if @calls.errors != [], do: " on the nodes that answered"}.
+        No calls {if entries?(@calls), do: "in the history", else: "yet"}{if @calls.errors != [],
+          do: " on the nodes that answered"}.
         Phantom has recorded since {time(@since, @calls.read_at)} UTC.
       </p>
-      <p class="fine">A call shows here after it finishes.</p>
+      <p class="fine">
+        {if entries?(@calls), do: "It has only other entries, such as A2A requests."} A call shows here after it finishes.
+      </p>
     <% else %>
       <p>Phantom isn't recording calls.</p>
       <p>Turn it on in your configuration. Calls made before then aren't shown.</p>
@@ -248,6 +251,8 @@ defmodule Phantom.Dashboard.Calls do
     <%= cond do %>
       <% @all == 0 -> %>
         <p>{none_failed(@calls.total)}</p>
+      <% @calls.kind != @kind -> %>
+        <div role="status" class="loading"><span>Loading…</span></div>
       <% @calls.failures == [] -> %>
         <p>No failures of this kind.</p>
       <% true -> %>
@@ -350,10 +355,13 @@ defmodule Phantom.Dashboard.Calls do
 
   ## How far back it goes
 
-  defp histories?(%{total: total, histories: histories}) do
+  defp histories?(%{histories: histories} = calls) do
     recording = histories |> Enum.map(&(&1.recording_since != nil)) |> Enum.uniq()
-    histories != [] and (total > 0 or length(recording) > 1)
+    entries?(calls) or length(recording) > 1
   end
+
+  # Such as A2A requests, which can push every call out of a full history.
+  defp entries?(%{histories: histories}), do: Enum.any?(histories, & &1.oldest_at)
 
   defp histories(assigns) do
     ~H"""

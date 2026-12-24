@@ -33,7 +33,7 @@ defmodule Phantom.Dashboard.CallReader do
       for {node, {class, reason}} when class != :ok <- Enum.zip(nodes, results),
           do: %{node: to_string(node), error: error(class, reason)}
 
-    {:ok, add_up(answers, limit, errors ++ failed)}
+    {:ok, answers |> add_up(limit, errors ++ failed) |> Map.put(:kind, kind)}
   end
 
   defp resolve("all"), do: {[node() | Node.list()], []}

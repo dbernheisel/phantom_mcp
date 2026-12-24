@@ -14,6 +14,9 @@ defmodule Phantom.DashboardTest.PageLive do
      )}
   end
 
+  def handle_info({:runtime_opts, runtime_opts}, socket),
+    do: {:noreply, assign(socket, runtime_opts: runtime_opts)}
+
   def render(assigns) do
     ~H"""
     <h1>Admin</h1>
