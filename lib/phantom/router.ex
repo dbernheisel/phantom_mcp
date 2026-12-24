@@ -70,12 +70,15 @@ defmodule Phantom.Router do
   - `:method` and `:name` — the tool, prompt or resource template, or `nil` for
     other methods.
   - `:params` — as in `[:phantom, :dispatch, :start]`, but without `_meta`, and
-    with the client's answers to elicitations and a webhook's secret masked.
+    with a `requestState`, the client's answers to elicitations and a webhook's
+    secret masked, and only the host of its URL.
   - `:outcome` — `:ok`, `:tool_error` for a result with `isError`,
     `:jsonrpc_error`, `:exception` when the handler raised, or `:input_required`
     when the client must answer an elicitation first.
   - `:error_code` — the code of a JSON-RPC error, or `nil`.
   - `:kind`, `:reason` and `:stacktrace` — only when the outcome is `:exception`.
+    The stacktrace has no arguments. The reason is what the handler raised, so it
+    can hold values your code put in it.
   - `:request_id`, `:session_id` and `:protocol_version`. Under MCP `2026-07-28`
     each request has a session of its own, so group those by `:trace_id`.
   - `:client_info` — `%{name: name, version: version}` as the client reports
@@ -84,14 +87,16 @@ defmodule Phantom.Router do
     in a stream.
   - `:task` — `%{id: id, status: status}` when a tool answered with a
     `Phantom.Tasks`, and for `tasks/get`, `tasks/update` and `tasks/cancel`, or
-    `nil`. For the last two it's the status before the request changed it.
+    `nil`. For the last two it's the status before the request changed it. A
+    task's ID acts as a bearer token, so protect the events you store.
   - `:trace_id`, `:span_id`, `:parent_span_id` and `:trace_origin` — see below.
 
   A resource is recorded as its template, such as `myapp://orders/{id}`, in both
   `:name` and the `"uri"` of `:params`, because the parameters in a URI can't be
   declared with `redact: true`. For a URI that matches no template, only the
-  scheme is kept, such as `myapp://`. When reading a resource with parameters
-  raises, `:reason` has no message and `:stacktrace` no arguments.
+  scheme is kept, such as `myapp://`. The message in `:reason` is masked when
+  reading a resource with parameters raises, or a request that answers an
+  elicitation does.
 
   A notification, a cancelled request, and a `subscriptions/listen` have no
   response, so they have no event.

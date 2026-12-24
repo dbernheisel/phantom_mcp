@@ -36,6 +36,8 @@ defmodule Phantom.FinishedEventTest.Router do
   tool :start_task, description: "Answers with a task"
   tool :ask, description: "Waits for a form"
   tool :ask_briefly, description: "Waits for a form, but not for long"
+  tool :ask_badly, description: "Waits for a form, and raises with the answer"
+  tool :mismatch, description: "Has no clause for its arguments"
   tool :ask_url, description: "Waits for a URL"
   tool :reenter, description: "Asks, and runs again with the answer"
   tool :url_required, description: "Needs a URL visited first"
@@ -87,6 +89,13 @@ defmodule Phantom.FinishedEventTest.Router do
   def ask_briefly(_params, session),
     do: answer(Session.elicit(session, @form, await: true, timeout: 20), session)
 
+  def ask_badly(_params, session) do
+    {:ok, answer} = Session.elicit(session, @form, await: true)
+    raise "can't use #{inspect(answer)}"
+  end
+
+  def mismatch(%{"never" => "sent"}, session), do: {:reply, Tool.text("ok"), session}
+
   def ask_url(_params, session), do: answer(Session.elicit(session, @url, await: true), session)
 
   def reenter(_params, %Session{state: :asked} = session),
@@ -132,6 +141,7 @@ end
 defmodule Phantom.FinishedEventTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog, only: [capture_log: 1]
   import Phantom.TestDispatcher, only: [call: 2]
   import Plug.Conn
   import Plug.Test, only: [conn: 3]
@@ -606,13 +616,29 @@ defmodule Phantom.FinishedEventTest do
       assert event.params["inputResponses"]["declined"] == %{"action" => "decline"}
     end
 
-    test "never hold a webhook's secret", %{ref: ref, id: id} do
-      delivery = %{"mode" => "webhook", "url" => "https://example.com", "secret" => "wh_s3cret"}
+    test "aren't in the stacktrace", %{ref: ref, id: id} do
+      params = Map.put(tool("mismatch"), "arguments", %{"note" => "arg_s3cret"})
+
+      capture_log(fn ->
+        modern(id, "tools/call", params)
+        assert %{outcome: :exception, reason: %FunctionClauseError{}} = event = finished(ref, id)
+        assert [{Router, :mismatch, 2, _} | _] = event.stacktrace
+        refute inspect(event.stacktrace, limit: :infinity) =~ "s3cret"
+      end)
+    end
+
+    test "never hold a webhook's secret or what's in its URL", %{ref: ref, id: id} do
+      delivery = %{
+        "mode" => "webhook",
+        "url" => "https://user:url_s3cret@example.com/path_s3cret?token=query_s3cret",
+        "secret" => "wh_s3cret"
+      }
+
       params = %{"name" => "changed", "arguments" => %{}, "delivery" => delivery}
       modern(id, "events/subscribe", params)
       event = finished(ref, id)
       refute all(event) =~ "s3cret"
-      assert %{"delivery" => %{"url" => "https://example.com"}} = event.params
+      assert %{"delivery" => %{"url" => "example.com"}} = event.params
     end
   end
 
@@ -633,7 +659,7 @@ defmodule Phantom.FinishedEventTest do
     test "is recorded as its template when reading it raises", %{ref: ref, id: id} do
       Process.flag(:trap_exit, true)
 
-      ExUnit.CaptureLog.capture_log(fn ->
+      capture_log(fn ->
         for {uri, exception} <- [
               {"myapp://broken/4242", RuntimeError},
               {"myapp://broken/missing", KeyError}
@@ -844,6 +870,23 @@ defmodule Phantom.FinishedEventTest do
         assert %{outcome: :ok} = finished(ref, follow_up)
         for event <- [requested, resolved], do: refute(all(event) =~ "s3cret")
       end
+    end
+
+    test "an exception after the answer doesn't hold it", %{ref: ref, id: id} do
+      capture_log(fn ->
+        modern(id, "tools/call", tool("ask_badly"))
+        assert_receive {:response, ^id, "message", %{result: %{requestState: token}}}, @wait
+
+        follow_up = "follow-up #{id}"
+        answer = %{"action" => "accept", "content" => %{"color" => "answer_s3cret"}}
+        answers = %{"requestState" => token, "inputResponses" => %{"elicitation" => answer}}
+        modern(follow_up, "tools/call", Map.merge(tool("ask_badly"), answers))
+
+        event = finished(ref, follow_up)
+        assert %{outcome: :exception, reason: %RuntimeError{}} = event
+        refute all(event) =~ "s3cret"
+        refute all(event) =~ token
+      end)
     end
 
     test "is resolved by its timeout", %{ref: ref, id: id} do

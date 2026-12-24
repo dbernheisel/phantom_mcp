@@ -95,14 +95,14 @@ defmodule Phantom.Telemetry do
   # Handlers build results and errors with either kind of key.
   defp field(map, key), do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
 
-  # What a resource raises can hold the parameters of its URI.
+  # What a handler raises can hold the parameters of a resource's URI, or the
+  # client's answer to an elicitation. The arguments in a stacktrace can also hold
+  # the whole session.
   defp failure_metadata(%{call: %{failure: {kind, reason, stacktrace}}, params: params}, uri) do
-    {reason, stacktrace} =
-      if params["uri"] == uri,
-        do: {reason, stacktrace},
-        else: JSONSchema.redact_failure(kind, reason, stacktrace)
+    {redacted, stacktrace} = JSONSchema.redact_failure(kind, reason, stacktrace)
+    redact? = params["uri"] != uri or is_map_key(params, "inputResponses")
 
-    %{kind: kind, reason: reason, stacktrace: stacktrace}
+    %{kind: kind, reason: if(redact?, do: redacted, else: reason), stacktrace: stacktrace}
   end
 
   defp failure_metadata(_request, _uri), do: %{}
@@ -136,11 +136,23 @@ defmodule Phantom.Telemetry do
     |> Map.delete("_meta")
     |> Map.new(fn
       {"uri", _uri} -> {"uri", uri}
+      {"requestState", _token} -> {"requestState", JSONSchema.mask()}
       {"inputResponses", responses} -> {"inputResponses", mask_answers(responses)}
-      {"delivery", %{"secret" => _} = to} -> {"delivery", %{to | "secret" => JSONSchema.mask()}}
+      {"delivery", delivery} -> {"delivery", mask_delivery(delivery)}
       param -> param
     end)
   end
+
+  # A webhook's URL can hold a token, like an elicitation's.
+  defp mask_delivery(%{} = delivery) do
+    Map.new(delivery, fn
+      {"mode", mode} -> {"mode", mode}
+      {"url", url} when is_binary(url) -> {"url", url_host(url)}
+      {key, _value} -> {key, JSONSchema.mask()}
+    end)
+  end
+
+  defp mask_delivery(_delivery), do: JSONSchema.mask()
 
   defp mask_answers(%{} = responses),
     do: Map.new(responses, fn {key, response} -> {key, mask_answer(response)} end)
