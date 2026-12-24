@@ -44,43 +44,78 @@ defmodule Phantom.Utils do
   temporary files beside it are only as private as their folder. A folder that
   exists keeps its mode, and a warning is logged when other users have access.
 
-  A new folder gets its mode under another name, and is then renamed, so callers
-  that start together never find it open to others.
+  Call it before trapping exits, since it runs commands. On this node, callers
+  that start together wait for the first to finish the folder.
 
   `Phantom.Dashboard.History.DETSStore`, in `phantom_mcp_dashboard`, calls it too.
   """
   def create_private_folder(path) do
     folder = Path.dirname(path)
 
-    case File.stat(folder) do
-      {:ok, %{type: :directory, mode: mode}} -> warn_when_shared(folder, path, mode &&& 0o777)
-      {:ok, _not_a_folder} -> {:error, :enotdir}
-      {:error, :enoent} -> create_private_folder(folder, path)
+    :global.trans({{__MODULE__, folder}, self()}, fn -> ensure_folder(folder, path) end, [node()])
+  end
+
+  defp ensure_folder(folder, path) do
+    with {:error, :enoent} <- File.stat(folder),
+         :ok <- File.mkdir_p(Path.dirname(folder)),
+         :ok <- make_private_dir(folder) do
+      drop_inherited_access(folder)
+    else
+      {:ok, _exists} -> warn_when_shared(folder, path)
+      {:error, :eexist} -> warn_when_shared(folder, path)
       error -> error
     end
   end
 
-  defp create_private_folder(folder, path) do
-    new = "#{folder}.#{Base.url_encode64(:crypto.strong_rand_bytes(9))}"
-
-    with :ok <- File.mkdir_p(Path.dirname(folder)),
-         :ok <- File.mkdir(new),
-         :ok <- File.chmod(new, 0o700),
-         {:error, reason} <- File.rename(new, folder) do
-      File.rmdir(new)
-      # Another caller's folder already has a file in it.
-      if reason == :eexist, do: create_private_folder(path), else: {:error, reason}
+  # `File.mkdir/1` takes no mode, and until a chmod others could enter the
+  # folder. It's for when there's no shell, and says why the folder can't be
+  # created.
+  defp make_private_dir(folder) do
+    case run("sh", ["-c", ~S(umask 077 && mkdir -m 700 -- "$1"), "sh", folder]) do
+      :ok -> :ok
+      :error -> with :ok <- File.mkdir(folder), do: File.chmod(folder, 0o700)
     end
   end
 
-  defp warn_when_shared(_folder, _path, mode) when (mode &&& 0o077) == 0, do: :ok
+  # On macOS, a new folder can inherit an access control list, which applies
+  # whatever its mode is. Elsewhere the mode limits it.
+  defp drop_inherited_access(folder) do
+    with {:unix, :darwin} <- :os.type(),
+         :error <- run("/bin/chmod", ["-N", folder]) do
+      File.rmdir(folder)
+      {:error, :enotsup}
+    else
+      _private -> :ok
+    end
+  end
 
-  defp warn_when_shared(folder, path, mode) do
-    Logger.warning(
-      "#{folder} is open to other users (mode #{Integer.to_string(mode, 8)}). " <>
-        "They may be able to read #{Path.basename(path)} while it's created or repaired. " <>
-        "Keep it in a folder only the application's user can enter (mode 700)."
-    )
+  defp run(command, args) do
+    with command when is_binary(command) <- System.find_executable(command),
+         {_output, 0} <- System.cmd(command, args, stderr_to_stdout: true) do
+      :ok
+    else
+      _failed -> :error
+    end
+  end
+
+  defp warn_when_shared(folder, path) do
+    case File.stat(folder) do
+      {:ok, %{type: :directory, mode: mode}} when (mode &&& 0o077) != 0 ->
+        Logger.warning(
+          "#{folder} is open to other users (mode #{Integer.to_string(mode &&& 0o777, 8)}). " <>
+            "They may be able to read #{Path.basename(path)} while it's created or repaired. " <>
+            "Keep it in a folder only the application's user can enter (mode 700)."
+        )
+
+      {:ok, %{type: :directory}} ->
+        :ok
+
+      {:ok, _not_a_folder} ->
+        {:error, :enotdir}
+
+      error ->
+        error
+    end
   end
 
   @doc false

@@ -29,10 +29,10 @@ defmodule Phantom.Event.Webhook.DETSStore do
   creates it that way, with mode `0700`.
 
   The store never changes a folder that exists, and logs a warning when it starts
-  if other users have access to it. The file itself is set to `0600` once it's
-  open, but in such a folder others may read it for a moment when it's created,
-  and its temporary copies while it's repaired, which happens when a node was
-  killed during a write.
+  if its mode gives other users access. It doesn't check access control lists.
+  The file itself is set to `0600` once it's open, but in such a folder others may
+  read it for a moment when it's created, and its temporary copies while it's
+  repaired, which happens when a node was killed during a write.
 
   ## Options
 

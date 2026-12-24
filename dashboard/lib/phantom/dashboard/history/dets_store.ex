@@ -41,10 +41,10 @@ defmodule Phantom.Dashboard.History.DETSStore do
   it that way, with mode `0700`.
 
   The store never changes a folder that exists, and logs a warning when it starts
-  if other users have access to it. The file itself is set to `0600` once it's
-  open, but in such a folder others may read it for a moment when it's created,
-  and its temporary copies while it's repaired, which happens when a node was
-  killed during a save.
+  if its mode gives other users access. It doesn't check access control lists.
+  The file itself is set to `0600` once it's open, but in such a folder others may
+  read it for a moment when it's created, and its temporary copies while it's
+  repaired, which happens when a node was killed during a save.
   """
 
   @behaviour Phantom.Dashboard.History.Store
@@ -88,9 +88,9 @@ defmodule Phantom.Dashboard.History.DETSStore do
   def init(opts) do
     name = opts[:name]
     path = Keyword.fetch!(opts, :path)
-    Process.flag(:trap_exit, true)
 
     with :ok <- Phantom.Utils.create_private_folder(path),
+         _ = Process.flag(:trap_exit, true),
          {:ok, ^name} <- :dets.open_file(name, file: String.to_charlist(path), type: :set),
          :ok <- File.chmod(path, 0o600),
          ^name <- name |> Table.create() |> then(&:dets.to_ets(name, &1)) do
