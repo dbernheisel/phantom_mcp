@@ -303,7 +303,9 @@ A2A shows the traffic of your [A2A agents](a2a.md), from the [call history](#cal
 answered with a protocol error, or raised. It counts neither a task that your agent answers as
 failed nor an error after a stream started, and a request turned away before it reached an
 agent, such as one without authorization, isn't here. A streamed request takes as long as its
-stream stays open.
+stream stays open. Without requests, the page names your routers when none of them has an
+agent. It finds the ones that are loaded: all of them in a release, and in development those
+that were used.
 
 **Pushes, by webhook** counts the updates about tasks that Phantom sent to clients' webhooks:
 

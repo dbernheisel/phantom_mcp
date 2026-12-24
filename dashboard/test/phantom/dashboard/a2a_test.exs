@@ -13,6 +13,7 @@ defmodule Phantom.Dashboard.A2ATest do
   alias Phantom.DashboardTest.BrokenStore
   alias Phantom.DashboardTest.MCP
   alias Phantom.DashboardTest.MCPRouter
+  alias Phantom.DashboardTest.OrdersRouter
   alias Phantom.DashboardTest.PageLive
   alias Phantom.DashboardTest.Peer
   alias Phantom.DashboardTest.WebhookClient
@@ -22,6 +23,8 @@ defmodule Phantom.Dashboard.A2ATest do
 
   setup do
     History.trim(0)
+    # A router with an agent, which this node only finds once it's loaded.
+    Code.ensure_loaded!(MCPRouter)
 
     on_exit(fn ->
       Application.delete_env(:phantom_mcp_dashboard, :history)
@@ -424,6 +427,33 @@ defmodule Phantom.Dashboard.A2ATest do
                "a.example t-7f20c1… Status 503 Gave up after 2 tries",
                "a.example t-7f20c1… Status 503 Failed on try 1 of 4"
              ]
+    end
+
+    test "names the routers without agents, unless one has some", %{other: other} do
+      {:ok, _apps} = :erpc.call(other, Application, :ensure_all_started, [:phantom_mcp_dashboard])
+      :ok = :erpc.call(other, History, :record, [%{at: ago(60), method: "mine"}])
+
+      view = open("/runtime/a2a?node=#{other}")
+      assert has_element?(view, "#a2a", "No A2A requests in the history on #{other}.")
+
+      :erpc.call(other, Code, :ensure_loaded!, [OrdersRouter])
+      view = open("/runtime/a2a?node=#{other}")
+
+      assert texts(view, "#a2a-no-agents") == [
+               "Phantom.DashboardTest.OrdersRouter has no A2A agents."
+             ]
+
+      refute has_element?(view, "#a2a", "No A2A requests")
+      assert has_element?(view, "#a2a", "No updates pushed to a webhook")
+
+      view = open("/runtime/a2a?node=all")
+      refute has_element?(view, "#a2a-no-agents")
+      assert has_element?(view, "#a2a", "No A2A requests in the history.")
+
+      :ok = :erpc.call(other, History, :record, [request("removed-since", "GetTask")])
+      view = open("/runtime/a2a?node=#{other}")
+      refute has_element?(view, "#a2a-no-agents")
+      assert [_request] = requests(view)
     end
 
     test "names one that doesn't answer, beside what the others have", %{other: other} do

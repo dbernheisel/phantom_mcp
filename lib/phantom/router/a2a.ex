@@ -56,6 +56,18 @@ defmodule Phantom.Router.A2A do
     {:ok, paths, nil}
   end
 
+  @doc """
+  The routers loaded on this node, each with whether it has agents.
+
+  `Phantom.Cache.routers/0` doesn't have one that serves only A2A. A release loads every
+  module when it starts, and otherwise a router is loaded when it's first used.
+  """
+  def loaded_routers do
+    for {module, _file} <- :code.all_loaded(),
+        function_exported?(module, :__phantom__, 1),
+        do: {module, module.__phantom__(:info).agents != []}
+  end
+
   @doc false
   # The router's `__phantom_agent__/2`: a function head per route, matched with
   # `Plug.Router`'s path syntax, so a request path finds its route by pattern match.

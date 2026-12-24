@@ -4,7 +4,7 @@ defmodule Phantom.Dashboard.A2A do
   long it takes, and whether the updates pushed to their webhooks arrive.
 
   It reads `Phantom.Dashboard.History`, which records nothing until you turn on
-  `:capture`. It never has what a message or an update says, or more of a webhook's URL
+  `:capture`, and whether your routers have agents. It never has what a message or an update says, or more of a webhook's URL
   than its host.
 
   Show it in a LiveView of your own with only an `id`. That LiveView decides
@@ -103,6 +103,19 @@ defmodule Phantom.Dashboard.A2A do
   defp pushed(webhooks), do: sum(webhooks, :updates) - sum(webhooks, :dropped)
 
   ## The requests
+
+  defp requests(%{history: %{requests: [], without_agents: [_ | _]}} = assigns) do
+    ~H"""
+    <h2 class="title">Requests</h2>
+    <p id={"#{@id}-no-agents"}>
+      <%= for {router, n} <- Enum.with_index(@history.without_agents) do %>
+        {if n > 0, do: "and"} <code>{router}</code>
+      <% end %>
+      {if length(@history.without_agents) == 1, do: "has", else: "have"} no A2A agents.
+    </p>
+    <p class="fine">Add one with <code>agent</code> in the router.</p>
+    """
+  end
 
   defp requests(%{history: %{requests: []}} = assigns) do
     ~H"""

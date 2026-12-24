@@ -5,12 +5,18 @@ defmodule Phantom.Dashboard.A2AReader do
   # The history has an entry for each try to deliver an update. The node that made an
   # update delivers it, one at a time for each task and webhook, so each node puts its own
   # tries together.
+  #
+  # The history can't say that a router has no agents, so the routers themselves do.
 
   import Phantom.Dashboard.HistoryReader, only: [cut: 1, given: 1, start_of_id: 1]
 
   alias Phantom.Dashboard.HistoryReader
+  alias Phantom.Router
 
-  @doc "The requests, webhooks and failed pushes of the node picked, or of `\"all\"`."
+  @doc """
+  The requests, webhooks and failed pushes of the node picked, or of `"all"`, and the
+  names of its routers when none of them has agents.
+  """
   def read(%{"nodes" => [picked]}, opts) do
     {answers, errors} = HistoryReader.read(picked, __MODULE__, [], opts)
     each = fn key -> Enum.flat_map(answers, fn {_node, answer} -> answer[key] end) end
@@ -23,8 +29,15 @@ defmodule Phantom.Dashboard.A2AReader do
        requests: requests(each.(:requests)),
        webhooks: webhooks(each.(:webhooks)),
        failures: Enum.sort_by(each.(:failures), & &1.at, :desc),
+       without_agents: without_agents(each.(:routers)),
        histories: HistoryReader.histories(answers)
      }}
+  end
+
+  defp without_agents(routers) do
+    if Enum.any?(routers, fn {_name, agents?} -> agents? end),
+      do: [],
+      else: routers |> Enum.map(fn {name, _agents?} -> name end) |> Enum.uniq() |> Enum.sort()
   end
 
   defp requests(rows) do
@@ -78,6 +91,8 @@ defmodule Phantom.Dashboard.A2AReader do
       requests: entries |> Enum.filter(&is_map_key(&1, :agent_id)) |> count_requests(),
       webhooks: count_updates(updates),
       failures: updates |> Enum.filter(&failed?/1) |> Enum.map(&failure/1),
+      routers:
+        for({router, agents?} <- Router.A2A.loaded_routers(), do: {inspect(router), agents?}),
       history: history
     }
   end
