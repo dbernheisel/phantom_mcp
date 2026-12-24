@@ -1,3 +1,6 @@
+# LiveDashboard writes JSON with Phoenix's library, which is Jason unless set.
+Application.put_env(:phoenix, :json_library, JSON)
+
 # epmd only starts on its own when the VM boots with --name or --sname.
 with {:error, _} <- :erl_epmd.names(), do: {_, 0} = System.cmd("epmd", ["-daemon"])
 {:ok, _} = Node.start(:"dashboard@127.0.0.1")

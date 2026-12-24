@@ -42,6 +42,11 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  height: auto;
+}
+
 body {
   margin: 0;
   background: var(--panel);
@@ -178,11 +183,15 @@ code {
   align-items: center;
   gap: 6px 14px;
   margin-bottom: 18px;
+  background: none;
 }
 
 .page h1 {
   margin: 0;
+  color: inherit;
   font-size: 1.125rem;
+  font-weight: 700;
+  text-shadow: none;
 }
 
 .page .meta {
@@ -680,6 +689,32 @@ code {
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+}
+
+/* A page made for LiveDashboard keeps LiveDashboard's look, which is for light
+   screens only. Its stylesheet is in the layer `livedashboard`, so the rules
+   above win over it. In the page, those for bare elements give way again. */
+.hosted {
+  color-scheme: light;
+  padding: 16px;
+  border-radius: 8px;
+  background: #ebeff6;
+  color: #555b68;
+  font-family: LiveDashboardFont, system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+:where(.hosted) :is(select, label, input, code),
+.hosted :focus-visible {
+  all: revert-layer;
+}
+
+/* An earlier layer's !important wins over LiveDashboard's. */
+@layer before-livedashboard {
+  body {
+    min-width: 0 !important;
+  }
 }
 
 @media (max-width: 720px) {

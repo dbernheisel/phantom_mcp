@@ -49,6 +49,6 @@ defmodule Phantom.Dashboard.Assets do
 
   # During a rolling deploy, a page from one version can ask a node that runs
   # another for its assets, which mustn't be kept under the wrong hash.
-  defp cache_control(hash, hash), do: "private, max-age=31536000, immutable"
-  defp cache_control(_asked, _hash), do: "no-store"
+  def cache_control(hash, hash), do: "private, max-age=31536000, immutable"
+  def cache_control(_asked, _hash), do: "no-store"
 end

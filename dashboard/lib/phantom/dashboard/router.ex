@@ -22,9 +22,12 @@ defmodule Phantom.Dashboard.Router do
   > as after that person has signed out.
   """
 
+  alias Phantom.Dashboard.HostedPages
+
   @options [
     :on_mount,
     :csp_nonce_assign_key,
+    additional_pages: [],
     live_session_name: :runtime_dashboard,
     live_socket_path: "/live",
     runtime_opts: []
@@ -60,7 +63,8 @@ defmodule Phantom.Dashboard.Router do
     opts = Macro.prewalk(opts, &expand_alias(&1, __CALLER__))
 
     quote bind_quoted: [path: path, opts: opts] do
-      {session_name, session_opts} = Phantom.Dashboard.Router.__options__(opts)
+      {session_name, session_opts, hosted_session_opts} =
+        Phantom.Dashboard.Router.__options__(opts)
 
       scope path, alias: false, as: false do
         import Phoenix.LiveView.Router, only: [live: 4, live_session: 3]
@@ -69,6 +73,25 @@ defmodule Phantom.Dashboard.Router do
         get "/css-:runtime_dashboard_hash", Phantom.Dashboard.Assets, :css, as: nil
         get "/js-:runtime_dashboard_hash", Phantom.Dashboard.Assets, :js, as: nil
         get "/pele-:runtime_dashboard_hash", Phantom.Dashboard.Assets, :pele, as: nil
+
+        # In a session of its own, since its pages need LiveDashboard's script.
+        if hosted_session_opts do
+          get "/pages-css-:runtime_dashboard_hash", Phantom.Dashboard.HostedAssets, :css, as: nil
+
+          get "/pages-head-:runtime_dashboard_hash", Phantom.Dashboard.HostedAssets, :head,
+            as: nil
+
+          get "/pages-js-:runtime_dashboard_hash", Phantom.Dashboard.HostedAssets, :js, as: nil
+
+          live_session :"#{session_name}_hosted", hosted_session_opts do
+            live "/pages/:runtime_dashboard_page", Phantom.Dashboard.HostedLive, :page, as: nil
+
+            live "/pages/:runtime_dashboard_node/:runtime_dashboard_page",
+                 Phantom.Dashboard.HostedLive,
+                 :page,
+                 as: nil
+          end
+        end
 
         live_session session_name, session_opts do
           live "/", Phantom.Dashboard.Live, :home, as: session_name
@@ -86,19 +109,25 @@ defmodule Phantom.Dashboard.Router do
   @doc false
   def __options__(opts) do
     opts = Keyword.validate!(opts, @options)
+    pages = HostedPages.normalize!(opts[:additional_pages])
 
-    {opts[:live_session_name],
-     [
-       session:
-         {__MODULE__, :__session__,
-          [
-            opts[:live_socket_path],
-            nonce_keys(opts[:csp_nonce_assign_key]),
-            opts[:runtime_opts]
-          ]},
-       root_layout: {Phantom.Dashboard.Layouts, :root},
-       on_mount: List.wrap(opts[:on_mount])
-     ]}
+    session_args = [
+      opts[:live_socket_path],
+      nonce_keys(opts[:csp_nonce_assign_key]),
+      opts[:runtime_opts],
+      pages
+    ]
+
+    [own, hosted] =
+      for {kind, layout} <- [own: :root, hosted: :hosted_root] do
+        [
+          session: {__MODULE__, :__session__, [kind | session_args]},
+          root_layout: {Phantom.Dashboard.Layouts, layout},
+          on_mount: List.wrap(opts[:on_mount])
+        ]
+      end
+
+    {opts[:live_session_name], own, if(pages != [], do: hosted)}
   end
 
   defp nonce_keys(%{} = keys), do: %{style: keys[:style], script: keys[:script]}
@@ -108,17 +137,21 @@ defmodule Phantom.Dashboard.Router do
   # The paths of the dashboard and of its socket, as the browser sees them: with
   # the endpoint's own path, and for the dashboard, its scope's params filled in.
   # The dashboard's is empty at the root, since a link to `//page` is another host.
-  def __session__(conn, live_socket_path, nonce_keys, runtime_opts) do
-    mounted_at =
-      if conn.path_params["runtime_dashboard_page"],
-        do: Enum.drop(conn.path_info, -1),
-        else: conn.path_info
+  def __session__(conn, kind, live_socket_path, nonce_keys, runtime_opts, pages) do
+    mounted_at = Enum.drop(conn.path_info, -page_depth(kind, conn.path_params))
 
     %{
       "base_path" => Enum.map_join(conn.script_name ++ mounted_at, &"/#{&1}"),
       "live_socket_path" => conn.private.phoenix_endpoint.path(live_socket_path),
       "csp_nonces" => Map.new(nonce_keys, fn {tag, key} -> {tag, conn.assigns[key]} end),
-      "runtime_opts" => runtime_opts
+      "runtime_opts" => runtime_opts,
+      "additional_pages" => HostedPages.init(pages)
     }
   end
+
+  # How many of the path's segments name the page.
+  defp page_depth(:own, %{"runtime_dashboard_page" => _page}), do: 1
+  defp page_depth(:own, _path_params), do: 0
+  defp page_depth(:hosted, %{"runtime_dashboard_node" => _node}), do: 3
+  defp page_depth(:hosted, _path_params), do: 2
 end

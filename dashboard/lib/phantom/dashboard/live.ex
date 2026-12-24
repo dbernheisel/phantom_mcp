@@ -10,6 +10,7 @@ defmodule Phantom.Dashboard.Live do
   alias Phantom.Dashboard.DBStats
   alias Phantom.Dashboard.Errors
   alias Phantom.Dashboard.ETS
+  alias Phantom.Dashboard.HostedPages
   alias Phantom.Dashboard.Oban
   alias Phantom.Dashboard.OS
   alias Phantom.Dashboard.Overview
@@ -47,7 +48,7 @@ defmodule Phantom.Dashboard.Live do
   def mount(_params, session, socket) do
     {:ok,
      assign(socket,
-       pages: Enum.map(@pages, &check_available/1),
+       pages: own_pages() ++ hosted_pages(session),
        runtime_opts: session["runtime_opts"],
        base_path: session["base_path"],
        live_socket_path: session["live_socket_path"],
@@ -70,7 +71,13 @@ defmodule Phantom.Dashboard.Live do
   end
 
   @impl true
-  def handle_event("open_page", %{"page" => path}, socket),
+  def handle_event("runtime_open_page", %{"page" => "pages/" <> _ = path}, socket) do
+    page = Enum.find(socket.assigns.pages, &(&1.path == path))
+    to = page_path(socket.assigns.base_path, page, socket.assigns.node)
+    {:noreply, redirect(socket, to: to)}
+  end
+
+  def handle_event("runtime_open_page", %{"page" => path}, socket),
     do: {:noreply, open(socket, find_page(path), socket.assigns.node)}
 
   def handle_event("select_node", %{"node" => node}, socket),
@@ -106,6 +113,16 @@ defmodule Phantom.Dashboard.Live do
 
   # From the query alone: in the params, a host's scope can have a `:node` too.
   defp kept_in(uri), do: URI.decode_query(URI.parse(uri).query || "")
+
+  defp hosted_pages(%{"additional_pages" => pages, "runtime_opts" => runtime_opts}) do
+    case HostedPages.menu(pages, node(), runtime_opts) do
+      {:ok, menu} -> menu
+      {:error, _reason} -> []
+    end
+  end
+
+  @doc false
+  def own_pages, do: Enum.map(@pages, &check_available/1)
 
   defp check_available(%{component: component} = page) when component in @optional do
     if component.available?(),
