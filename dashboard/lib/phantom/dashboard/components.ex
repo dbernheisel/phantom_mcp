@@ -17,6 +17,7 @@ defmodule Phantom.Dashboard.Components do
   attr :node, :string, default: nil, doc: "the node picked, for the pages' links to keep"
 
   attr :hosted, :boolean, default: false, doc: "whether the page shown is a LiveDashboard page"
+  attr :counts, :map, default: %{}, doc: "how many things need someone on a page, by its path"
 
   def sidebar(assigns) do
     ~H"""
@@ -38,7 +39,7 @@ defmodule Phantom.Dashboard.Components do
         </label>
       </form>
       <section :for={[%{group: group} | _] = pages <- Enum.chunk_by(@pages, & &1.group)}>
-        <h2>{group}</h2>
+        <h2 :if={group}>{group}</h2>
         <ul>
           <li :for={page <- pages}>
             <.sidebar_page
@@ -47,6 +48,7 @@ defmodule Phantom.Dashboard.Components do
               base_path={@base_path}
               node={@node}
               hosted={@hosted}
+              count={@counts[page.path]}
             />
           </li>
         </ul>
@@ -68,7 +70,9 @@ defmodule Phantom.Dashboard.Components do
 
   defp sidebar_page(assigns) do
     ~H"""
-    <.link {opening(assigns)} aria-current={@page.path == @current && "page"}>{@page.title}</.link>
+    <.link {opening(assigns)} aria-current={@page.path == @current && "page"}>
+      {@page.title} <span :if={@count} class="count">{@count}</span>
+    </.link>
     """
   end
 

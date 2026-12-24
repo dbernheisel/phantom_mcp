@@ -85,8 +85,9 @@ defmodule Phantom.Dashboard.DBPool do
   defp summary(%{rows: [pool], total: 1}), do: name(pool)
   defp summary(pools), do: top(pools, "pool", "pools")
 
+  @doc false
   # A repo's pool has no name of its own, and its supervisor has the repo's.
-  defp name(pool), do: pool.name || pool.supervisor || pool.pool
+  def name(pool), do: pool.name || pool.supervisor || pool.pool
 
   defp waiting(%{waiting: waiting, longest_wait_ms: ms}) when waiting > 0 and is_integer(ms),
     do: "#{format_number(waiting)}, the longest for #{format_duration(ms)}"

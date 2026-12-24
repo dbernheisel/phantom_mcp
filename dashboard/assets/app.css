@@ -97,6 +97,7 @@ code {
 
 .sidebar > b {
   display: block;
+  margin-bottom: 12px;
   padding: 0 8px;
 }
 
@@ -135,6 +136,17 @@ code {
 
 .sidebar button {
   color: var(--mute);
+}
+
+.sidebar .count {
+  float: right;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--bad);
+  color: var(--panel);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.5;
 }
 
 .sidebar :is(li > a, button):hover,
@@ -598,6 +610,40 @@ code {
   cursor: progress;
 }
 
+/* What's worth a look: how urgent, what, on which node, and the page behind it. */
+.page .findings {
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.page .findings li {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto auto;
+  gap: 4px 20px;
+  align-items: baseline;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.page .findings p {
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.page .findings .urgency {
+  font-size: 0.8125rem;
+}
+
+.page .findings .urgency:not(.hot, .warn) {
+  color: var(--mute);
+}
+
+.page .findings a {
+  color: var(--accent);
+}
+
 /* One process, with a column for each node. */
 .page .matrix :is(th, td) {
   padding-left: 10px;
@@ -777,6 +823,14 @@ code {
     position: sticky;
     left: 0;
     width: calc(100vw - 60px);
+  }
+
+  .page .findings li {
+    grid-template-columns: 1fr auto;
+  }
+
+  .page .findings :is(p, .urgency) {
+    grid-column: 1 / -1;
   }
 
   .dashboard {

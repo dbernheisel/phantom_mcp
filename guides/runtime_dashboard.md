@@ -83,6 +83,7 @@ shows.
 
 | Page | Shows |
 | --- | --- |
+| Worth a look | What needs someone on any node, worst first, with a link to the page behind each. See [Worth a look](#worth-a-look) |
 | Calls | The tools, prompts and resources that clients call, how often each fails and how long it takes, and the latest failures with their request and stack trace |
 | Overview | Memory by kind and its change over 5 seconds, I/O, run queues, and on request the allocators |
 | System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
@@ -131,6 +132,43 @@ has only the errors logged in the second it listens for.
 
 **Calls** is never dimmed either, but needs [`:capture`](#call-history), which is off
 until you turn it on.
+
+## Worth a look
+
+The dashboard opens on what it found by these rules, on every connected node.
+They're fixed, with no settings:
+
+| When | It says |
+| --- | --- |
+| A node doesn't answer | Act now |
+| A process has 1,000 or more messages waiting | Act now |
+| A process has 100 to 999 messages waiting | Soon |
+| Atoms, processes, ports or ETS tables reach 95% of their limit | Act now |
+| They reach 80% | Soon |
+| A supervised process is restarting when the page is read | Soon |
+| Anyone is waiting for a database connection | Soon |
+| More processes wait for a CPU than twice the node's CPUs | Soon |
+| A node uses more than twice the memory of the next highest | To know |
+| An error was logged since the node began keeping them | To know |
+
+Below them it says what was checked and found fine, and what it couldn't check:
+
+- The CPU rule needs `os_mon` on the node, for its number of CPUs. In a container
+  that's usually the host's.
+- The database rule needs `DBConnection` and a pool.
+- The error rule needs a `Phantom.Tools.Runtime.ErrorBuffer` on the node. Unlike
+  the Errors page, this one never listens for errors.
+- The memory rule compares nodes, so it needs two that answer. With one node picked,
+  it still compares that one with the others.
+
+A node that has left the cluster isn't a finding, since no node lists it any more.
+On each node, the page lists the 100 busiest processes and the latest 100 kinds of
+errors at most, and looks for restarts among the first 1,000 supervised processes.
+It says so when there are more.
+
+The sidebar has the number of findings on all nodes, whichever is picked. It's from
+the last time you opened or refreshed Worth a look, so it isn't there until you have.
+LiveDashboard pages don't show it.
 
 ## Calls
 
@@ -251,12 +289,13 @@ them picked, each is listed once for each node.
 
 ## Nodes
 
-Each page opens on the node that serves it. Pick another connected node, or
-all of them, in its header. Supervisors has a tab for each node instead, and a
-process has a column for each. The dashboard keeps the node picked from page to
-page, in the address. A node that doesn't answer in time is named on the page,
-beside what the others returned. A node must run `phantom_mcp` to be read, and
-`phantom_mcp_dashboard` too for Calls.
+Each page opens on the node that serves it, except Worth a look, which opens on
+all of them. Pick another connected node, or all of them, in its header.
+Supervisors has a tab for each node instead, and a process has a column for
+each. The dashboard keeps the node picked from page to page, in the address. A
+node that doesn't answer in time is named on the page, beside what the others
+returned. A node must run `phantom_mcp` to be read, and `phantom_mcp_dashboard`
+too for Calls.
 
 ## LiveDashboard pages
 
@@ -296,9 +335,9 @@ security policy must allow `data:` in `font-src` and `img-src` to show them.
 ## Options for reading
 
 The pages read with the defaults of `Phantom.Tools.Runtime`, except that
-Supervisors reads up to 1,000 rows and 500 KB from each node. Change them with
-`:runtime_opts`, such as to wait less for each node, or to name the environment
-variables that System shows:
+Supervisors and Worth a look read up to 1,000 rows and 500 KB from each node.
+Change them with `:runtime_opts`, such as to wait less for each node, or to name
+the environment variables that System shows:
 
 ```elixir
 runtime_dashboard "/runtime",
@@ -365,10 +404,10 @@ Each page is a LiveComponent that works without the rest of the dashboard:
 <.live_component module={Phantom.Dashboard.Overview} id="overview" />
 ```
 
-The pages are `Phantom.Dashboard.Calls`, `Phantom.Dashboard.Overview`,
-`Phantom.Dashboard.System`, `Phantom.Dashboard.OS`, `Phantom.Dashboard.Processes`,
-`Phantom.Dashboard.Supervisors`, `Phantom.Dashboard.ETS`,
-`Phantom.Dashboard.Ports`, `Phantom.Dashboard.Errors`,
+The pages are `Phantom.Dashboard.WorthALook`, `Phantom.Dashboard.Calls`,
+`Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`, `Phantom.Dashboard.OS`,
+`Phantom.Dashboard.Processes`, `Phantom.Dashboard.Supervisors`,
+`Phantom.Dashboard.ETS`, `Phantom.Dashboard.Ports`, `Phantom.Dashboard.Errors`,
 `Phantom.Dashboard.Telemetry`, `Phantom.Dashboard.CallLatency`,
 `Phantom.Dashboard.Metrics`, `Phantom.Dashboard.Trace`,
 `Phantom.Dashboard.Phoenix`, `Phantom.Dashboard.DBPool`,
