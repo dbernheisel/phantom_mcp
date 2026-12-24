@@ -1193,6 +1193,50 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       assert [%{name: "after"} | _] = History.list()
     end
 
+    test "or is slow drops the requests turned away long before any call" do
+      Application.put_env(:phantom_mcp_dashboard, :history, auth_failures: true)
+      stop_supervised!(Recorder)
+      start_supervised!(Recorder)
+      break_store({:wait, self()})
+      turned_away = %{reason: :unauthorized, status: 401, path: nil, origin: nil}
+
+      log =
+        capture_log(fn ->
+          for _request <- 1..2_000,
+              do: :telemetry.execute([:phantom, :plug, :request, :rejected], %{}, turned_away)
+        end)
+
+      assert log =~ "isn't recording some requests that were turned away"
+      assert log =~ "100 are waiting for it"
+      refute log =~ "calls"
+
+      # Every one of these still has a place, though the store hasn't caught up.
+      log =
+        capture_log(fn ->
+          for _call <- 1..900,
+              do: :telemetry.execute([:phantom, :dispatch, :stop], %{duration: 1}, event())
+        end)
+
+      refute log =~ "isn't recording"
+
+      # And their own message when they don't.
+      log =
+        capture_log(fn ->
+          for _call <- 1..100,
+              do: :telemetry.execute([:phantom, :dispatch, :stop], %{duration: 1}, event())
+        end)
+
+      assert log =~ "isn't recording some calls"
+
+      assert_receive {:store_waits, recorder}, @wait
+      mend_store()
+      send(recorder, :go)
+      sync()
+      # The first was given to the store that broke.
+      assert length(History.rejections()) == 99
+      assert length(History.list()) == 900
+    end
+
     test "neither does an event capture can't read" do
       log = capture_log(fn -> stop(%{method: "tools/call", request_id: 1}) end)
       assert log =~ "couldn't record [:phantom, :dispatch, :stop]"

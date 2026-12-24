@@ -29,6 +29,10 @@
   `retries_left` there are, and `[:phantom, :a2a, :push, :dropped]` is emitted for a push
   that Phantom drops without an attempt. An application that delivers pushes itself can
   pass both to `Phantom.A2A.Push.deliver/3`. See `Phantom.A2A.Push`.
+- New: `[:phantom, :plug, :request, :rejected]` telemetry for a request that `Phantom.Plug`
+  refuses for its host, its origin or its size, or that `c:Phantom.Router.connect/2` answers
+  with `:unauthorized` or `:forbidden`. It has the reason, the status and the origin that was
+  refused, and never a token or another header. See `m:Phantom.Plug#module-rejected-requests`.
 - New: `Phantom.Session` has the `protocol_version` of a session negotiated with
   `initialize`.
 - New: `redact: true` on a tool or event `field` shows `**redacted**` instead of

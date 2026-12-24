@@ -10,7 +10,8 @@ defmodule Phantom.Dashboard.Components do
   attr :pages, :list,
     required: true,
     doc:
-      "maps of `path`, `title` and `group`, and for a page that can't be shown, why: `unavailable`"
+      "maps of `path`, `title` and `group`, and for a page that can't be shown, why: " <>
+        "`unavailable`, under its `unavailable_title`, if it has one"
 
   attr :current, :string, required: true, doc: "the path of the page shown"
   attr :base_path, :string, required: true
@@ -61,7 +62,7 @@ defmodule Phantom.Dashboard.Components do
     ~H"""
     <button type="button" popovertarget={"unavailable-#{@page.path}"}>{@page.title}</button>
     <div id={"unavailable-#{@page.path}"} popover>
-      <b>{@page.title} isn't available</b>
+      <b>{@page[:unavailable_title] || "#{@page.title} isn't available"}</b>
       <p>{@page.unavailable}</p>
       <p :if={@page[:more_info_url]}><a href={@page.more_info_url}>More about it</a></p>
     </div>

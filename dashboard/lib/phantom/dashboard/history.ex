@@ -114,7 +114,7 @@ defmodule Phantom.Dashboard.History do
   order and shortly after, so an entry can show up a moment after its answer. When the
   store raises or returns an error, that entry is lost and the error is logged. When
   1,000 are waiting for a slow store, further ones are dropped until it catches up, and
-  that's logged too.
+  that's logged too. A request that was turned away is dropped once 100 are waiting.
 
   You can also record entries of your own with `record/1`. They're stored as they are,
   so leave out or mask sensitive values first.
