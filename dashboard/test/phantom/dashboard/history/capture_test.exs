@@ -6,7 +6,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
   import Phantom.DashboardTest.MCP
 
   alias Phantom.Dashboard.History
-  alias Phantom.Dashboard.History.Capture
+  alias Phantom.Dashboard.History.{Capture, Recorder}
   alias Phantom.DashboardTest.{BrokenStore, MCPRouter, WebhookClient}
 
   # Phantom logs what handlers raise, and Group that this node was renamed.
@@ -22,10 +22,9 @@ defmodule Phantom.Dashboard.History.CaptureTest do
   setup ctx do
     Phantom.Cache.register(MCPRouter)
     History.trim(0)
-    :ok = Capture.attach()
+    start_supervised!(Recorder)
 
     on_exit(fn ->
-      Capture.detach()
       Application.delete_env(:phantom_mcp_dashboard, :history)
       History.trim(0)
     end)
@@ -107,7 +106,18 @@ defmodule Phantom.Dashboard.History.CaptureTest do
     )
   end
 
-  defp stop(meta), do: :telemetry.execute([:phantom, :dispatch, :stop], %{duration: 1}, meta)
+  defp stop(meta), do: execute([:phantom, :dispatch, :stop], %{duration: 1}, meta)
+
+  # Returns once it's recorded, as `sync/0` does for what this process did before.
+  defp execute(event, measurements, meta) do
+    :telemetry.execute(event, measurements, meta)
+    sync()
+  end
+
+  defp sync do
+    :sys.get_state(Recorder)
+    :ok
+  end
 
   describe "the capture option" do
     defp restart(config) do
@@ -121,7 +131,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
     end
 
     setup do
-      Capture.detach()
+      stop_supervised!(Recorder)
       on_exit(fn -> restart([]) end)
     end
 
@@ -401,7 +411,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
         }
       }
 
-      :telemetry.execute(
+      execute(
         [:phantom, :dispatch, :exception],
         %{duration: 1},
         event() |> Map.merge(read) |> Map.merge(exception)
@@ -449,13 +459,13 @@ defmodule Phantom.Dashboard.History.CaptureTest do
         ]
       }
 
-      :telemetry.execute(
+      execute(
         [:phantom, :dispatch, :exception],
         %{duration: 1},
         event() |> Map.merge(extra) |> Map.merge(exception)
       )
 
-      :telemetry.execute([:phantom, :task, :sent], %{system_time: 1}, %{
+      execute([:phantom, :task, :sent], %{system_time: 1}, %{
         task_id: "t1",
         status: :working,
         session_id: "s1",
@@ -464,7 +474,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
         later: "s3cret"
       })
 
-      :telemetry.execute([:phantom, :elicitation, :requested], %{system_time: 1}, %{
+      execute([:phantom, :elicitation, :requested], %{system_time: 1}, %{
         elicitation_id: "e1",
         mode: :form,
         message: "Which color?",
@@ -481,7 +491,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
         later: "s3cret"
       })
 
-      :telemetry.execute([:phantom, :elicitation, :resolved], %{duration: 1}, %{
+      execute([:phantom, :elicitation, :resolved], %{duration: 1}, %{
         elicitation_id: "e1",
         outcome: :accepted,
         later: "s3cret"
@@ -537,7 +547,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
 
       stop(event(meta))
 
-      :telemetry.execute(
+      execute(
         [:phantom, :dispatch, :exception],
         %{duration: 1},
         event(meta)
@@ -580,7 +590,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
     assert_in_delta at, System.system_time(:microsecond), 5_000_000
     Phantom.Session.finish(stream)
 
-    :telemetry.execute([:phantom, :task, :sent], %{system_time: 1}, %{
+    execute([:phantom, :task, :sent], %{system_time: 1}, %{
       task_id: task_id,
       status: :completed,
       session_id: "s1",
@@ -688,7 +698,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
             {"past too", "2026-07-28", -1},
             {"future", "2026-07-28", 60}
           ] do
-        :telemetry.execute([:phantom, :elicitation, :requested], %{system_time: 1}, %{
+        execute([:phantom, :elicitation, :requested], %{system_time: 1}, %{
           elicitation_id: id,
           mode: :form,
           message: "Which color?",
@@ -795,14 +805,16 @@ defmodule Phantom.Dashboard.History.CaptureTest do
 
     test "records each request by its method and agent, without its message" do
       a2a("SendMessage", "hello_s3cret")
-
+      sync()
       assert [%{method: "SendMessage", name: "assistant", outcome: :ok} = entry] = History.list()
       assert entry.duration_us > 0
 
       a2a("Nope", "hello_s3cret")
+      sync()
       assert [%{method: "Nope", outcome: :jsonrpc_error, error_code: -32601} | _] = History.list()
 
       assert_raise RuntimeError, fn -> a2a("SendMessage", "explode s3cret") end
+      sync()
 
       assert [%{outcome: :exception, error_class: "RuntimeError", stacktrace: [_ | _]} | _] =
                History.list()
@@ -848,8 +860,14 @@ defmodule Phantom.Dashboard.History.CaptureTest do
   end
 
   describe "a store that fails" do
+    defp break_store(broken \\ nil) do
+      Application.put_env(:phantom_mcp_dashboard, :history, store: BrokenStore, broken: broken)
+    end
+
+    defp mend_store, do: Application.delete_env(:phantom_mcp_dashboard, :history)
+
     test "doesn't fail the request or stop capture", %{id: id} do
-      Application.put_env(:phantom_mcp_dashboard, :history, store: BrokenStore)
+      break_store()
 
       log =
         capture_log(fn ->
@@ -857,8 +875,8 @@ defmodule Phantom.Dashboard.History.CaptureTest do
           assert_receive {:message, %{"id" => ^id, "result" => %{"content" => [_]}}}, @wait
           assert_receive {:conn, %{status: 200}}, @wait
 
-          for broken <- [:raise, :exit, :error] do
-            Process.put(:broken, broken)
+          for broken <- [nil, :exit, :error] do
+            break_store(broken)
             stop(event())
           end
         end)
@@ -868,9 +886,60 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       assert log =~ ":disk_full"
       refute log =~ "s3cret"
 
-      Application.delete_env(:phantom_mcp_dashboard, :history)
+      mend_store()
       stop(event(%{name: "after"}))
       assert [%{name: "after"}] = History.list()
+    end
+
+    test "or is slow doesn't hold up a question, its answer or an exception", %{id: id} do
+      session_id = initialize(id)
+      break_store({:wait, self()})
+
+      post(id, "tools/call", tool("ask"), session_id: session_id)
+
+      assert_receive {:message, %{"method" => "elicitation/create", "id" => elicitation_id}},
+                     @wait
+
+      assert_receive {:store_waits, recorder}, @wait
+
+      answer(session_id, elicitation_id, %{"action" => "decline"})
+      assert_receive {:message, %{"id" => ^id, "result" => _}}, @wait
+
+      post("boom #{id}", "tools/call", tool("boom", %{"text" => "this"}))
+      assert_receive {:message, %{"id" => "boom " <> _, "error" => _}}, @wait
+
+      # The store has been in its first call all along.
+      refute_received {:store_waits, _recorder}
+
+      mend_store()
+      send(recorder, :go)
+      assert %{outcome: :exception} = entry(name: "boom")
+      assert [%{name: "ask"}] = History.list(name: "ask")
+    end
+
+    test "or is slow keeps a bounded number of events waiting" do
+      break_store({:wait, self()})
+
+      stop = fn name ->
+        :telemetry.execute([:phantom, :dispatch, :stop], %{duration: 1}, event(%{name: name}))
+      end
+
+      log =
+        capture_log(fn ->
+          stop.("first")
+          assert_receive {:store_waits, recorder}, @wait
+          for _ <- 1..1_500, do: stop.("waiting")
+
+          mend_store()
+          send(recorder, :go)
+          sync()
+        end)
+
+      assert History.counts() == %{{"tools/call", "waiting"} => 999}
+      assert [_before, _after] = String.split(log, "isn't recording some calls")
+
+      stop(event(%{name: "after"}))
+      assert [%{name: "after"} | _] = History.list()
     end
 
     test "neither does an event capture can't read" do
@@ -880,5 +949,25 @@ defmodule Phantom.Dashboard.History.CaptureTest do
       stop(event())
       assert [_] = History.list()
     end
+  end
+
+  test "what's waiting is recorded when the application stops" do
+    for n <- 1..50 do
+      :telemetry.execute([:phantom, :dispatch, :stop], %{duration: 1}, event(%{name: "#{n}"}))
+    end
+
+    stop_supervised!(Recorder)
+    assert length(History.list()) == 50
+  end
+
+  test "capture goes on after its process is killed" do
+    recorder = Process.whereis(Recorder)
+    ref = Process.monitor(recorder)
+    Process.exit(recorder, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}, @wait
+    eventually(fn -> Process.whereis(Recorder) not in [nil, recorder] end)
+
+    stop(event())
+    assert [_] = History.list()
   end
 end

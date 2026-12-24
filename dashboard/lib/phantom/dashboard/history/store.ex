@@ -11,9 +11,9 @@ defmodule Phantom.Dashboard.History.Store do
   The dashboard's application starts the store with `c:child_spec/1` and passes
   the `:name` it gave it to every other callback.
 
-  `c:record/2`, `c:record_elicitation/2` and `c:resolve_elicitation/3` run in the
-  process that handles the call, and the dashboard may read while calls are
-  recorded, so none of them should wait on a single process.
+  Capture calls `c:record/2`, `c:record_elicitation/2` and `c:resolve_elicitation/3`
+  one at a time from a process of its own. A slow one doesn't hold up a call, but some
+  calls aren't recorded when it can't keep up. The dashboard may read while they run.
   """
 
   @typedoc """
@@ -84,7 +84,8 @@ defmodule Phantom.Dashboard.History.Store do
 
   @doc """
   Save an elicitation, replacing one with the same `:id`. Past the store's bound,
-  drop the oldest that has an outcome or is past its `:expires_at`.
+  drop the oldest that has an outcome or is past its `:expires_at`, here and once one
+  is resolved or lapses.
   """
   @callback record_elicitation(name :: atom(), elicitation()) :: :ok | {:error, term()}
 

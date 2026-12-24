@@ -11,7 +11,8 @@ defmodule Phantom.Dashboard.History.StoreTest do
 
   setup %{store: store} = ctx do
     name = Module.concat(store, ctx.test)
-    start_supervised!({store, [name: name, max_entries: @max_entries] ++ store_options(ctx)})
+    opts = [name: name, max_entries: ctx[:max_entries] || @max_entries]
+    start_supervised!({store, opts ++ store_options(ctx)})
     %{name: name}
   end
 
@@ -124,6 +125,42 @@ defmodule Phantom.Dashboard.History.StoreTest do
     assert ids(store.elicitations(name)) == Enum.to_list((@max_entries + 3)..4//-1) ++ [1]
     assert length(store.list(name, [])) == @max_entries
   end
+
+  @tag max_entries: 1
+  test "is back within the bound once elicitations stop waiting", %{store: store, name: name} do
+    :ok = store.record_elicitation(name, elicitation(1, %{expires_at: in_an_hour()}))
+    :ok = store.record_elicitation(name, elicitation(2, %{expires_at: in_an_hour()}))
+    :ok = store.record_elicitation(name, elicitation(3, %{expires_at: in_an_hour()}))
+    assert ids(store.elicitations(name)) == [3, 2, 1]
+
+    for id <- [2, 3], do: resolve(store, name, id)
+    assert kept_ids(name) == [1, 3]
+
+    resolve(store, name, 1)
+    assert kept_ids(name) == [3]
+  end
+
+  @tag max_entries: 1
+  test "is back within the bound once elicitations lapse", %{store: store, name: name} do
+    soon = System.system_time(:microsecond) + 50_000
+    :ok = store.record_elicitation(name, elicitation(1, %{expires_at: soon}))
+    :ok = store.record_elicitation(name, elicitation(2, %{expires_at: soon}))
+    assert ids(store.elicitations(name)) == [2, 1]
+
+    receive do
+    after
+      60 -> :ok
+    end
+
+    assert ids(store.elicitations(name)) == [2]
+    assert kept_ids(name) == [2]
+  end
+
+  # A read drops some too, so this doesn't go through the store.
+  defp kept_ids(name), do: for({{:elicitation, id}, _, _} <- :ets.tab2list(name), do: id)
+
+  defp resolve(store, name, id),
+    do: :ok = store.resolve_elicitation(name, id, %{outcome: :accepted, resolved_at: 5})
 
   test "trims elicitations too, even waiting ones", %{store: store, name: name} do
     for id <- 1..3,

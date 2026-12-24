@@ -86,12 +86,13 @@ defmodule Phantom.Dashboard.History do
   and whatever such a tool puts in the text it raises. A task's ID acts as a bearer
   token, so protect the history as you do your logs.
 
-  ### In the call's process
+  ### A slow or failing store
 
-  Capture runs in the process that handles the call. An answer is recorded once it's
-  written, but an exception or a question to the client is recorded first, so a store
-  of your own must be quick. When it raises or returns an error, that's logged and the
-  call goes on.
+  A call never waits for the store. One process per node records what happened, in
+  order and shortly after, so an entry can show up a moment after its answer. When the
+  store raises or returns an error, that entry is lost and the error is logged. When
+  1,000 are waiting for a slow store, further ones are dropped until it catches up, and
+  that's logged too.
 
   You can also record entries of your own with `record/1`. They're stored as they are,
   so leave out or mask sensitive values first.

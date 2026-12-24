@@ -30,7 +30,7 @@ defmodule Phantom.Dashboard.History.Table do
     :atomics.put(counter, 1, last_seq(name))
     :ets.insert(name, {:bound, counter, max_entries})
     drop_entries(name, counter, max_entries)
-    drop_ended_elicitations(name, max_entries)
+    drop_ended_elicitations(name)
   end
 
   defp last_seq(name) do
@@ -53,7 +53,7 @@ defmodule Phantom.Dashboard.History.Table do
     drop_entries(name, counter, keep)
 
     name
-    |> elicitations()
+    |> all_elicitations()
     |> Enum.drop(keep)
     |> Enum.each(&drop_elicitation(name, &1))
   end
@@ -75,9 +75,8 @@ defmodule Phantom.Dashboard.History.Table do
   end
 
   def record_elicitation(name, %{id: id, requested_at: at} = elicitation) when is_integer(at) do
-    [{:bound, _counter, max_entries}] = :ets.lookup(name, :bound)
     :ets.insert(name, {{:elicitation, id}, elicitation[:outcome], elicitation})
-    drop_ended_elicitations(name, max_entries)
+    drop_ended_elicitations(name)
   end
 
   # One that was dropped, or never recorded, stays out.
@@ -89,10 +88,16 @@ defmodule Phantom.Dashboard.History.Table do
       :ets.update_element(name, key, [{2, outcome}, {3, resolved}])
     end
 
-    :ok
+    drop_ended_elicitations(name)
   end
 
+  # Nothing is written when one lapses, so a read drops it.
   def elicitations(name) do
+    drop_ended_elicitations(name)
+    all_elicitations(name)
+  end
+
+  defp all_elicitations(name) do
     name
     |> :ets.select([{{{:elicitation, :_}, :_, :"$1"}, [], [:"$1"]}])
     |> Enum.sort_by(& &1.requested_at, :desc)
@@ -100,12 +105,13 @@ defmodule Phantom.Dashboard.History.Table do
 
   # What's waiting is kept past the bound. Each has a handler that waits for it,
   # which bounds how many there are.
-  defp drop_ended_elicitations(name, keep) do
+  defp drop_ended_elicitations(name) do
+    [{:bound, _counter, max_entries}] = :ets.lookup(name, :bound)
     now = System.system_time(:microsecond)
 
     name
-    |> elicitations()
-    |> Enum.drop(keep)
+    |> all_elicitations()
+    |> Enum.drop(max_entries)
     |> Enum.reject(&waiting?(&1, now))
     |> Enum.each(&drop_elicitation(name, &1))
   end
@@ -115,7 +121,9 @@ defmodule Phantom.Dashboard.History.Table do
   defp waiting?(%{expires_at: expires_at} = elicitation, now),
     do: is_nil(elicitation[:outcome]) and is_integer(expires_at) and expires_at > now
 
-  defp drop_elicitation(name, %{id: id}), do: :ets.delete(name, {:elicitation, id})
+  # Not one with the same ID that was asked again in the meantime.
+  defp drop_elicitation(name, %{id: id} = elicitation),
+    do: :ets.delete_object(name, {{:elicitation, id}, elicitation[:outcome], elicitation})
 
   @doc """
   Each row's key, with what tells its versions apart: when an elicitation was asked,

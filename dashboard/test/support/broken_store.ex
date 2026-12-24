@@ -1,5 +1,6 @@
 defmodule Phantom.DashboardTest.BrokenStore do
-  # Raises, exits or returns an error, as `Process.get(:broken)` says.
+  # Raises, exits, returns an error, or waits for `:go` and then raises, as `:broken`
+  # in the history's configuration says.
   @behaviour Phantom.Dashboard.History.Store
 
   @impl true
@@ -27,10 +28,22 @@ defmodule Phantom.DashboardTest.BrokenStore do
   def trim(_name, _keep), do: break()
 
   defp break do
-    case Process.get(:broken) do
-      :exit -> exit(:broken)
-      :error -> {:error, :disk_full}
-      _ -> raise "broken"
+    case Application.get_env(:phantom_mcp_dashboard, :history)[:broken] do
+      :exit ->
+        exit(:broken)
+
+      :error ->
+        {:error, :disk_full}
+
+      {:wait, test} ->
+        send(test, {:store_waits, self()})
+
+        receive do
+          :go -> raise "broken"
+        end
+
+      nil ->
+        raise "broken"
     end
   end
 end

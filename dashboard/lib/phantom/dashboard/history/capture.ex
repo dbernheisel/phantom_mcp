@@ -5,12 +5,12 @@ defmodule Phantom.Dashboard.History.Capture do
   #
   # The store keeps entries as they are, so an entry takes each field by name, and
   # nothing else an event holds reaches it. Handlers run in the process that emits
-  # the event, and `:telemetry` detaches one that raises, so `handle_event/4` never
-  # does.
-
-  require Logger
+  # the event, so `handle_event/4` only builds the entry, and
+  # `Phantom.Dashboard.History.Recorder` calls the store. `:telemetry` detaches a
+  # handler that raises, so it never does.
 
   alias Phantom.Dashboard.History
+  alias Phantom.Dashboard.History.Recorder
   alias Phantom.Request
   alias Phantom.Tool
   alias Phantom.Webhook
@@ -29,31 +29,28 @@ defmodule Phantom.Dashboard.History.Capture do
 
   @calls ["tools/call", "prompts/get", "resources/read"]
 
-  def attach, do: :telemetry.attach_many(__MODULE__, @events, &__MODULE__.handle_event/4, nil)
+  def attach(recorder),
+    do: :telemetry.attach_many(__MODULE__, @events, &__MODULE__.handle_event/4, recorder)
 
   def detach, do: :telemetry.detach(__MODULE__)
 
-  # What failed can hold what capture had yet to mask, so only its kind is logged.
-  def handle_event(event, measurements, meta, _config) do
-    with {:error, reason} <- capture(event, measurements, meta),
-         do: log_failure(event, inspect(reason))
+  def handle_event(event, measurements, meta, recorder) do
+    with write when is_function(write) <- capture(event, measurements, meta),
+         do: Recorder.write(recorder, event, write)
 
     :ok
   catch
-    kind, reason -> log_failure(event, error_class(kind, reason, __STACKTRACE__))
+    kind, reason -> Recorder.log_failure(event, error_class(kind, reason, __STACKTRACE__))
   end
-
-  defp log_failure(event, failure),
-    do: Logger.error("Phantom.Dashboard.History couldn't record #{inspect(event)}: #{failure}")
 
   defp capture([:phantom, :dispatch, _last], %{duration: duration}, %{method: method} = meta)
        when method in @calls do
     if is_nil(meta.request_id),
-      do: :ok,
+      do: nil,
       else: meta |> call(duration) |> Map.merge(failure(meta)) |> record()
   end
 
-  defp capture([:phantom, :dispatch, _last], _measurements, _meta), do: :ok
+  defp capture([:phantom, :dispatch, _last], _measurements, _meta), do: nil
 
   defp capture([:phantom, :task, :sent], _measurements, meta) do
     record(%{
@@ -71,7 +68,7 @@ defmodule Phantom.Dashboard.History.Capture do
   defp capture([:phantom, :elicitation, :requested], _measurements, meta) do
     put_asks_client(meta)
 
-    %{
+    elicitation = %{
       id: meta.elicitation_id,
       requested_at: now(),
       expires_at: meta.expires_at && DateTime.to_unix(meta.expires_at, :microsecond),
@@ -90,15 +87,13 @@ defmodule Phantom.Dashboard.History.Capture do
       trace_id: meta.trace_id,
       trace_origin: meta.trace_origin
     }
-    |> copy()
-    |> History.record_elicitation()
+
+    write(&History.record_elicitation/1, [elicitation])
   end
 
   defp capture([:phantom, :elicitation, :resolved], _measurements, meta) do
-    History.resolve_elicitation(meta.elicitation_id, %{
-      outcome: meta.outcome,
-      resolved_at: now()
-    })
+    resolution = %{outcome: meta.outcome, resolved_at: now()}
+    write(&History.resolve_elicitation/2, [meta.elicitation_id, resolution])
   end
 
   # Nothing in an A2A message can be marked as sensitive, so none of it is stored.
@@ -176,13 +171,13 @@ defmodule Phantom.Dashboard.History.Capture do
 
   defp failure(_meta), do: %{}
 
-  defp error_class(:error, %Plug.Conn.WrapperError{} = wrapper, _stacktrace),
+  def error_class(:error, %Plug.Conn.WrapperError{} = wrapper, _stacktrace),
     do: error_class(wrapper.kind, wrapper.reason, wrapper.stack)
 
-  defp error_class(:error, reason, stacktrace),
+  def error_class(:error, reason, stacktrace),
     do: inspect(Exception.normalize(:error, reason, stacktrace).__struct__)
 
-  defp error_class(kind, _reason, _stacktrace), do: Atom.to_string(kind)
+  def error_class(kind, _reason, _stacktrace), do: Atom.to_string(kind)
 
   # Only a message the handler wrote, with `raise "text"`: a `KeyError`, for one,
   # prints the map it looked in, which can be the session's. And only for a tool that
@@ -252,7 +247,12 @@ defmodule Phantom.Dashboard.History.Capture do
   defp http_status({:status, status}), do: status
   defp http_status(_reason), do: nil
 
-  defp record(entry), do: entry |> copy() |> History.record()
+  defp record(entry), do: write(&History.record/1, [entry])
+
+  defp write(function, arguments) do
+    arguments = copy(arguments)
+    fn -> apply(function, arguments) end
+  end
 
   # A string decoded from a request refers to the request's whole body, and would
   # keep it in memory for as long as the entry.

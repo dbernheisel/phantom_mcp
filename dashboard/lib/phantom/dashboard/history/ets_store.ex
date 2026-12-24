@@ -15,7 +15,7 @@ defmodule Phantom.Dashboard.History.ETSStore do
 
   ```mermaid
   flowchart LR
-    caller[Process handling a call] -- record --> ets[(ETS)]
+    caller[Capture, or your code] -- record --> ets[(ETS)]
     reader[Reader] -- list, counts --> ets
     store[ETSStore process] -. owns .-> ets
   ```

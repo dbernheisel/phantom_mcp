@@ -16,7 +16,7 @@ defmodule Phantom.Dashboard.History.DETSStore do
       elicitations. Past it, the oldest are dropped from both. Default `1_000`.
 
   Entries are recorded and read in memory, as with `Phantom.Dashboard.History.ETSStore`,
-  so a slow disk never holds up a call. Every few seconds, and when it stops,
+  so a slow disk never holds up recording. Every few seconds, and when it stops,
   the store's process saves the changes to the file. A node that is killed loses
   what it hasn't saved yet, and repairs the file the next time it opens it.
 
@@ -29,7 +29,7 @@ defmodule Phantom.Dashboard.History.DETSStore do
 
   ```mermaid
   flowchart LR
-    caller[Process handling a call] -- record --> ets[(ETS)]
+    caller[Capture, or your code] -- record --> ets[(ETS)]
     reader[Reader] -- list, counts --> ets
     ets -- save every few seconds --> dets[(DETS file)]
     dets -- load on start --> ets
