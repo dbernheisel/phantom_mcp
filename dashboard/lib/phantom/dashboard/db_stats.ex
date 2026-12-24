@@ -49,6 +49,9 @@ defmodule Phantom.Dashboard.DBStats do
 
   @opens_on ~w[cache_hit table_size]
 
+  # The columns that the runtime returns only with `sql_text: true`.
+  @sql_columns ~w[query query_snippet blocking_statement blocked_statement info column_default]
+
   @doc false
   # Whether this node can show the page. Another node may differ.
   def available?, do: loaded() != []
@@ -82,7 +85,31 @@ defmodule Phantom.Dashboard.DBStats do
   defp read(socket), do: read_stats(socket, [])
 
   defp read_stats(socket, keep),
-    do: Page.read(socket, :stats, &Runtime.db_stats/2, %{"show" => socket.assigns.query}, keep)
+    do: Page.read(socket, :stats, &read_highlighted/2, %{"show" => socket.assigns.query}, keep)
+
+  # While it reads and not when it renders, since the first SQL that a node
+  # highlights waits for Lumis to compile its parser.
+  defp read_highlighted(args, opts) do
+    with {:ok, result} <- Runtime.db_stats(args, opts),
+         do: {:ok, %{result | rows: Enum.map(result.rows, &highlight/1)}}
+  end
+
+  defp highlight(row) do
+    Map.new(row, fn {column, value} ->
+      if sql?(column) and is_binary(value),
+        do: {column, highlight_sql(value)},
+        else: {column, value}
+    end)
+  end
+
+  defp highlight_sql(sql) do
+    case Lumis.highlight(sql, formatter: {:html_linked, language: "sql", structure: :inline}) do
+      {:ok, html} -> {:safe, html}
+      {:error, _error} -> sql
+    end
+  end
+
+  defp sql?(column), do: is_binary(column) and String.downcase(column) in @sql_columns
 
   defp loaded,
     do: for({library, _, _} <- @libraries, Code.ensure_loaded?(library), do: library)
@@ -160,9 +187,13 @@ defmodule Phantom.Dashboard.DBStats do
             <td :if={@node?}>{row.node}</td>
             <td
               :for={{column, type} <- @columns}
-              class={[number?(type) && "num", long?(row[column]) && "wrap"]}
+              class={[number?(type) && "num", (sql?(column) or long?(row[column])) && "wrap"]}
             >
-              {format(row[column], type)}
+              <%= if sql?(column) do %>
+                <code :if={row[column]} class="sql">{row[column]}</code>
+              <% else %>
+                {format(row[column], type)}
+              <% end %>
             </td>
           </tr>
         </tbody>

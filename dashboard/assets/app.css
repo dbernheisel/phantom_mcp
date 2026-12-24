@@ -10,6 +10,9 @@
   --bad: #b3261e;
   --sel: #e8e5fb;
   --track: #ebe9f4;
+  --code-string: #1a6b3c;
+  --code-number: #9c2f6b;
+  --code-type: #0b5f86;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -24,6 +27,9 @@
     --bad: #f4938a;
     --sel: #322d58;
     --track: #2b2939;
+    --code-string: #8fd6a3;
+    --code-number: #f0a3cf;
+    --code-type: #7fc6ea;
   }
 }
 
@@ -278,6 +284,31 @@ code {
   min-width: 180px;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* Lumis's classes: l-keyword, l-keyword-operator and so on. */
+.page .sql {
+  white-space: pre-wrap;
+}
+
+.page .sql [class^="l-keyword"] {
+  color: var(--accent);
+}
+
+.page .sql [class^="l-string"] {
+  color: var(--code-string);
+}
+
+.page .sql :is([class^="l-number"], [class^="l-boolean"], .l-variable-parameter) {
+  color: var(--code-number);
+}
+
+.page .sql :is([class^="l-type"], [class^="l-function"]) {
+  color: var(--code-type);
+}
+
+.page .sql [class^="l-comment"] {
+  color: var(--mute);
 }
 
 .page [role="alert"],

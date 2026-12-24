@@ -29,6 +29,8 @@ defmodule Phantom.Dashboard.MixProject do
       phantom_mcp(),
       {:phoenix, "~> 1.7"},
       {:phoenix_live_view, "~> 1.0"},
+      {:lumis, "~> 0.10"},
+      {:lumis_wasm_sql, "~> 0.26.0"},
       {:ex_doc, "~> 0.31", only: :dev, runtime: false},
       {:lazy_html, "~> 0.1", only: :test},
       {:oban, "~> 2.20", only: :test},

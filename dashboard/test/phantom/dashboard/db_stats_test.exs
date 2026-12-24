@@ -166,6 +166,22 @@ defmodule Phantom.Dashboard.DBStatsTest do
     refute has_element?(view, "p", @hidden)
   end
 
+  test "highlights SQL text, whatever is in it" do
+    sql = "SELECT id\n  FROM t WHERE x = '<script>alert(1)</script>'"
+    start_repo(~w[pid duration query], [[42, "00:05:00", sql], [43, "00:01:00", nil]])
+    view = open(sql_text: true)
+    pick(view, "long_running_queries")
+
+    # LiveViewTest leaves out the spaces between tags.
+    assert [shown] = texts(view, "td:last-child code")
+    assert shown == String.replace(sql, ~r/\s/, "")
+    assert "FROM" in texts(view, "td code .l-keyword")
+    assert has_element?(view, "td code .l-string", "<script>")
+    refute has_element?(view, "td script")
+    # A policy of `default-src 'self'` refuses inline styles.
+    refute has_element?(view, "td [style]")
+  end
+
   test "is dimmed without a library for statistics, and names what to add" do
     {:ok, view, _html} = live(build_conn(), "/runtime")
     assert has_element?(view, "nav a", "DB stats")
