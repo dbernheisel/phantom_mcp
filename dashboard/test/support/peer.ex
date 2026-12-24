@@ -15,9 +15,14 @@ defmodule Phantom.DashboardTest.Peer do
   # Another node that stays connected and never answers.
   def start_stuck(name) do
     {_peer, node} = start(name)
+    {stick(node), node}
+  end
+
+  # Leaves a node connected, but it never answers again.
+  def stick(node) do
     os_pid = :erpc.call(node, System, :pid, [])
     {_, 0} = System.cmd("kill", ["-STOP", os_pid])
-    {os_pid, node}
+    os_pid
   end
 
   def stop(peer, node) do

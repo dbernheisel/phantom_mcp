@@ -10,7 +10,8 @@ defmodule Phantom.Dashboard.ProcessReader do
   # What Phantom.Tools.Runtime waits by default.
   @timeout to_timeout(second: 5)
 
-  # The runtime's own cap, 50 KB, drops a process that thousands monitor.
+  # The runtime's own cap, 50 KB, drops a process that thousands monitor. One
+  # with more than this comes back without its row too.
   @max_bytes 1_000_000
 
   # The busiest processes that a map draws.
@@ -36,6 +37,10 @@ defmodule Phantom.Dashboard.ProcessReader do
           {:error, "" <> why} <- [found[{node, ref}]],
           do: %{node: node, error: why}
 
+    too_large = for node <- nodes, found[{node, ref}] == {:error, :too_large}, do: node
+    unknown = too_large ++ Enum.map(errors, & &1.node)
+    absent = nodes -- (unknown ++ Enum.map(rows, & &1.node))
+
     drawn =
       rows
       |> drawn(picked, nodes)
@@ -45,10 +50,12 @@ defmodule Phantom.Dashboard.ProcessReader do
      %{
        rows: rows,
        total: length(rows),
-       notes: [],
+       notes: Enum.map(too_large, &"#{&1}: the process has too many links and monitors to show."),
        errors: errors,
        asked: length(nodes),
        nodes: nodes,
+       too_large: too_large,
+       absent: if(picked in nodes, do: Enum.filter(absent, &(&1 == picked)), else: absent),
        drawn: List.first(drawn)
      }}
   end
@@ -72,7 +79,8 @@ defmodule Phantom.Dashboard.ProcessReader do
 
   @doc """
   The busiest few of what `Phantom.Tools.Runtime.processes/2` ranks, each with
-  who monitors it. Without messages waiting, a process isn't busy with them.
+  who monitors it, and a note where that couldn't be read. Without messages
+  waiting, a process isn't busy with them.
   """
   def busiest(args, opts) do
     with {:ok, result} <- Runtime.processes(Map.put(args, "limit", @busiest), opts) do
@@ -88,7 +96,12 @@ defmodule Phantom.Dashboard.ProcessReader do
             monitored_by = monitored_by(found[{row.node, row.pid}]),
             do: Map.merge(row, %{monitored_by: monitored_by, supervisor: nil})
 
-      {:ok, %{result | rows: put_around(rows, [:monitored_by], opts)}}
+      notes =
+        for %{node: node, pid: pid} = row <- rows,
+            {:error, why} when why != :not_running <- [found[{node, pid}]],
+            do: "Couldn't read who monitors #{name(row)} on #{node}."
+
+      {:ok, %{result | rows: put_around(rows, [:monitored_by], opts), notes: notes}}
     end
   end
 
@@ -294,7 +307,7 @@ defmodule Phantom.Dashboard.ProcessReader do
   defp receive_row(request, deadline) do
     case :erpc.receive_response(request, {:abs, deadline}) do
       {:ok, %{rows: [row]}} -> {:ok, row}
-      {:ok, %{rows: [], notes: notes}} -> {:error, Enum.join(notes, " ")}
+      {:ok, %{rows: []}} -> {:error, :too_large}
       {:error, _message} -> {:error, :not_running}
     end
   catch

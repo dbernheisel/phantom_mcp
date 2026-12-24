@@ -36,8 +36,12 @@ defmodule Phantom.Dashboard.ProcessesTest do
     node
   end
 
-  defp watch(pid) do
-    watcher = Busy.watch(pid)
+  # The runtime lists a monitor's process each time it monitors: with this many,
+  # the row is larger than the page reads.
+  @too_many 100_000
+
+  defp watch(pid, times \\ 1) do
+    watcher = Busy.watch(pid, times)
     on_exit(fn -> Busy.kill(watcher) end)
   end
 
@@ -134,6 +138,7 @@ defmodule Phantom.Dashboard.ProcessesTest do
       assert has_element?(view, ".matrix tbody tr:first-child th", "Health")
       assert cells(view, "Health") == ["Act now: messages are piling up", "Fine"]
       assert cells(view, "Messages waiting") == ["1,200", "0"]
+      assert has_element?(view, ".matrix td.hot", "1,200")
       assert has_element?(view, "h2", "Around it on #{node()}")
     end
 
@@ -277,6 +282,53 @@ defmodule Phantom.Dashboard.ProcessesTest do
       assert cells(view, "Health") == ["Fine", "Didn't answer"]
     end
 
+    test "says it isn't running only of the nodes that answered" do
+      {os_pid, stuck} = Peer.start_stuck(:dashboard_stuck_absent)
+      on_exit(fn -> Peer.kill(os_pid, stuck) end)
+      view = open("/hurried/processes?process=:dashboard_absent&node=all")
+
+      assert cells(view, "Health") == ["Not running here", "Didn't answer"]
+      assert has_element?(view, "#processes p", ~r/isn't running on #{node()}\.$/)
+
+      view = open("/hurried/processes?process=:dashboard_absent&node=#{stuck}")
+      refute has_element?(view, "#processes p", "isn't running")
+    end
+
+    test "agrees with its table while another node's column is read" do
+      {_peer, other} = Peer.start(:dashboard_slow_column)
+      busy(:dashboard_only_there, 0, other)
+      view = open("/hurried/processes?process=:dashboard_only_there")
+      assert cells(view, "Health") == ["Not running here", "Fine"]
+      assert has_element?(view, "#processes p", "isn't running on #{node()}")
+
+      os_pid = Peer.stick(other)
+      on_exit(fn -> Peer.kill(os_pid, other) end)
+      view |> element(".matrix thead button", to_string(other)) |> render_click()
+      assert cells(view, "Health") == ["Not running here", "Fine"]
+      refute has_element?(view, "#processes p", "isn't running on #{other}")
+
+      render_async(view, @timeout)
+      assert cells(view, "Health") == ["Not running here", "Didn't answer"]
+      refute has_element?(view, "#processes p", "isn't running on #{other}")
+    end
+
+    test "says why one that's too large isn't shown" do
+      :dashboard_monitored |> busy(0) |> watch(@too_many)
+      view = open("/runtime/processes?process=:dashboard_monitored")
+
+      assert cells(view, "Health") == ["Too large to show"]
+
+      assert has_element?(
+               view,
+               ".notes",
+               "#{node()}: the process has too many links and monitors"
+             )
+
+      refute has_element?(view, "[role=alert]")
+      refute has_element?(view, "#processes", "isn't running")
+      refute has_element?(view, ".notes", "Showing 0")
+    end
+
     test "opens and closes alone in the host's own LiveView" do
       busy(:dashboard_embedded, 1_000)
 
@@ -319,6 +371,19 @@ defmodule Phantom.Dashboard.ProcessesTest do
       assert source =~ ~r/warn_\w+\["#58;dashboard_mapped<br\/>900 messages waiting"\]/
       assert source =~ "-. monitors .->"
       assert length(Regex.scan(~r/messages waiting/, source)) == 5
+    end
+
+    test "says when it couldn't read who monitors one" do
+      :dashboard_mapped_large |> busy(200) |> watch(@too_many)
+      view = open("/runtime/processes")
+      click(view, ".seg button", "Map")
+      assert source(view) =~ "dashboard_mapped_large"
+
+      assert has_element?(
+               view,
+               ".notes",
+               "Couldn't read who monitors :dashboard_mapped_large on #{node()}."
+             )
     end
 
     test "says so when no messages are waiting" do

@@ -131,13 +131,15 @@ itself, and loads it with the first map you open.
 ## Nodes
 
 Each page opens on the node that serves it. Pick another connected node, or
-all of them, in its header. The dashboard keeps the node picked from page to
+all of them, in its header. Supervisors has a tab for each node instead, and a
+process has a column for each. The dashboard keeps the node picked from page to
 page, in the address. A node that doesn't answer in time is named on the page,
 beside what the others returned. A node must run `phantom_mcp` to be read.
 
 ## Options for reading
 
-The pages read with the defaults of `Phantom.Tools.Runtime`. Change them with
+The pages read with the defaults of `Phantom.Tools.Runtime`, except that
+Supervisors reads up to 1,000 rows and 500 KB from each node. Change them with
 `:runtime_opts`, such as to wait less for each node, or to name the environment
 variables that System shows:
 
@@ -147,6 +149,9 @@ runtime_dashboard "/runtime",
 ```
 
 System shows the variables' values as they are, so never name a secret.
+
+One process is read up to 1 MB, whatever `:max_bytes` says. A process with more
+links and monitors than that, some 50,000, shows as too large.
 
 ## Call history
 

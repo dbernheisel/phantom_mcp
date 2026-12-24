@@ -13,16 +13,16 @@ defmodule Phantom.DashboardTest.Busy do
   end
 
   # A process on the same node that monitors it, as one that waits for a reply does.
-  def watch(pid) do
-    watcher = Node.spawn(node(pid), __MODULE__, :monitor, [pid, self()])
+  def watch(pid, times \\ 1) do
+    watcher = Node.spawn(node(pid), __MODULE__, :monitor, [pid, times, self()])
 
     receive do
       {^watcher, :monitoring} -> watcher
     end
   end
 
-  def monitor(pid, test) do
-    Process.monitor(pid)
+  def monitor(pid, times, test) do
+    for _time <- 1..times, do: Process.monitor(pid)
     send(test, {self(), :monitoring})
     Process.sleep(:infinity)
   end

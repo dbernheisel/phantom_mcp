@@ -64,7 +64,7 @@ defmodule Phantom.Dashboard.Processes do
 
   defp read(%{assigns: %{process: nil, view: "map"} = assigns} = socket) do
     args = %{"order_by" => assigns.order_by}
-    Page.read(socket, :busiest, &read_busiest/2, args, keep: false)
+    Page.read(socket, :busiest, &ProcessReader.busiest/2, args, keep: false)
   end
 
   # Another column of the same process shows what was read until it's read again.
@@ -78,11 +78,6 @@ defmodule Phantom.Dashboard.Processes do
   defp read_processes(args, opts) do
     with {:ok, result} <- args |> Runtime.processes(opts) |> Page.without_count_note(),
          do: {:ok, Map.put(result, :order_by, args["order_by"])}
-  end
-
-  defp read_busiest(args, opts) do
-    with {:ok, result} <- ProcessReader.busiest(args, opts),
-         do: {:ok, %{result | notes: []}}
   end
 
   @impl true
@@ -273,12 +268,18 @@ defmodule Phantom.Dashboard.Processes do
                   if(row, do: queue_level(row.message_queue_len), else: "mute")
                 ]}
               >
-                {health(row, node, result.errors)}
+                {health(row, node, result)}
               </td>
             </tr>
             <tr :for={{heading, value} <- facts()}>
               <th scope="row">{heading}</th>
-              <td :for={{node, row} <- columns(result)} class={drawn?(result, node) && "sel"}>
+              <td
+                :for={{node, row} <- columns(result)}
+                class={[
+                  drawn?(result, node) && "sel",
+                  row && heading == "Messages waiting" && queue_level(row.message_queue_len)
+                ]}
+              >
                 {row && value.(row)}
               </td>
             </tr>
@@ -292,8 +293,8 @@ defmodule Phantom.Dashboard.Processes do
         row={result.drawn}
         script={@map_script}
       />
-      <p :if={!result.drawn && @selected not in Enum.map(result.errors, & &1.node)}>
-        {@process} isn't running on {if @selected == "all", do: "any node", else: @selected}.
+      <p :if={!result.drawn && result.absent != []}>
+        {@process} isn't running on {Enum.join(result.absent, ", ")}.
       </p>
     </.page>
     """
@@ -304,10 +305,15 @@ defmodule Phantom.Dashboard.Processes do
   defp columns(result),
     do: for(node <- result.nodes, do: {node, Enum.find(result.rows, &(&1.node == node))})
 
-  defp health(nil, node, errors),
-    do: if(Enum.any?(errors, &(&1.node == node)), do: "Didn't answer", else: "Not running here")
+  defp health(nil, node, result) do
+    cond do
+      node in result.too_large -> "Too large to show"
+      Enum.any?(result.errors, &(&1.node == node)) -> "Didn't answer"
+      true -> "Not running here"
+    end
+  end
 
-  defp health(row, _node, _errors) do
+  defp health(row, _node, _result) do
     case queue_level(row.message_queue_len) do
       :hot -> "Act now: messages are piling up"
       :warn -> "Soon: messages are waiting"
