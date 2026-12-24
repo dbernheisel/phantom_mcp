@@ -13,9 +13,12 @@ defmodule Phantom.Dashboard.Page do
   import Phoenix.Component, only: [assign: 2]
   import Phoenix.LiveView, only: [assign_async: 4]
 
-  @doc "Assigns what the parent passed, and reads when it's new or its node changed."
-  def update(assigns, socket, read) do
-    socket = assign(socket, Map.merge(defaults(socket), assigns))
+  @doc """
+  Assigns what the parent passed, and reads when it's new or its node changed.
+  A page opens on this node, or the one in `opens_on`.
+  """
+  def update(assigns, socket, read, opens_on \\ this_node()) do
+    socket = assign(socket, Map.merge(defaults(socket, opens_on), assigns))
 
     if shown(socket.assigns) == socket.assigns[:read],
       do: socket,
@@ -25,14 +28,14 @@ defmodule Phantom.Dashboard.Page do
   # What the page is about: the node picked, and on Processes the one opened.
   defp shown(assigns), do: {assigns.selected, assigns[:process]}
 
-  defp defaults(%{assigns: %{selected: _node}}), do: %{}
+  defp defaults(%{assigns: %{selected: _node}}, _opens_on), do: %{}
 
-  defp defaults(socket),
-    do: %{selected: this_node(), picker_target: socket.assigns.myself, runtime_opts: []}
+  defp defaults(socket, opens_on),
+    do: %{selected: opens_on, picker_target: socket.assigns.myself, runtime_opts: []}
 
   @doc "The assigns of a page whose parent keeps the node picked, and the process opened."
-  def kept_by_parent(node, process),
-    do: %{selected: node || this_node(), process: process, picker_target: nil}
+  def kept_by_parent(node, process, opens_on \\ this_node()),
+    do: %{selected: node || opens_on, process: process, picker_target: nil}
 
   def handle_event("select_node", %{"node" => node}, socket, read),
     do: socket |> assign(selected: node) |> read_all(read)

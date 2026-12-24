@@ -30,19 +30,20 @@ defmodule Phantom.Dashboard.LiveTest do
     |> LazyHTML.attribute("value")
   end
 
-  test "is titled Runtime Dashboard and opens on Overview" do
+  test "is titled Runtime Dashboard and opens on Worth a look" do
     {:ok, view, html} = live(build_conn(), "/runtime")
 
     assert html |> LazyHTML.from_document() |> LazyHTML.query("title") |> LazyHTML.text() =~
-             "Overview · Runtime Dashboard"
+             "Worth a look · Runtime Dashboard"
 
     assert has_element?(view, "nav b", "Runtime Dashboard")
-    assert has_element?(view, "nav a[aria-current=page]", "Overview")
-    assert has_element?(view, "h1", "Overview")
+    assert has_element?(view, "nav a[aria-current=page]", "Worth a look")
+    assert has_element?(view, "h1", "Worth a look")
   end
 
   test "opens each page" do
     for {path, title} <- [
+          "worth-a-look": "Worth a look",
           calls: "Calls",
           overview: "Overview",
           system: "System",
@@ -69,7 +70,7 @@ defmodule Phantom.Dashboard.LiveTest do
 
   test "only the pages with a map say where the script is that draws one" do
     for path <-
-          ~w[calls overview system os ets ports errors telemetry call-latency metrics trace
+          ~w[worth-a-look calls overview system os ets ports errors telemetry call-latency metrics trace
              phoenix db-pool db-stats oban] do
       refute has_element?(open("/runtime/#{path}"), "[data-script]")
     end
@@ -113,7 +114,7 @@ defmodule Phantom.Dashboard.LiveTest do
   end
 
   test "reads this node until another is picked" do
-    view = open("/runtime")
+    view = open("/runtime/overview")
 
     assert has_element?(view, "#overview-nodes option[selected][value='#{node()}']", "this node")
     assert has_element?(view, "#overview section", to_string(node()))
@@ -124,7 +125,7 @@ defmodule Phantom.Dashboard.LiveTest do
     {peer, other} = Peer.start(:dashboard_other)
     on_exit(fn -> Peer.stop(peer, other) end)
 
-    view = open("/runtime")
+    view = open("/runtime/overview")
     assert options(view) == [to_string(node()), to_string(other), "all"]
 
     pick(view, "overview", to_string(other))
@@ -138,7 +139,7 @@ defmodule Phantom.Dashboard.LiveTest do
   end
 
   test "keeps the node picked in the address, from page to page" do
-    view = open("/runtime")
+    view = open("/runtime/overview")
     pick(view, "overview", "all")
     assert_patch(view, "/runtime/overview?node=all")
 
@@ -153,7 +154,7 @@ defmodule Phantom.Dashboard.LiveTest do
   end
 
   test "says when the node picked isn't connected any more" do
-    view = open("/runtime?node=gone@127.0.0.1")
+    view = open("/runtime/overview?node=gone@127.0.0.1")
 
     assert has_element?(view, "#overview [role=alert]", "gone@127.0.0.1: not connected")
     refute has_element?(view, "#overview [role=alert]", "Partial")

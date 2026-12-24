@@ -25,10 +25,19 @@ defmodule Phantom.Dashboard.Live do
   alias Phantom.Dashboard.System
   alias Phantom.Dashboard.Telemetry
   alias Phantom.Dashboard.Trace
+  alias Phantom.Dashboard.WorthALook
 
   # In the sidebar's order, a group's pages together. `component` is the
-  # LiveComponent that shows the page.
+  # LiveComponent that shows the page, and `opens_on` the node it shows until
+  # one is picked, when that isn't the one that serves it.
   @pages [
+    %{
+      path: "worth-a-look",
+      title: "Worth a look",
+      group: nil,
+      component: WorthALook,
+      opens_on: "all"
+    },
     %{path: "calls", title: "Calls", group: "MCP", component: Calls},
     %{path: "overview", title: "Overview", group: "Node", component: Overview},
     %{path: "system", title: "System", group: "Node", component: System},
@@ -57,6 +66,7 @@ defmodule Phantom.Dashboard.Live do
     {:ok,
      assign(socket,
        pages: own_pages(session["runtime_opts"]) ++ hosted_pages(session),
+       findings: nil,
        runtime_opts: session["runtime_opts"],
        base_path: session["base_path"],
        live_socket_path: session["live_socket_path"],
@@ -101,11 +111,29 @@ defmodule Phantom.Dashboard.Live do
   defp open(socket, page, node, process \\ nil),
     do: push_patch(socket, to: page_path(socket.assigns.base_path, page, node, process))
 
+  # From Worth a look, for the sidebar. A read that was started again can end last.
+  @impl true
+  def handle_info({:runtime_findings, number, count}, socket) do
+    case socket.assigns.findings do
+      {newer, _count} when newer > number -> {:noreply, socket}
+      _older_or_none -> {:noreply, assign(socket, findings: {number, count})}
+    end
+  end
+
+  # A message for a hook that the host attached, which passes it on.
+  def handle_info(_message, socket), do: {:noreply, socket}
+
   @impl true
   def render(assigns) do
     ~H"""
     <div class="dashboard">
-      <.sidebar pages={@pages} current={@page.path} base_path={@base_path} node={@node} />
+      <.sidebar
+        pages={@pages}
+        current={@page.path}
+        base_path={@base_path}
+        node={@node}
+        counts={counts(@findings)}
+      />
       <main>
         <.live_component
           module={@page.component}
@@ -113,12 +141,22 @@ defmodule Phantom.Dashboard.Live do
           runtime_opts={@runtime_opts}
           map_script={Assets.pele_path(@base_path)}
           tasks_path={path_of("tasks", assigns)}
-          {Page.kept_by_parent(@node, @process)}
+          base_path={@base_path}
+          count_to={self()}
+          {kept(@page, @node, @process)}
         />
       </main>
     </div>
     """
   end
+
+  defp kept(%{opens_on: opens_on}, node, process),
+    do: Page.kept_by_parent(node, process, opens_on)
+
+  defp kept(_page, node, process), do: Page.kept_by_parent(node, process)
+
+  defp counts({_number, count}) when count > 0, do: %{"worth-a-look" => count}
+  defp counts(_none_or_unread), do: %{}
 
   # From the query alone: in the params, a host's scope can have a `:node` too.
   defp kept_in(uri), do: URI.decode_query(URI.parse(uri).query || "")
@@ -151,7 +189,7 @@ defmodule Phantom.Dashboard.Live do
     page && page_path(base_path, page, node)
   end
 
-  defp find_page(nil), do: find_page("overview")
+  defp find_page(nil), do: hd(@pages)
 
   defp find_page(path),
     do: Enum.find(@pages, &(&1.path == path)) || raise(PageNotFound, page: path)

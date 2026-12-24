@@ -40,6 +40,11 @@
   until `:runtime_opts` names your `Telemetry.Metrics` in `:metrics`. Call
   latency and Trace start a trace only when their button is picked, one at a
   time on a node.
+- New: the dashboard opens on Worth a look, which lists what needs someone on any
+  node, worst first, such as a node that doesn't answer or a process with
+  messages piling up. The sidebar has their number. The rules are fixed. See the
+  [Runtime Dashboard](https://hexdocs.pm/phantom_mcp/runtime_dashboard.html#worth-a-look)
+  guide.
 - New: the `:additional_pages` option of `runtime_dashboard` shows pages made
   for LiveDashboard beside the dashboard's own. The application must depend on
   `phoenix_live_dashboard`.

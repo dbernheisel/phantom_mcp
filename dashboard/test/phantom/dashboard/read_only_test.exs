@@ -11,6 +11,7 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
   @timeout to_timeout(second: 5)
 
   @pages [
+    Dashboard.WorthALook,
     Dashboard.Calls,
     Dashboard.Overview,
     Dashboard.System,
@@ -50,7 +51,7 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
 
   test "no page's markup sends any other event" do
     paths =
-      ~w[calls overview system os processes supervisors ets ports errors telemetry call-latency
+      ~w[worth-a-look calls overview system os processes supervisors ets ports errors telemetry call-latency
          metrics trace phoenix db-pool db-stats oban] ++
         ["processes?process=Phantom.Dashboard.Supervisor"]
 

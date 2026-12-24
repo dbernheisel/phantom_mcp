@@ -47,9 +47,10 @@ defmodule Phantom.Dashboard.SupervisorTree do
     [child | nest(rest, cut?)]
   end
 
-  defp name(%{id: id}) when id not in [nil, ":undefined"], do: id
-  defp name(%{pid: nil, module: module}), do: module
-  defp name(%{pid: pid}), do: ProcessReader.local_pid(pid)
+  @doc "What to call a child: its ID, or what it runs when its supervisor gives it none."
+  def name(%{id: id}) when id not in [nil, ":undefined"], do: id
+  def name(%{pid: nil, module: module}), do: module
+  def name(%{pid: pid}), do: ProcessReader.local_pid(pid)
 
   @doc "Every process of the tree in order, with its `level` in it and how many `children` it has."
   def rows(tree), do: rows(tree, 0)
