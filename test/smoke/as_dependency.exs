@@ -68,7 +68,16 @@ defmodule Smoke.AsDependencyTest do
   import Plug.Test
   import Plug.Conn
 
-  @optional [Phoenix.PubSub, Mint.HTTP, Req, :yamerl, Oban, Ecto, Telemetry.Metrics]
+  @optional [
+    Phoenix.Router,
+    Phoenix.PubSub,
+    Mint.HTTP,
+    Req,
+    :yamerl,
+    Oban,
+    Ecto,
+    Telemetry.Metrics
+  ]
 
   test "no optional dependency is loaded" do
     assert Enum.reject(@optional, &Code.ensure_loaded?/1) == @optional

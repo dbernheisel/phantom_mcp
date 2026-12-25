@@ -33,6 +33,10 @@
   refuses for its host, its origin or its size, or that `c:Phantom.Router.connect/2` answers
   with `:unauthorized` or `:forbidden`. It has the reason, the status and the origin that was
   refused, and never a token or another header. See `m:Phantom.Plug#module-rejected-requests`.
+- Fix: a `Phantom.App` renders on Phoenix 1.6, and `runtime_phoenix` finds its routers there.
+  Every app raised, with or without a layout.
+- New: Phoenix is declared as an optional dependency, from version 1.6. An application without it
+  doesn't get it.
 - New: `Phantom.Session` has the `protocol_version` of a session negotiated with
   `initialize`.
 - New: `redact: true` on a tool or event `field` shows `**redacted**` instead of

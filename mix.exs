@@ -51,7 +51,8 @@ defmodule Phantom.MixProject do
     [
       {:plug, "~> 1.0"},
       {:telemetry, "~> 1.0"},
-      {:phoenix_pubsub, "~> 2.0", optional: true, only: [:dev, :test, :prod, :stdio]},
+      {:phoenix, "~> 1.6", optional: true},
+      {:phoenix_pubsub, "~> 2.0", optional: true},
       {:uuid_v7, "~> 0.6"},
       {:yamerl, "~> 0.10", optional: true},
       {:mint, "~> 1.10", optional: true},
