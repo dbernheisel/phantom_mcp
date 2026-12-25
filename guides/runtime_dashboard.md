@@ -85,7 +85,6 @@ shows.
 | --- | --- |
 | Worth a look | What needs someone on any node, worst first, with a link to the page behind each. See [Worth a look](#worth-a-look) |
 | Calls | The tools, prompts and resources that clients call, how often each fails and how long it takes, and the latest failures with their request and stack trace |
-| Sessions | The live sessions on each node, with their client, age, last call, whether their stream is open, and how many calls they made |
 | Clients | Who connects, by name, version and protocol version, with their live sessions, how many calls they made and how often those fail |
 | Registry | The tools, prompts and resources each MCP router has now, who added each, how often it was called and when last, and the names clients called that no router has |
 | Tasks | The tasks that tools started, by the state a client was last told, and the questions waiting on a client or no longer waiting, with how each ended |
@@ -138,7 +137,7 @@ add when picked:
 your supervision tree, which keeps the latest 500 errors. Without one, the page
 has only the errors logged in the second it listens for.
 
-**Calls**, **Sessions**, **Clients**, **Tasks** and **A2A** are never dimmed either, but need
+**Calls**, **Clients**, **Tasks** and **A2A** are never dimmed either, but need
 [`:capture`](#call-history), which is off until you turn it on. **Registry** needs it only for how often each item was called.
 
 ## Worth a look
@@ -214,33 +213,19 @@ The page counts what the history still has. At the end it says how far back that
 on each node, and whether the history is full. Other traffic, such as A2A requests,
 shares the history's bound, so a lot of it can push calls out.
 
-## Sessions and Clients
-
-Sessions lists the sessions that Phantom still answers: those that their client hasn't
-ended, and that had a request in the last 24 hours. Each is under the node that has its
-stream, or that took its last call when it has none. With **All nodes** picked, those
-with neither are under **No node**. With one node picked, the page knows only that
-node's calls.
-
-The sessions and their streams are the ones Phantom knows now. Everything else is from
-the [call history](#call-history):
-
-- **Last activity** is the session's last tool, prompt or resource call, not another
-  request, such as a ping. A session without one in the history says that it was before
-  the history starts, or that it made no calls yet.
-- **Calls** counts what the history still has.
-- **Age** is from the time in the session's ID, and is missing when the client chose an
-  ID of its own.
-
-A session's ID lets whoever has it act as that client, so the page shows only its last 8
-characters. Pick one to see its requests in [Session trace](#session-trace). A client on
-protocol `2026-07-28` keeps no session, so it's only under Clients.
+## Clients
 
 Clients has a row for each name, version and protocol version, the ones that call most
-first, with the calls of each protocol version below. **Failed** is the same share as on
-Calls. A client names itself, so a name isn't proof of who called.
+first, 100 at a time, with the calls of each protocol version below. **Failed** is the same
+share as on Calls. A client names itself, so a name isn't proof of who called.
 
-Both pages show 100 rows at a time.
+**Live sessions** counts the sessions that Phantom still answers: those that their client
+hasn't ended, and that had a request in the last 24 hours. With one node picked, it counts
+those that have their stream on that node, or that have no stream and made calls there.
+A client on protocol `2026-07-28` keeps no session.
+
+The live sessions are the ones Phantom knows now. The calls are from the
+[call history](#call-history), and count what it still has.
 
 ## Registry
 
@@ -410,7 +395,7 @@ event too: see `m:Phantom.Plug#module-rejected-requests`.
 Session trace takes one of these, and shows its latest 20 requests, in the order they were
 received. **Show earlier calls** has the 20 before those:
 
-- **A session's ID**, or its last 8 characters, as Sessions, Calls and Tasks show it. Whoever
+- **A session's ID**, or its last 8 characters, as Calls and Tasks show it. Whoever
   has a whole one can act as that client, so the page shows only its end. When several
   sessions' IDs end the same, it asks for a whole one.
 - **A trace ID**. A client on protocol `2026-07-28` gets a new session ID for each request, so
@@ -536,7 +521,7 @@ Supervisors has a tab for each node instead, and a process has a column for
 each. The dashboard keeps the node picked from page to page, in the address. A
 node that doesn't answer in time is named on the page, beside what the others
 returned. A node must run `phantom_mcp` to be read, and `phantom_mcp_dashboard`
-too for Calls, Sessions, Clients, Registry, Tasks, A2A, Auth failures and Session trace.
+too for Calls, Clients, Registry, Tasks, A2A, Auth failures and Session trace.
 
 ## LiveDashboard pages
 
@@ -600,7 +585,7 @@ The dashboard keeps a bounded history of MCP calls on each node that runs
 | `Phantom.Dashboard.History.ETSStore` (default) | In memory | Lost |
 | `Phantom.Dashboard.History.DETSStore` | In memory and in a file | Loaded from the file |
 
-The Calls, Sessions, Clients, Registry, Tasks, A2A, Auth failures and Session trace pages show
+The Calls, Clients, Registry, Tasks, A2A, Auth failures and Session trace pages show
 it. Recording is off until you turn on `:capture`:
 
 ```elixir
@@ -662,7 +647,7 @@ Each page is a LiveComponent that works without the rest of the dashboard:
 ```
 
 The pages are `Phantom.Dashboard.WorthALook`, `Phantom.Dashboard.Calls`,
-`Phantom.Dashboard.Sessions`, `Phantom.Dashboard.Clients`, `Phantom.Dashboard.Registry`,
+`Phantom.Dashboard.Clients`, `Phantom.Dashboard.Registry`,
 `Phantom.Dashboard.Tasks`, `Phantom.Dashboard.A2A`, `Phantom.Dashboard.AuthFailures`,
 `Phantom.Dashboard.SessionTrace`, `Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`, `Phantom.Dashboard.OS`,
 `Phantom.Dashboard.Processes`, `Phantom.Dashboard.Supervisors`,

@@ -43,7 +43,6 @@ defmodule Phantom.Dashboard.SessionTrace do
        opened: MapSet.new(),
        view: "table",
        map_script: nil,
-       sessions_path: nil,
        base_path: nil
      )}
   end
@@ -212,7 +211,6 @@ defmodule Phantom.Dashboard.SessionTrace do
               view={@view}
               script={@map_script}
               opened={@opened}
-              sessions_path={@sessions_path}
               base_path={@base_path}
               others?={length(@nodes) > 1}
               target={@picker_target}
@@ -261,10 +259,7 @@ defmodule Phantom.Dashboard.SessionTrace do
 
   defp found(%{trace: %{find: nil}} = assigns) do
     ~H"""
-    <p>
-      Enter a trace ID, a session ID or a session ID's last 8 characters, or pick a session under
-      <.sessions path={@sessions_path} />.
-    </p>
+    <p>Enter a trace ID, a session ID or a session ID's last 8 characters.</p>
     """
   end
 
@@ -356,9 +351,6 @@ defmodule Phantom.Dashboard.SessionTrace do
   defp another(:session), do: "Show the session with this ID"
   defp another(:trace), do: "Show the trace with this ID"
   defp another(:ending), do: "Show the session whose ID ends in this"
-
-  defp sessions(%{path: nil} = assigns), do: ~H"Sessions"
-  defp sessions(assigns), do: ~H"<.link patch={@path}>Sessions</.link>"
 
   defp session(assigns) do
     ~H"""

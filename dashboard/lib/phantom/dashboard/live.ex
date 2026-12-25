@@ -27,7 +27,6 @@ defmodule Phantom.Dashboard.Live do
   alias Phantom.Dashboard.Ports
   alias Phantom.Dashboard.Processes
   alias Phantom.Dashboard.Registry
-  alias Phantom.Dashboard.Sessions
   alias Phantom.Dashboard.SessionTrace
   alias Phantom.Dashboard.Supervisors
   alias Phantom.Dashboard.System
@@ -48,7 +47,6 @@ defmodule Phantom.Dashboard.Live do
       opens_on: "all"
     },
     %{path: "calls", title: "Calls", group: "MCP", component: Calls},
-    %{path: "sessions", title: "Sessions", group: "MCP", component: Sessions},
     %{path: "clients", title: "Clients", group: "MCP", component: Clients},
     %{path: "registry", title: "Registry", group: "MCP", component: Registry},
     %{path: "tasks", title: "Tasks", group: "MCP", component: Tasks, opens_on: "all"},
@@ -186,8 +184,6 @@ defmodule Phantom.Dashboard.Live do
           runtime_opts={@runtime_opts}
           map_script={Assets.pele_path(@base_path)}
           tasks_path={path_of("tasks", assigns)}
-          clients_path={path_of("clients", assigns)}
-          sessions_path={path_of("sessions", assigns)}
           trace_path={path_of("session-trace", assigns)}
           find={@find}
           base_path={@base_path}

@@ -622,6 +622,16 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       assert "Stream Open on #{node()}" in facts(open_id(id))
     end
 
+    test "has no age when Phantom didn't make its ID, though it can look like one" do
+      for id <- ~w[a-client-made-this-one -fffffff-ffff-7000-8000-000000000001
+                   019b4c1e-7a10-7000-8000-not-hex00002] do
+        id |> Sessions.start() |> then(&record(0, session_id: &1))
+        facts = facts(open_id(id))
+        assert "Client acme-support 2.3.0" in facts
+        refute Enum.any?(facts, &String.starts_with?(&1, "Age"))
+      end
+    end
+
     test "links to a live trace of its process, which that page doesn't start itself" do
       id = Sessions.start(Sessions.id(60, "18ec759d"))
       record(0, session_id: id)
@@ -745,11 +755,17 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       assert has_element?(view, "#session-trace pre", "capture: true")
     end
 
-    test "asks for an ID, and says where to find one" do
+    test "asks for an ID, without a link" do
       start_supervised!(Recorder)
       view = open()
-      assert has_element?(view, "#session-trace", "Enter a trace ID, a session ID")
-      assert has_element?(view, "#session-trace p a[href='/runtime/sessions']", "Sessions")
+
+      assert has_element?(
+               view,
+               "#session-trace p",
+               ~r/^\s*Enter a trace ID, a session ID or a session ID's last 8 characters\.\s*$/
+             )
+
+      refute has_element?(view, "#session-trace p a")
       assert view |> find("  ") |> has_element?("#session-trace", "Enter a trace ID")
     end
 
@@ -758,6 +774,7 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       view = open_id("019b4c1e-7a10-7000-8000-0000000000ff")
       assert has_element?(view, "#session-trace", "No calls with this ID.")
       assert has_element?(view, "#session-trace", "The ID may be wrong")
+      refute has_element?(view, "#session-trace p a")
       assert length(texts(view, "#session-trace-history li")) == 1
       refute has_element?(view, "#session-trace-session")
     end
@@ -778,11 +795,6 @@ defmodule Phantom.Dashboard.SessionTraceTest do
     test "open a session's calls" do
       id = Sessions.start(Sessions.id(60, "18ec759d"))
       record(0, session_id: id, outcome: :tool_error)
-
-      view = open("/runtime/sessions")
-      click(view, "#sessions-live a", "…18ec759d")
-      assert_patch(view, "/runtime/session-trace?session=18ec759d")
-      assert [_call] = rows(view)
 
       view = open("/runtime/calls?node=all")
       click(view, "#calls-failures button.row", ":")
@@ -838,11 +850,11 @@ defmodule Phantom.Dashboard.SessionTraceTest do
     end
 
     test "aren't there for an ID too short to cut" do
-      Sessions.start("short-id")
-      record(0, session_id: "short-id")
-      view = open("/runtime/sessions")
-      assert has_element?(view, "#sessions-live code", "…")
-      refute has_element?(view, "#sessions-live a")
+      record(0, session_id: "short-id", outcome: :tool_error, trace_id: nil)
+      view = open("/runtime/calls")
+      click(view, "#calls-failures button.row", ":")
+      assert has_element?(view, ".more dd code", "…")
+      refute has_element?(view, ".more dd a")
     end
   end
 

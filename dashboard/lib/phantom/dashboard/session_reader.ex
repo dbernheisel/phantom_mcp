@@ -1,12 +1,12 @@
 defmodule Phantom.Dashboard.SessionReader do
   @moduledoc false
-  # Reads the live sessions for the Sessions page, and who calls for the Clients page.
+  # Reads who calls, and who has a live session, for the Clients page.
   #
   # A session is live while Phantom answers it: until its client ends it, or a day after
   # its last request. The history has calls but not sessions, so those and their streams
   # are Phantom's own lists. Each node has a copy, so one that restarted lacks some.
 
-  import Phantom.Dashboard.HistoryReader, only: [client: 2, cut: 1, given: 1]
+  import Phantom.Dashboard.HistoryReader, only: [cut: 1, given: 1]
 
   alias Phantom.Dashboard.HistoryReader
   alias Phantom.Request
@@ -14,37 +14,6 @@ defmodule Phantom.Dashboard.SessionReader do
   alias Phantom.Tracker
 
   @rows_per_page 100
-
-  @doc """
-  A page of the live sessions of the node picked, or of `"all"`: each is on the node that
-  has its stream, or that took its last call. With `"all"`, there are also those on none.
-  """
-  def sessions(%{"nodes" => [picked], "page" => page}, opts) do
-    {answers, errors} = HistoryReader.read(picked, __MODULE__, [], opts)
-    histories = HistoryReader.histories(answers)
-
-    live =
-      answers
-      |> live(picked)
-      |> Enum.sort_by(&{is_nil(&1.node), &1.node, -(&1.last_at || 0), &1.session_id})
-
-    every_node? = errors == [] and (picked == "all" or Node.list() == [])
-
-    {:ok,
-     live
-     |> page(page)
-     |> Map.update!(:rows, fn rows -> Enum.map(rows, &session/1) end)
-     |> Map.merge(%{
-       picked: picked,
-       notes: [],
-       errors: errors,
-       histories: histories,
-       streams: Enum.count(live, & &1.stream?),
-       nodes: Enum.reduce(live, %{}, &count_on_node/2),
-       # A node that wasn't read can have calls of a session that these don't.
-       complete_since: if(every_node?, do: HistoryReader.complete_since(histories))
-     })}
-  end
 
   @doc """
   A page of the clients of the node picked, or of `"all"`, by name, version and protocol
@@ -99,9 +68,9 @@ defmodule Phantom.Dashboard.SessionReader do
     called =
       answers
       |> Enum.flat_map(fn {node, answer} ->
-        for {id, calls} <- answer.called, do: {id, Map.put(calls, :node, node)}
+        for {id, last_at} <- answer.called, do: {id, %{node: node, last_at: last_at}}
       end)
-      |> Enum.group_by(fn {id, _calls} -> id end, fn {_id, calls} -> calls end)
+      |> Enum.group_by(fn {id, _last} -> id end, fn {_id, last} -> last end)
 
     answers
     |> Enum.flat_map(fn {_node, answer} -> answer.live end)
@@ -110,35 +79,10 @@ defmodule Phantom.Dashboard.SessionReader do
     |> Enum.filter(&(picked in ["all", &1.node]))
   end
 
+  # On the node that has its stream, or that took its last call.
   defp place(session, stream_node, called) do
-    last = Enum.max_by(called, & &1.last_at, fn -> %{node: nil, last_at: nil} end)
-
-    Map.merge(session, %{
-      node: stream_node || last.node,
-      stream?: stream_node != nil,
-      last_at: last.last_at,
-      calls: called |> Enum.map(& &1.calls) |> Enum.sum()
-    })
-  end
-
-  defp count_on_node(session, nodes) do
-    streams = if session.stream?, do: 1, else: 0
-
-    Map.update(nodes, session.node, {1, streams}, fn {sessions, open} ->
-      {sessions + 1, open + streams}
-    end)
-  end
-
-  defp session(live) do
-    %{
-      id: HistoryReader.end_of_id(live.session_id),
-      node: live.node,
-      client: client(live.client.name, live.client.version),
-      started_at: started_at(live.session_id),
-      last_at: live.last_at,
-      stream?: live.stream?,
-      calls: live.calls
-    }
+    last = Enum.max_by(called, & &1.last_at, fn -> %{node: nil} end)
+    Map.put(session, :node, stream_node || last.node)
   end
 
   @doc """
@@ -227,9 +171,7 @@ defmodule Phantom.Dashboard.SessionReader do
   defp called(calls) do
     calls
     |> Enum.group_by(& &1[:session_id])
-    |> Enum.map(fn {id, [last | _] = calls} ->
-      {id, %{calls: length(calls), last_at: last.at}}
-    end)
+    |> Enum.map(fn {id, [last | _]} -> {id, last.at} end)
   end
 
   defp clients(calls) do

@@ -3,7 +3,7 @@ defmodule Phantom.Dashboard.SessionTraceReader do
   # Reads the calls of one session, or of one trace, for the Session trace page.
   #
   # The history has the calls. Whether the session is live, and which process has its
-  # stream, are in Phantom's own lists, as on Sessions.
+  # stream, are in Phantom's own lists.
 
   alias Phantom.Dashboard.CallReader
   alias Phantom.Dashboard.History
