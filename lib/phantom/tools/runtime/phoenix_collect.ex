@@ -163,8 +163,10 @@ defmodule Phantom.Tools.Runtime.PhoenixCollect do
   # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   # SOFTWARE.
 
-  defp router?(module),
-    do: function_exported?(module, :__routes__, 0) and function_exported?(module, :__forward__, 1)
+  defp router?(module) do
+    function_exported?(module, :__routes__, 0) and
+      function_exported?(module, :__match_route__, 3)
+  end
 
   # Phoenix matches routes in order, so a route is unreachable when an
   # earlier one matches every request it would. `__routes__/0` doesn't keep

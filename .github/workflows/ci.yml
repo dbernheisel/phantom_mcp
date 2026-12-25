@@ -72,6 +72,12 @@ jobs:
           elixir test/smoke/as_dependency.exs
           elixir test/smoke/stdio_escript.exs
 
+      # The suite runs on the newest Phoenix only.
+      - name: Run with the older versions of Phoenix
+        run: |
+          elixir test/smoke/phoenix.exs "~> 1.6.15"
+          elixir test/smoke/phoenix.exs "~> 1.7.0"
+
       - name: Check for compile-time dependency cycles
         run: mix xref graph --format cycles --label compile-connected --fail-above 0
 

@@ -352,11 +352,18 @@ defmodule Phantom.App do
       # Call via apply/3 so the compiler doesn't flag Phoenix.Controller (an
       # optional dependency) as undefined when phantom_mcp is compiled without it.
       html
-      |> apply_layout(apply(Phoenix.Controller, :layout, [conn, "html"]))
-      |> apply_layout(apply(Phoenix.Controller, :root_layout, [conn, "html"]))
+      |> apply_layout(layout(:layout, conn))
+      |> apply_layout(layout(:root_layout, conn))
     else
       html
     end
+  end
+
+  # Phoenix 1.6 has one layout for every format.
+  defp layout(name, conn) do
+    if function_exported?(Phoenix.Controller, name, 2),
+      do: apply(Phoenix.Controller, name, [conn, "html"]),
+      else: apply(Phoenix.Controller, name, [conn])
   end
 
   defp apply_layout(html, false), do: html

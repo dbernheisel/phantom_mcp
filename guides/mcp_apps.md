@@ -72,6 +72,9 @@ defmodule MyApp.MCP.WeatherApp do
 end
 ```
 
+On Phoenix 1.6, give each layout without its format, such as
+`plug :put_root_layout, {MyApp.MCP.Layouts, :root}`.
+
 ### Router registration
 
 Register the app on a tool with the `app:` option:
