@@ -78,14 +78,6 @@ defmodule Phantom.Dashboard.ProcessReader do
   defp drawn(rows, picked, _nodes), do: Enum.filter(rows, &(&1.node == picked))
 
   @doc """
-  The label of the processes that run a LiveView, as `Phantom.Tools.Runtime` masks it.
-
-      iex> Phantom.Dashboard.ProcessReader.live_view_label("MyAppWeb.OrderLive")
-      "{Phoenix.LiveView, MyAppWeb.OrderLive, *}"
-  """
-  def live_view_label(live_view), do: "{Phoenix.LiveView, #{live_view}, *}"
-
-  @doc """
   The busiest few of what `Phantom.Tools.Runtime.processes/2` ranks, each with
   who monitors it, and a note where that couldn't be read. Without messages
   waiting, a process isn't busy with them.

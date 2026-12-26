@@ -81,7 +81,7 @@ defmodule Phantom.Dashboard.Processes do
   defp listed(%{order_by: order_by, live_view: nil}), do: %{"order_by" => order_by}
 
   defp listed(%{order_by: order_by, live_view: live_view}),
-    do: %{"order_by" => order_by, "label" => ProcessReader.live_view_label(live_view)}
+    do: %{"order_by" => order_by, "live_view" => live_view}
 
   # With its order, for the rows to keep until they're read in another.
   defp read_processes(args, opts) do

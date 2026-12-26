@@ -507,16 +507,53 @@ defmodule Phantom.Tools.RuntimeTest do
                |> structured()
     end
 
-    test "read from code, keeps only the processes with a label", %{test: test} do
-      for {label, name} <- [
-            {{Phoenix.LiveView, ShopWeb.HomeLive, "lv:phx-1"}, :"#{test} shop"},
-            {{Phoenix.LiveView, WorkshopWeb.HomeLive, "lv:phx-2"}, :"#{test} workshop"}
+    test "keeps only the processes that run a LiveView", %{session: session, test: test} do
+      for {live_view, name} <- [
+            {ShopWeb.HomeLive, :"#{test} shop"},
+            {WorkshopWeb.HomeLive, :"#{test} workshop"}
           ],
-          do: labeled(label, name)
+          do: labeled({Phoenix.LiveView, live_view, "lv:phx-1"}, name)
 
-      args = %{"label" => "{Phoenix.LiveView, ShopWeb.HomeLive, *}", "limit" => 1}
-      assert {:ok, %{rows: [row], total: 1}} = Phantom.Tools.Runtime.processes(args)
+      assert %{rows: [row], truncated: false} =
+               session
+               |> call_tool(:runtime_processes, %{live_view: "ShopWeb.HomeLive", limit: 1})
+               |> structured()
+
       assert row.registered_name == inspect(:"#{test} shop")
+      assert row.label == "{Phoenix.LiveView, ShopWeb.HomeLive, *}"
+    end
+
+    test "ranks by heap size, in words as runtime_process has it", ctx do
+      small = labeled(:small, :"#{ctx.test} small")
+
+      large =
+        labeled(:large, :"#{ctx.test} large", fn ->
+          :erlang.process_flag(:min_heap_size, 500_000) && :erlang.garbage_collect()
+        end)
+
+      args = %{registered_name: "#{ctx.test}", order_by: "total_heap_size"}
+
+      assert %{rows: [first, second]} =
+               ctx.session |> call_tool(:runtime_processes, args) |> structured()
+
+      assert {first.pid, second.pid} == {inspect(large), inspect(small)}
+      assert {:total_heap_size, first.total_heap_size} == Process.info(large, :total_heap_size)
+
+      assert %{rows: [%{total_heap_size: total}]} =
+               ctx.session
+               |> call_tool(:runtime_processes, %{
+                 registered_name: "#{ctx.test}",
+                 group_by: "initial_call",
+                 order_by: "total_heap_size"
+               })
+               |> structured()
+
+      assert total == first.total_heap_size + second.total_heap_size
+
+      assert %{rows: [%{total_heap_size_delta: 0}, _]} =
+               ctx.session
+               |> call_tool(:runtime_processes, Map.put(args, :window_ms, 1))
+               |> structured()
     end
 
     test "answers a node on 0.10.0-rc.1, which sends no label", %{test: test} do
