@@ -153,9 +153,9 @@ defmodule Phantom.Dashboard.DBStats do
   defp offered_repos(%{stats: %{ok?: true, result: result}}), do: {result.repos, result.repo}
   defp offered_repos(%{repos: repos, repo: repo}), do: {repos, repo}
 
-  # Beside the SQL, which is what a column sorts by. Only in an application that has Lumis. While it reads and not when it
+  # Only in an application that has Lumis. While it reads and not when it
   # renders, since the first SQL that a node highlights waits for Lumis to
-  # compile its parser.
+  # compile its parser. The SQL itself stays, for the column to sort by.
   defp read_highlighted(args, opts) do
     with {:ok, result} <- Page.read_whole(&Runtime.db_stats/2, args, opts) do
       if Code.ensure_loaded?(Lumis),

@@ -631,6 +631,15 @@ defmodule Phantom.Dashboard.PageSortTest do
     end
   end
 
+  describe "Supervisors with one child each" do
+    test "have nothing to sort", %{nodes: [node, _other]} do
+      seed_supervisors(node, [{0, "Workers", "supervisor"}, {1, "only", "worker"}])
+      view = open("supervisors", node)
+      assert_no_sorts(view)
+      refute has_element?(view, "p", "own order")
+    end
+  end
+
   describe "Metrics" do
     defp seed_metrics(node, rows) do
       rows =
