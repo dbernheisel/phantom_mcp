@@ -691,7 +691,7 @@ security policy must allow `data:` in `font-src` and `img-src` to show them.
 The pages read with the defaults of `Phantom.Tools.Runtime`, except that
 Supervisors and Worth a look read up to 1,000 rows and 500 KB from each node, and
 those that [sort what they read](#sort-a-table) up to 5,000 rows and 5 MB. Of
-those, `:max_rows` says how many show, and `:max_bytes` applies to System and OS only.
+those, `:max_rows` says how many show, and `:max_bytes` applies to Overview, System and OS only.
 Change them with `:runtime_opts`, such as to wait less for each node, or to name
 the environment variables that System shows:
 
