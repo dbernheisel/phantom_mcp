@@ -501,7 +501,7 @@ defmodule Phantom.Dashboard.CallsTest do
     # Written whole it takes 400 MB, as each level is indented further.
     {pid, ref} =
       :erlang.spawn_opt(
-        fn -> exit({:read, CallReader.on_node("all", 5)}) end,
+        fn -> exit({:read, CallReader.on_node("all", 5, {"at", :desc})}) end,
         [:monitor, max_heap_size: %{size: 5_000_000, include_shared_binaries: true}]
       )
 

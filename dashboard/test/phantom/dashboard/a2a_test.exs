@@ -201,11 +201,11 @@ defmodule Phantom.Dashboard.A2ATest do
       assert has_element?(view, "#a2a header", "9 updates pushed")
 
       assert webhooks(view) == [
-               "ops.partner.example 5 3 2 0 6 37 min ago",
-               "hooks.acme.example 4 4 0 0 1 20 s ago"
+               "ops.partner.example 5 3 2 2 0 6 37 min ago",
+               "hooks.acme.example 4 4 0 0 0 1 20 s ago"
              ]
 
-      assert texts(view, "#a2a-webhooks td.hot") == ["2"]
+      assert texts(view, "#a2a-webhooks td.hot") == ["2", "2"]
     end
 
     test "that were dropped are counted, and weren't pushed" do
@@ -223,8 +223,8 @@ defmodule Phantom.Dashboard.A2ATest do
       end
 
       view = open()
-      assert webhooks(view) == ["ops.partner.example 3 1 0 2 0 1 min ago"]
-      assert texts(view, "#a2a-webhooks td.hot") == ["2"]
+      assert webhooks(view) == ["ops.partner.example 3 1 2 0 2 0 1 min ago"]
+      assert texts(view, "#a2a-webhooks td.hot") == ["2", "2"]
       assert has_element?(view, "#a2a header", "1 update pushed")
       refute has_element?(view, "#a2a-failures")
       assert has_element?(view, "#a2a", "No push failed.")
@@ -290,7 +290,7 @@ defmodule Phantom.Dashboard.A2ATest do
       record(push("a.example", [at: ago(8)] ++ failed(attempt: 2, retries_left: 2)))
 
       view = open()
-      assert webhooks(view) == ["a.example 1 0 0 0 1 –"]
+      assert webhooks(view) == ["a.example 1 0 0 0 0 1 –"]
       assert failures(view) == ["a.example t-7f20c1… Status 503 Failed on try 2 of 4"]
       assert texts(view, "#a2a-failures td.warn") == ["Failed on try 2 of 4"]
     end
@@ -301,7 +301,7 @@ defmodule Phantom.Dashboard.A2ATest do
       push_until("a.example", 10, 2, outcome: :ok)
 
       view = open()
-      assert webhooks(view) == ["a.example 3 1 2 0 7 10 s ago"]
+      assert webhooks(view) == ["a.example 3 1 2 2 0 7 10 s ago"]
 
       assert failures(view) == [
                "a.example t-7f20c1… Status 503 Delivered on try 2",
@@ -317,7 +317,7 @@ defmodule Phantom.Dashboard.A2ATest do
       record(push("a.example", [at: ago(7)] ++ failed(attempt: 2, retries_left: 0)))
 
       view = open()
-      assert webhooks(view) == ["a.example 2 0 1 1 1 –"]
+      assert webhooks(view) == ["a.example 2 0 2 1 1 1 –"]
       assert failures(view) == ["a.example t-7f20c1… Status 503 Gave up after 2 tries"]
     end
 
@@ -328,7 +328,7 @@ defmodule Phantom.Dashboard.A2ATest do
       record(push("a.example", at: ago(6), attempt: 2, retries_left: 0))
 
       view = open()
-      assert ["a.example 2 2 0 0 2 " <> _ago] = webhooks(view)
+      assert ["a.example 2 2 0 0 0 2 " <> _ago] = webhooks(view)
 
       assert failures(view) ==
                List.duplicate("a.example t-7f20c1… Status 503 Delivered on try 2", 2)
@@ -354,7 +354,7 @@ defmodule Phantom.Dashboard.A2ATest do
       record(push("a.example", at: ago(8), attempt: 2, retries_left: nil))
 
       view = open()
-      assert ["a.example 1 1 0 0 1 " <> _ago] = webhooks(view)
+      assert ["a.example 1 1 0 0 0 1 " <> _ago] = webhooks(view)
       assert failures(view) == ["a.example t-7f20c1… Status 503 Delivered on try 2"]
     end
 
@@ -368,7 +368,7 @@ defmodule Phantom.Dashboard.A2ATest do
       record(push("a.example", at: ago(8), attempt: nil, retries_left: nil))
 
       view = open()
-      assert webhooks(view) == ["a.example 2 1 0 0 0 8 s ago"]
+      assert webhooks(view) == ["a.example 2 1 0 0 0 0 8 s ago"]
       assert failures(view) == ["a.example t-7f20c1… Status 503 Failed"]
     end
 
@@ -460,7 +460,7 @@ defmodule Phantom.Dashboard.A2ATest do
                "billing GetTask 1 0% 5 ms – –"
              ]
 
-      assert webhooks(view) == ["a.example 2 0 1 0 1 –"]
+      assert webhooks(view) == ["a.example 2 0 1 1 0 1 –"]
 
       assert failures(view) == [
                "a.example t-91c07e… Status 503 Gave up after 2 tries",
@@ -475,7 +475,7 @@ defmodule Phantom.Dashboard.A2ATest do
       record(push("a.example", at: ago(8), attempt: 2, retries_left: 0))
 
       view = open("/runtime/a2a?node=all")
-      assert ["a.example 1 1 0 0 1 " <> _ago] = webhooks(view)
+      assert ["a.example 1 1 0 0 0 1 " <> _ago] = webhooks(view)
       assert failures(view) == ["a.example t-7f20c1… Status 503 Delivered on try 2"]
     end
 
@@ -574,7 +574,7 @@ defmodule Phantom.Dashboard.A2ATest do
 
       view = open()
       assert ["assistant SendMessage 2 50% " <> _] = requests(view)
-      assert ["127.0.0.1 2 1 1 0 2 " <> _] = webhooks(view)
+      assert ["127.0.0.1 2 1 1 1 0 2 " <> _] = webhooks(view)
 
       assert failures(view) == [
                "127.0.0.1 t-7f20c1… Status 503 Gave up after 2 tries",

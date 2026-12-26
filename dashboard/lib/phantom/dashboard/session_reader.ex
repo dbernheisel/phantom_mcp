@@ -6,7 +6,8 @@ defmodule Phantom.Dashboard.SessionReader do
   # its last request. The history has calls but not sessions, so those and their streams
   # are Phantom's own lists. Each node has a copy, so one that restarted lacks some.
 
-  import Phantom.Dashboard.HistoryReader, only: [cut: 1, given: 1]
+  import Phantom.Dashboard.Components, only: [sort_rows: 3]
+  import Phantom.Dashboard.HistoryReader, only: [check_sorts: 2, cut: 1, given: 1]
 
   alias Phantom.Dashboard.HistoryReader
   alias Phantom.Request
@@ -15,11 +16,18 @@ defmodule Phantom.Dashboard.SessionReader do
 
   @rows_per_page 100
 
+  @columns %{clients: ~w[name version protocol live calls failed last_at]}
+
   @doc """
   A page of the clients of the node picked, or of `"all"`, by name, version and protocol
-  version: those that called, and those with a live session.
+  version: those that called, and those with a live session. They're sorted as `sorts` says
+  before the page is cut.
   """
-  def clients(%{"nodes" => [picked], "page" => page}, opts) do
+  def clients(%{"nodes" => [picked], "page" => page, "sorts" => sorts}, opts) do
+    with :ok <- check_sorts(sorts, @columns), do: clients(picked, page, sorts, opts)
+  end
+
+  defp clients(picked, page, sorts, opts) do
     {answers, errors} = HistoryReader.read(picked, __MODULE__, [], opts)
     histories = HistoryReader.histories(answers)
 
@@ -30,6 +38,7 @@ defmodule Phantom.Dashboard.SessionReader do
       |> Enum.group_by(& &1.id)
       |> Enum.map(fn {_client, same} -> same |> Enum.reduce(&merge_clients/2) |> summarize() end)
       |> Enum.sort_by(&{-&1.calls, -&1.live, is_nil(&1.name), &1.name, &1.version, &1.protocol})
+      |> sort_rows(sorts.clients, value(sorts.clients))
 
     {:ok,
      clients
@@ -38,11 +47,30 @@ defmodule Phantom.Dashboard.SessionReader do
        picked: picked,
        notes: [],
        errors: errors,
+       sorts: sorts,
        histories: histories,
        calls: clients |> Enum.map(& &1.calls) |> Enum.sum(),
        protocols: protocols(clients),
        complete_since: HistoryReader.complete_since(histories)
      })}
+  end
+
+  defp value({"name", _direction}), do: & &1.name
+  defp value({"version", _direction}), do: &(&1.version && numbers_apart(&1.version))
+  defp value({"protocol", _direction}), do: & &1.protocol
+  defp value({"live", _direction}), do: &if(&1.keeps_sessions?, do: &1.live)
+  defp value({"calls", _direction}), do: & &1.calls
+  defp value({"failed", _direction}), do: & &1.error_rate
+  defp value({"last_at", _direction}), do: & &1.last_at
+
+  # So that 1.9.0 is before 1.10.0. A client can give any text.
+  defp numbers_apart(version) do
+    for [part] <- Regex.scan(~r/\d+|\D+/, version) do
+      case Integer.parse(part) do
+        {number, ""} -> number
+        _text -> part
+      end
+    end
   end
 
   # A read can have fewer rows than the one before.

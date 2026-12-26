@@ -345,6 +345,27 @@ defmodule Phantom.Dashboard.Components do
   defp aria_sort({by, :desc}, by), do: "descending"
   defp aria_sort(_another_column, _by), do: nil
 
+  @doc "A `sort_header/1` for each of a table's columns."
+  attr :columns, :list, required: true, doc: "`{by, title, class}` of each"
+  attr :sort, :any, required: true
+  attr :myself, :any, required: true
+  attr :event, :string, default: "sort"
+
+  def sort_headers(assigns) do
+    ~H"""
+    <.sort_header
+      :for={{by, title, class} <- @columns}
+      by={by}
+      sort={@sort}
+      event={@event}
+      myself={@myself}
+      class={class}
+    >
+      {title}
+    </.sort_header>
+    """
+  end
+
   @doc """
   The sort after a column's header is picked: ascending, or descending when it was ascending.
 

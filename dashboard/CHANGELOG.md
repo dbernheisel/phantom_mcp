@@ -75,6 +75,11 @@
   they cut their rows. Registry has a Router column in place of a group for each router, and
   sorts over all of them, and **Called, but not here** on its own. Each page still opens in
   the order it had, and its header marks it.
+- New: Calls, Clients, Tasks, A2A, Auth failures and Session trace sort by each of their
+  columns in the same way, each table on its own, before they cut their rows. Session trace
+  sorts all of a session's calls, and not only the 20 it shows. Each page still opens in the
+  order it had. A2A's webhooks have a **Lost** column, and the questions no longer waiting on
+  Tasks an **Ended** one, for the order they open in.
 - New: maps on Processes and Supervisors, drawn by Pele, which the dashboard
   serves itself and loads with the first map.
 - New: the Phoenix, DB pool, DB stats and Oban pages. A page whose library the

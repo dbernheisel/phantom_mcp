@@ -26,19 +26,27 @@ defmodule Phantom.Dashboard.Clients do
   alias Phantom.Dashboard.SessionReader
 
   @impl true
+  def mount(socket), do: {:ok, assign(socket, sorts: %{clients: {"calls", :desc}})}
+
+  @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
   @impl true
   def handle_event("turn_page", %{"to" => to}, socket),
     do: {:noreply, Page.turn(socket, :clients, to, &read/2)}
 
+  def handle_event("sort", %{"by" => by}, socket),
+    do: {:noreply, socket |> Page.toggle_sort(:clients, by) |> read(1)}
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
   defp read(socket), do: read(socket, Page.number(socket, :clients))
 
-  defp read(socket, page),
-    do: Page.read(socket, :clients, &SessionReader.clients/2, %{"page" => page})
+  defp read(%{assigns: %{sorts: sorts}} = socket, page) do
+    args = %{"page" => page, "sorts" => sorts}
+    Page.read(socket, :clients, &SessionReader.clients/2, args)
+  end
 
   @impl true
   def render(assigns) do
@@ -86,13 +94,19 @@ defmodule Phantom.Dashboard.Clients do
       <table id={"#{@id}-by-name"}>
         <thead>
           <tr>
-            <th>Client</th>
-            <th>Version</th>
-            <th>Protocol</th>
-            <th class="num">Live sessions</th>
-            <th class="num" aria-sort="descending">Calls</th>
-            <th class="num">Failed</th>
-            <th class="num">Last call</th>
+            <.sort_headers
+              sort={@clients.sorts.clients}
+              myself={@myself}
+              columns={[
+                {"name", "Client", nil},
+                {"version", "Version", nil},
+                {"protocol", "Protocol", nil},
+                {"live", "Live sessions", "num"},
+                {"calls", "Calls", "num"},
+                {"failed", "Failed", "num"},
+                {"last_at", "Last call", "num"}
+              ]}
+            />
           </tr>
         </thead>
         <tbody>
@@ -124,7 +138,7 @@ defmodule Phantom.Dashboard.Clients do
       total={@clients.total}
       myself={@myself}
     >
-      clients, the ones that call most first
+      clients
     </.turn_page>
     """
   end

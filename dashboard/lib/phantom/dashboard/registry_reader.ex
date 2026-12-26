@@ -7,7 +7,7 @@ defmodule Phantom.Dashboard.RegistryReader do
   # of its own in, and their calls from its history.
 
   import Phantom.Dashboard.Components, only: [sort_rows: 3]
-  import Phantom.Dashboard.HistoryReader, only: [cut: 1, given: 1]
+  import Phantom.Dashboard.HistoryReader, only: [check_sorts: 2, cut: 1, given: 1]
 
   alias Phantom.Cache
   alias Phantom.Dashboard.HistoryReader
@@ -19,8 +19,10 @@ defmodule Phantom.Dashboard.RegistryReader do
   # A client can call any name.
   @not_here_limit 20
 
-  @columns ~w[name router added_by node calls last_at]
-  @not_here_columns ~w[name calls last_at]
+  @columns %{
+    items: ~w[name router added_by node calls last_at],
+    not_here: ~w[name calls last_at]
+  }
 
   @doc """
   The routers of the node picked, or of every one for `"all"`, and of each kind its
@@ -29,15 +31,8 @@ defmodule Phantom.Dashboard.RegistryReader do
   name when there's one router: the result's `sort` says so.
   """
   def read(%{"nodes" => [picked], "sort" => sort, "not_here_sort" => not_here_sort}, opts) do
-    with :ok <- check_column(sort, @columns),
-         :ok <- check_column(not_here_sort, @not_here_columns),
+    with :ok <- check_sorts(%{items: sort, not_here: not_here_sort}, @columns),
          do: read(picked, sort, not_here_sort, opts)
-  end
-
-  defp check_column({by, _direction}, columns) do
-    if by in columns,
-      do: :ok,
-      else: {:error, "Can't sort by #{inspect(by)}, only by #{Enum.join(columns, ", ")}."}
   end
 
   defp read(picked, sort, not_here_sort, opts) do

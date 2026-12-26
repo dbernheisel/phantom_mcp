@@ -34,12 +34,15 @@ defmodule Phantom.Dashboard.SessionTrace do
   alias Phantom.Dashboard.SessionTraceReader
   alias Phoenix.LiveView.JS
 
+  @default_sort {"received_at", :asc}
+
   @impl true
   def mount(socket) do
     {:ok,
      assign(socket,
        find: nil,
-       before: [],
+       sort: @default_sort,
+       cursors: {@default_sort, []},
        opened: MapSet.new(),
        view: "table",
        map_script: nil
@@ -53,7 +56,11 @@ defmodule Phantom.Dashboard.SessionTrace do
     {:ok, Page.update(assigns, socket, &read/1, "all")}
   end
 
-  defp from_the_start(socket), do: assign(socket, before: [], opened: MapSet.new())
+  defp from_the_start(%{assigns: %{sort: sort}} = socket) do
+    # The ID can be a trace's, whose calls have no column for it.
+    sort = if match?({"trace", _direction}, sort), do: @default_sort, else: sort
+    assign(socket, sort: sort, cursors: {sort, []}, opened: MapSet.new())
+  end
 
   # Alone in a host's LiveView. The dashboard gets this itself, to keep the ID from page to
   # page.
@@ -66,17 +73,28 @@ defmodule Phantom.Dashboard.SessionTrace do
   def handle_event("show", %{"view" => view}, socket) when view in ~w[table map],
     do: {:noreply, assign(socket, view: view)}
 
-  # From the first call shown, so that a page starts where the last one ended, whatever
-  # came in since.
-  def handle_event("show_earlier", _params, %{assigns: assigns} = socket) do
+  def handle_event("sort", %{"by" => by}, %{assigns: assigns} = socket),
+    do: {:noreply, socket |> assign(sort: toggle_sort(sort(assigns), by)) |> turn([])}
+
+  # From the last call shown, so that a page starts where the one before ended, whatever
+  # came in since. While another sort loads, the ones shown say nothing of it, so it starts over.
+  def handle_event("show_next", _params, %{assigns: assigns} = socket) do
+    sort = sort(assigns)
+
     case assigns.trace.result do
-      %{calls: [%{key: key} | _]} -> {:noreply, turn(socket, Enum.uniq([key | assigns.before]))}
-      _nothing_shown -> {:noreply, socket}
+      %{cursor: cursor, sorts: %{calls: ^sort}} when cursor != nil ->
+        {:noreply, turn(socket, Enum.uniq([cursor | cursors(assigns)]))}
+
+      %{cursor: cursor} when cursor != nil ->
+        {:noreply, turn(socket, [])}
+
+      _nothing_shown ->
+        {:noreply, socket}
     end
   end
 
-  def handle_event("show_later", _params, socket),
-    do: {:noreply, turn(socket, Enum.drop(socket.assigns.before, 1))}
+  def handle_event("show_previous", _params, socket),
+    do: {:noreply, turn(socket, Enum.drop(cursors(socket.assigns), 1))}
 
   def handle_event("toggle_call", %{"call" => id}, socket) do
     {:noreply,
@@ -88,10 +106,23 @@ defmodule Phantom.Dashboard.SessionTrace do
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp turn(socket, before), do: socket |> assign(before: before, opened: MapSet.new()) |> read()
+  defp turn(%{assigns: assigns} = socket, cursors),
+    do: socket |> assign(cursors: {sort(assigns), cursors}, opened: MapSet.new()) |> read()
 
-  defp read(%{assigns: %{find: find, before: before}} = socket) do
-    args = %{"find" => find, "before" => List.first(before)}
+  defp sort(assigns), do: Page.sort(assigns, @default_sort)
+
+  # Where each page before this one ended, the last first. Those of another sort say nothing
+  # of this one, as when it's by node and only one is shown now.
+  defp cursors(%{cursors: {sorted, cursors}} = assigns),
+    do: if(sorted == sort(assigns), do: cursors, else: [])
+
+  defp read(%{assigns: %{find: find} = assigns} = socket) do
+    args = %{
+      "find" => find,
+      "after" => List.first(cursors(assigns)),
+      "sorts" => %{calls: sort(assigns)}
+    }
+
     Page.read(socket, :trace, &SessionTraceReader.read/2, args, keep: same?(socket.assigns))
   end
 
@@ -224,15 +255,20 @@ defmodule Phantom.Dashboard.SessionTrace do
   defp how_many(%{calls: calls, total: total}) when calls == [] or length(calls) == total,
     do: count(total, "call", "calls")
 
-  defp how_many(%{calls: calls, total: total, later: 0}),
-    do: "Last #{length(calls)} of #{count(total, "call", "calls")}"
+  defp how_many(%{sorts: %{calls: {"received_at", _}}, skipped: 0} = trace),
+    do: "Last #{length(trace.calls)} of #{count(trace.total, "call", "calls")}"
 
-  defp how_many(%{total: total, later: later} = trace) do
-    first = format_number(earlier(trace) + 1)
-    "Calls #{first}–#{format_number(total - later)} of #{format_number(total)}"
-  end
+  # In the order they were received, as the pages go back from the latest.
+  defp how_many(%{sorts: %{calls: {"received_at", _}}} = trace),
+    do: from_to(left(trace) + 1, trace.total - trace.skipped, trace.total)
 
-  defp earlier(%{calls: calls, total: total, later: later}), do: total - later - length(calls)
+  defp how_many(%{calls: calls, skipped: skipped, total: total}),
+    do: from_to(skipped + 1, skipped + length(calls), total)
+
+  defp from_to(first, last, total),
+    do: "Calls #{format_number(first)}–#{format_number(last)} of #{format_number(total)}"
+
+  defp left(%{calls: calls, total: total, skipped: skipped}), do: total - skipped - length(calls)
 
   defp id_form(assigns) do
     ~H"""
@@ -273,7 +309,8 @@ defmodule Phantom.Dashboard.SessionTrace do
       assign(assigns,
         # With one trace, each row would say the same.
         traces?: trace.scope not in [:trace, :trace_ending],
-        all_nodes?: trace.picked == "all"
+        all_nodes?: trace.picked == "all",
+        by_time?: match?({"received_at", _direction}, trace.sorts.calls)
       )
 
     ~H"""
@@ -310,22 +347,22 @@ defmodule Phantom.Dashboard.SessionTrace do
     <% end %>
     <p :if={length(@trace.calls) < @trace.total}>
       <button
-        :if={earlier(@trace) > 0}
+        :if={left(@trace) > 0}
         type="button"
         class="link"
-        phx-click="show_earlier"
+        phx-click="show_next"
         phx-target={@myself}
       >
-        Show earlier calls
+        Show {if @by_time?, do: "earlier", else: "the next"} calls
       </button>
       <button
-        :if={@trace.later > 0}
+        :if={@trace.skipped > 0}
         type="button"
         class="link"
-        phx-click="show_later"
+        phx-click="show_previous"
         phx-target={@myself}
       >
-        Show later calls
+        Show {if @by_time?, do: "later", else: "the previous"} calls
       </button>
     </p>
     <p :if={!@all_nodes? and @others?} class="fine">
@@ -334,7 +371,7 @@ defmodule Phantom.Dashboard.SessionTrace do
     <p :if={@trace.total > 0} id={"#{@id}-about"} class="fine">
       IDs from your client or OpenTelemetry find the same call in your tracing tool. Phantom makes a
       trace ID only when neither the client nor OpenTelemetry has one, and your tracing tool doesn't know that one.
-      Calls are in the order they were received, by each node's clock. The history has tool, prompt
+      When a call was received is by its node's clock. The history has tool, prompt
       and resource calls, and other requests, such as <code>tools/list</code>. Each has a limit of
       its own, so it can go back further for one than for the other.
     </p>
@@ -376,13 +413,21 @@ defmodule Phantom.Dashboard.SessionTrace do
       <table id={"#{@id}-calls"}>
         <thead>
           <tr>
-            <th>Received, UTC</th>
-            <th>Call</th>
-            <th>Outcome</th>
-            <th class="num">Took</th>
-            <th :if={@all_nodes?} class="after-num">Node</th>
-            <th :if={@traces?} class={!@all_nodes? && "after-num"}>Trace</th>
-            <th class={(!@all_nodes? and !@traces?) && "after-num"}>Span</th>
+            <.sort_headers
+              sort={@trace.sorts.calls}
+              myself={@myself}
+              columns={
+                [
+                  {"received_at", "Received, UTC", nil},
+                  {"name", "Call", nil},
+                  {"outcome", "Outcome", nil},
+                  {"duration", "Took", "num"}
+                ] ++
+                  if(@all_nodes?, do: [{"node", "Node", "after-num"}], else: []) ++
+                  if(@traces?, do: [{"trace", "Trace", !@all_nodes? && "after-num"}], else: []) ++
+                  [{"span", "Span", (!@all_nodes? and !@traces?) && "after-num"}]
+              }
+            />
           </tr>
         </thead>
         <tbody :for={call <- @trace.calls}>
@@ -402,7 +447,7 @@ defmodule Phantom.Dashboard.SessionTrace do
               <code>{call.name || call.method}</code>
               <small :if={call.name}>{call.method}</small>
             </td>
-            <td class={failed?(call) && "hot"}><.value text={outcome(call)} /></td>
+            <td class={failed?(call) && "hot"}><.value text={CallDetail.outcome(call)} /></td>
             <td class="num">
               <.value text={call.duration_us && format_microseconds(call.duration_us)} />
             </td>
@@ -463,7 +508,9 @@ defmodule Phantom.Dashboard.SessionTrace do
 
   ## The diagram
 
+  # In the order they were received, however the table has them.
   defp diagram(%{trace: %{calls: calls} = trace} = assigns) do
+    calls = Enum.sort_by(calls, fn %{position: {_value, received}} -> received end)
     caller = (trace.session && trace.session.client) || same_client(calls) || "Client"
 
     assigns =
@@ -503,7 +550,9 @@ defmodule Phantom.Dashboard.SessionTrace do
   defp trace_note(%{trace_id: id}), do: "Trace #{start_of_id(id)}"
 
   defp in_words(call) do
-    if failed?(call), do: CallDetail.in_short(call), else: outcome(call) || "Not recorded"
+    if failed?(call),
+      do: CallDetail.in_short(call),
+      else: CallDetail.outcome(call) || "Not recorded"
   end
 
   defp label(calls) do
@@ -522,20 +571,6 @@ defmodule Phantom.Dashboard.SessionTrace do
   ## In words
 
   defp failed?(call), do: call.outcome in HistoryReader.failures()
-
-  defp outcome(%{outcome: nil}), do: nil
-  defp outcome(%{outcome: :exception}), do: "Exception"
-
-  defp outcome(%{outcome: :ok, method: "tasks/get", task_status: status}) when status != nil,
-    do: "OK, #{String.replace("#{status}", "_", " ")}"
-
-  defp outcome(%{outcome: :ok, method: "tools/call", task_status: status}) when status != nil,
-    do: "OK, started a task"
-
-  defp outcome(%{outcome: :ok}), do: "OK"
-  defp outcome(%{outcome: :input_required}), do: "Asked the client a question"
-  defp outcome(%{outcome: :cancelled}), do: "Cancelled"
-  defp outcome(call), do: CallDetail.in_short(call)
 
   defp response(%{outcome: nil}), do: "It wasn't recorded."
   defp response(%{outcome: :cancelled}), do: "None: the call was cancelled."
@@ -556,7 +591,7 @@ defmodule Phantom.Dashboard.SessionTrace do
   defp response(%{outcome: :jsonrpc_error, error_code: code} = call),
     do: "JSON-RPC error #{CallDetail.error_name(code)}#{size(call)}."
 
-  defp response(call), do: "#{outcome(call)}#{size(call)}."
+  defp response(call), do: "#{CallDetail.outcome(call)}#{size(call)}."
 
   defp size(%{response_size: nil}), do: nil
   defp size(%{response_size: bytes}) when bytes < 1024, do: ", #{count(bytes, "byte", "bytes")}"

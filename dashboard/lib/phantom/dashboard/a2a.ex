@@ -24,20 +24,19 @@ defmodule Phantom.Dashboard.A2A do
 
   @updates %{status: "Status", artifact: "Artifact", task: "Task", message: "Message"}
 
-  @answers %{
-    "timeout" => "Timed out",
-    "tls_error" => "TLS error",
-    "connection_refused" => "No connection"
-  }
-
   @shown_first 10
   @shown_more 20
   @lists %{"requests" => :requests, "webhooks" => :webhooks, "failures" => :failures}
+  @default_sorts %{
+    requests: {"busiest_agent", :desc},
+    webhooks: {"lost", :desc},
+    failures: {"at", :desc}
+  }
 
   @impl true
   def mount(socket) do
     limits = Map.new(@lists, fn {_name, list} -> {list, @shown_first} end)
-    {:ok, assign(socket, limits: limits)}
+    {:ok, assign(socket, limits: limits, sorts: @default_sorts)}
   end
 
   @impl true
@@ -51,10 +50,14 @@ defmodule Phantom.Dashboard.A2A do
      end)}
   end
 
+  def handle_event("sort_" <> name, %{"by" => by}, socket) when is_map_key(@lists, name),
+    do: {:noreply, socket |> Page.toggle_sort(@lists[name], by) |> read()}
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp read(socket), do: Page.read(socket, :history, &A2AReader.read/2)
+  defp read(socket),
+    do: Page.read(socket, :history, &A2AReader.read/2, %{"sorts" => socket.assigns.sorts})
 
   @impl true
   def render(assigns) do
@@ -135,17 +138,31 @@ defmodule Phantom.Dashboard.A2A do
 
     ~H"""
     <h2 class="title">Requests</h2>
+    <p
+      :if={match?({"busiest_agent", _}, @history.sorts.requests)}
+      id={"#{@id}-requests-order"}
+      class="fine"
+    >
+      The agent with the most requests first.
+    </p>
     <div class="scroll">
       <table id={"#{@id}-requests"}>
         <thead>
           <tr>
-            <th>Agent</th>
-            <th>Method</th>
-            <th class="num">Requests</th>
-            <th class="num">Failed</th>
-            <th class="num">p50</th>
-            <th class="num">p95</th>
-            <th class="num">p99</th>
+            <.sort_headers
+              sort={@history.sorts.requests}
+              event="sort_requests"
+              myself={@myself}
+              columns={[
+                {"agent", "Agent", nil},
+                {"method", "Method", nil},
+                {"requests", "Requests", "num"},
+                {"failed", "Failed", "num"},
+                {"p50", "p50", "num"},
+                {"p95", "p95", "num"},
+                {"p99", "p99", "num"}
+              ]}
+            />
           </tr>
         </thead>
         <tbody>
@@ -195,13 +212,21 @@ defmodule Phantom.Dashboard.A2A do
       <table id={"#{@id}-webhooks"}>
         <thead>
           <tr>
-            <th>Webhook</th>
-            <th class="num">Updates</th>
-            <th class="num">Delivered</th>
-            <th class="num">Gave up</th>
-            <th class="num">Dropped</th>
-            <th class="num">Retries</th>
-            <th class="num">Last delivered</th>
+            <.sort_headers
+              sort={@history.sorts.webhooks}
+              event="sort_webhooks"
+              myself={@myself}
+              columns={[
+                {"host", "Webhook", nil},
+                {"updates", "Updates", "num"},
+                {"delivered", "Delivered", "num"},
+                {"lost", "Lost", "num"},
+                {"gave_up", "Gave up", "num"},
+                {"dropped", "Dropped", "num"},
+                {"retries", "Retries", "num"},
+                {"last_delivered_at", "Last delivered", "num"}
+              ]}
+            />
           </tr>
         </thead>
         <tbody>
@@ -209,7 +234,10 @@ defmodule Phantom.Dashboard.A2A do
             <td class="wrap"><.host name={webhook.host} /></td>
             <td class="num">{format_number(webhook.updates)}</td>
             <td class="num">{format_number(webhook.delivered)}</td>
-            <td :for={lost <- [webhook.gave_up, webhook.dropped]} class={["num", lost > 0 && "hot"]}>
+            <td
+              :for={lost <- [webhook.lost, webhook.gave_up, webhook.dropped]}
+              class={["num", lost > 0 && "hot"]}
+            >
               {format_number(lost)}
             </td>
             <td class="num">{format_number(webhook.retries)}</td>
@@ -222,8 +250,9 @@ defmodule Phantom.Dashboard.A2A do
     </div>
     <.show_more id={@id} list="webhooks" shown={length(@rows)} total={@total} myself={@myself} />
     <p class="fine">
-      Only a webhook's host is shown, since the rest of its URL can hold a secret. Dropped: 100 updates
-      of the same task were already waiting for that webhook.
+      Only a webhook's host is shown, since the rest of its URL can hold a secret. Lost: gave up
+      and dropped, together. Dropped: 100 updates of the same task were already waiting for that
+      webhook.
     </p>
     """
   end
@@ -247,12 +276,19 @@ defmodule Phantom.Dashboard.A2A do
       <table id={"#{@id}-failures"}>
         <thead>
           <tr>
-            <th>Last try, UTC</th>
-            <th>Webhook</th>
-            <th>Task</th>
-            <th>Update</th>
-            <th>Answer</th>
-            <th>Outcome</th>
+            <.sort_headers
+              sort={@history.sorts.failures}
+              event="sort_failures"
+              myself={@myself}
+              columns={[
+                {"at", "Last try, UTC", nil},
+                {"host", "Webhook", nil},
+                {"task", "Task", nil},
+                {"update", "Update", nil},
+                {"answer", "Answer", nil},
+                {"outcome", "Outcome", nil}
+              ]}
+            />
           </tr>
         </thead>
         <tbody>
@@ -276,13 +312,11 @@ defmodule Phantom.Dashboard.A2A do
 
   defp updates, do: @updates
 
-  defp answer(%{push: %{error_code: nil, error_class: class}} = assigns)
-       when class != nil and not is_map_key(@answers, class),
-       do: ~H"<code>{@push.error_class}</code>"
-
-  defp answer(%{push: push} = assigns) do
-    assigns = assign(assigns, text: push.error_code || @answers[push.error_class])
-    ~H"<.value text={@text} />"
+  defp answer(assigns) do
+    ~H"""
+    <code :if={A2AReader.named_error?(@push)}>{A2AReader.answer(@push)}</code>
+    <.value :if={!A2AReader.named_error?(@push)} text={A2AReader.answer(@push)} />
+    """
   end
 
   defp level(:delivered), do: nil
