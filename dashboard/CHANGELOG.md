@@ -62,6 +62,9 @@
 - New: a port on the Ports page opens in detail: its traffic, socket options, memory, OS
   process, links and monitors, and for a TLS connection its protocol, cipher and the subject
   of the peer's certificate. Its owner and links lead to their processes.
+- New: a process on the Processes page links to its group leader, its supervisor, and each
+  process and port that it's linked to, that it monitors, or that monitors it, in a list and
+  in the map.
 - New: a LiveView on the Phoenix page links to the Processes page, which then lists only
   the processes that run it.
 - New: Processes shows each process's heap size, and sorts by it.

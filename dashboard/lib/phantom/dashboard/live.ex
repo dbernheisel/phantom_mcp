@@ -93,6 +93,7 @@ defmodule Phantom.Dashboard.Live do
        findings: nil,
        find: nil,
        linked: nil,
+       process_order: "message_queue_len",
        runtime_opts: session["runtime_opts"],
        base_path: session["base_path"],
        live_socket_path: session["live_socket_path"],
@@ -172,6 +173,10 @@ defmodule Phantom.Dashboard.Live do
     end
   end
 
+  # From Processes, which is gone while another page is open.
+  def handle_info({:runtime_process_order, order_by}, socket),
+    do: {:noreply, assign(socket, process_order: order_by)}
+
   # A message for a hook that the host attached, which passes it on.
   def handle_info(_message, socket), do: {:noreply, socket}
 
@@ -199,6 +204,7 @@ defmodule Phantom.Dashboard.Live do
           port={@port}
           base_path={@base_path}
           count_to={self()}
+          kept_order={@process_order}
           {kept(@page, @node, @process)}
         />
       </main>

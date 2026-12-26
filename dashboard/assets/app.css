@@ -845,7 +845,7 @@ code {
   padding-right: 44px;
 }
 
-.page .map [role="img"] {
+.page .map > div {
   overflow-x: auto;
 }
 
@@ -884,6 +884,15 @@ code {
 
 .page .map [data-id^="warn_"] rect {
   stroke: var(--warn);
+  stroke-width: 2;
+}
+
+.page .map a text {
+  fill: var(--accent);
+}
+
+.page .map a:is(:hover, :focus-visible) rect {
+  stroke: var(--accent);
   stroke-width: 2;
 }
 

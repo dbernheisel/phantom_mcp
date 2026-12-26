@@ -438,6 +438,21 @@ each node, with its health there on top: 100 messages waiting is a warning, and
 node. A pid means something on its own node only, so a process without a name
 has one column.
 
+From there you can open its group leader, its supervisor, and each process that it's
+linked to, that it monitors, or that monitors it. Under the map, a list has the first 50 of
+each kind, and says how many more there are. In the map, a box for one process is a link
+too. A box for several isn't: the list has each of them. A linked port opens on
+[Ports](#one-port).
+
+- A process with a registered name opens by that name, with a column for each node.
+- One without a name opens by its pid, on its own node.
+- One on another node says which, and opens there. When it can't be read, such as on a node
+  without `phantom_mcp`, it's text and not a link.
+- One that has exited since the page was read says that it isn't running.
+
+Your browser's Back returns to the process you came from. **All processes** keeps the node
+and the order you picked.
+
 On the Phoenix page, pick a LiveView to list only the processes that run it, on
 that row's node. You can sort them, draw their map and pick another node, and
 **All processes** lists every process again. A channel has no link.
@@ -692,6 +707,8 @@ It keeps its node picker and Refresh, and takes your application's styles. The
 LiveView it's in decides who may see it. With Lumis, the SQL on DB stats has its
 classes, so the stylesheet of any [Lumis theme](https://hexdocs.pm/lumis)
 colors it.
+
+On Processes, those around a process are text there, not links.
 
 Processes and Supervisors have no maps there, and Session trace no diagram, until your application serves the
 script that draws them. Copy
