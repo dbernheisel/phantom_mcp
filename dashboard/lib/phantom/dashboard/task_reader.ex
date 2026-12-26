@@ -6,8 +6,10 @@ defmodule Phantom.Dashboard.TaskReader do
   # client that keeps no session can poll a task on any node, so each has only what it
   # sent itself, and they're merged here.
 
+  import Phantom.Dashboard.Components, only: [sort_rows: 3]
+
   import Phantom.Dashboard.HistoryReader,
-    only: [client: 2, cut: 1, cut: 2, end_of_session: 1, start_of_id: 1]
+    only: [check_sorts: 2, client: 2, cut: 1, cut: 2, end_of_session: 1, given: 1, start_of_id: 1]
 
   alias Phantom.Dashboard.History
   alias Phantom.Dashboard.History.Capture
@@ -21,11 +23,30 @@ defmodule Phantom.Dashboard.TaskReader do
 
   @max_message_bytes 500
 
+  @outcomes %{
+    accepted: "Answered",
+    declined: "Declined",
+    cancelled: "Cancelled",
+    error: "Client error",
+    timeout: "Timed out"
+  }
+
+  @asked ~w[question name client session]
+  @columns %{
+    tasks: ~w[id name state started_at changed_at asked_at],
+    waiting: @asked ++ ~w[waiting expires_at],
+    ended: @asked ++ ~w[outcome ended_at waited]
+  }
+
   @doc """
-  The tasks of the node picked, or of `"all"`, by state, with how many have each, and the
-  questions that wait on a client and that no longer do.
+  The tasks of the node picked, or of `"all"`, with how many have each state, and the
+  questions that wait on a client and that no longer do. Each is sorted as `sorts` says.
   """
-  def read(%{"nodes" => [picked]}, opts) do
+  def read(%{"nodes" => [picked], "sorts" => sorts}, opts) do
+    with :ok <- check_sorts(sorts, @columns), do: read(picked, sorts, opts)
+  end
+
+  defp read(picked, sorts, opts) do
     {answers, errors} = HistoryReader.read(picked, __MODULE__, [], opts)
     tasks = tasks(answers)
 
@@ -39,23 +60,55 @@ defmodule Phantom.Dashboard.TaskReader do
        picked: picked,
        notes: [],
        errors: errors,
-       tasks: tasks,
+       sorts: sorts,
+       tasks: sort_rows(tasks, sorts.tasks, value(sorts.tasks)),
        states: Enum.frequencies_by(tasks, & &1.state),
-       waiting: Enum.sort_by(waiting, & &1.requested_at),
-       ended: Enum.sort_by(ended, & &1.ended_at, :desc),
+       waiting:
+         waiting
+         |> Enum.sort_by(& &1.requested_at)
+         |> sort_rows(sorts.waiting, value(sorts.waiting)),
+       ended:
+         ended
+         |> Enum.sort_by(& &1.ended_at, :desc)
+         |> sort_rows(sorts.ended, value(sorts.ended)),
        histories: HistoryReader.histories(answers)
      }}
   end
 
+  defp value({"id", _direction}), do: &given(&1.id)
+  defp value({"name", _direction}), do: &given(&1.name)
+  defp value({"state", _direction}), do: &rank(&1.state)
+  defp value({"started_at", _direction}), do: & &1.started_at
+  defp value({"changed_at", _direction}), do: & &1.changed_at
+  defp value({"asked_at", _direction}), do: & &1.asked_at
+  defp value({"question", _direction}), do: &given(&1.message)
+  defp value({"client", _direction}), do: & &1.client
+  defp value({"session", _direction}), do: &if(&1.session != :none, do: given(&1.session))
+  # How long it has: the latest one asked is the shortest.
+  defp value({"waiting", _direction}), do: &(-&1.requested_at)
+  defp value({"expires_at", _direction}), do: & &1.expires_at
+  defp value({"outcome", _direction}), do: &outcome/1
+  defp value({"ended_at", _direction}), do: & &1.ended_at
+  defp value({"waited", _direction}), do: &waited_us/1
+
+  @doc "How a question that no longer waits ended, in words."
+  def outcome(%{status: :lapsed}), do: "Lapsed"
+  def outcome(%{outcome: outcome}), do: @outcomes[outcome] || to_string(outcome)
+
+  @doc "How long it waited, or nil when nothing says how it ended."
+  def waited_us(%{status: :lapsed}), do: nil
+  def waited_us(question), do: question.ended_at - question.requested_at
+
+  defp rank(state), do: Enum.find_index(@states, &(&1 == state))
+
   defp tasks(answers) do
     now = System.system_time(:microsecond)
-    ranks = @states |> Enum.with_index() |> Map.new()
 
     answers
     |> Enum.flat_map(fn {_node, answer} -> answer.tasks end)
     |> Enum.group_by(& &1.key)
     |> Enum.map(fn {_task, sent} -> sent |> merge() |> put_state(now) end)
-    |> Enum.sort_by(&{ranks[&1.state], -&1.changed_at})
+    |> Enum.sort_by(&{rank(&1.state), -&1.changed_at})
   end
 
   # What each node sent of one task.

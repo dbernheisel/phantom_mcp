@@ -32,22 +32,19 @@ defmodule Phantom.Dashboard.Tasks do
   ]
   @state_names ["all" | Enum.map(@states, fn {state, _title} -> to_string(state) end)]
 
-  @outcomes %{
-    accepted: "Answered",
-    declined: "Declined",
-    cancelled: "Cancelled",
-    error: "Client error",
-    timeout: "Timed out"
-  }
-
   @shown_first 10
   @shown_more 20
   @lists %{"tasks" => :tasks, "waiting" => :waiting, "ended" => :ended}
+  @default_sorts %{
+    tasks: {"state", :asc},
+    waiting: {"waiting", :desc},
+    ended: {"ended_at", :desc}
+  }
 
   @impl true
   def mount(socket) do
     limits = Map.new(@lists, fn {_name, list} -> {list, @shown_first} end)
-    {:ok, assign(socket, state: "all", limits: limits, trace_path: nil)}
+    {:ok, assign(socket, state: "all", limits: limits, sorts: @default_sorts, trace_path: nil)}
   end
 
   @impl true
@@ -66,10 +63,14 @@ defmodule Phantom.Dashboard.Tasks do
      end)}
   end
 
+  def handle_event("sort_" <> name, %{"by" => by}, socket) when is_map_key(@lists, name),
+    do: {:noreply, socket |> Page.toggle_sort(@lists[name], by) |> read()}
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp read(socket), do: Page.read(socket, :history, &TaskReader.read/2)
+  defp read(socket),
+    do: Page.read(socket, :history, &TaskReader.read/2, %{"sorts" => socket.assigns.sorts})
 
   @impl true
   def render(assigns) do
@@ -172,12 +173,19 @@ defmodule Phantom.Dashboard.Tasks do
       <table id={"#{@id}-tasks"}>
         <thead>
           <tr>
-            <th>Task</th>
-            <th>Tool</th>
-            <th>State</th>
-            <th class="num">Started</th>
-            <th class="num">Last change</th>
-            <th class="num">Last asked about</th>
+            <.sort_headers
+              sort={@history.sorts.tasks}
+              event="sort_tasks"
+              myself={@myself}
+              columns={[
+                {"id", "Task", nil},
+                {"name", "Tool", nil},
+                {"state", "State", nil},
+                {"started_at", "Started", "num"},
+                {"changed_at", "Last change", "num"},
+                {"asked_at", "Last asked about", "num"}
+              ]}
+            />
           </tr>
         </thead>
         <tbody>
@@ -216,9 +224,15 @@ defmodule Phantom.Dashboard.Tasks do
       <table id={"#{@id}-waiting"}>
         <thead>
           <tr>
-            <.asked_headings />
-            <th class="num">Waiting</th>
-            <th class="num">Gives up in</th>
+            <.sort_headers
+              sort={@history.sorts.waiting}
+              event="sort_waiting"
+              myself={@myself}
+              columns={
+                asked_columns() ++
+                  [{"waiting", "Waiting", "num"}, {"expires_at", "Gives up in", "num"}]
+              }
+            />
           </tr>
         </thead>
         <tbody>
@@ -255,19 +269,27 @@ defmodule Phantom.Dashboard.Tasks do
       <table id={"#{@id}-ended"}>
         <thead>
           <tr>
-            <.asked_headings />
-            <th>Outcome</th>
-            <th class="num">Waited</th>
+            <.sort_headers
+              sort={@history.sorts.ended}
+              event="sort_ended"
+              myself={@myself}
+              columns={
+                asked_columns() ++
+                  [
+                    {"outcome", "Outcome", nil},
+                    {"ended_at", "Ended", "num"},
+                    {"waited", "Waited", "num"}
+                  ]
+              }
+            />
           </tr>
         </thead>
         <tbody>
           <tr :for={question <- @rows}>
             <.asked question={question} trace_path={@trace_path} />
-            <td class={unanswered?(question) && "warn"}>
-              {outcome(question)}
-              <small>{format_unix(question.ended_at, @history.read_at)} UTC</small>
-            </td>
-            <td class="num"><.value text={waited(question)} /></td>
+            <td class={unanswered?(question) && "warn"}>{TaskReader.outcome(question)}</td>
+            <td class="num">{format_unix(question.ended_at, @history.read_at)} UTC</td>
+            <td class="num"><.value text={waited(TaskReader.waited_us(question))} /></td>
           </tr>
         </tbody>
       </table>
@@ -276,13 +298,13 @@ defmodule Phantom.Dashboard.Tasks do
     """
   end
 
-  defp asked_headings(assigns) do
-    ~H"""
-    <th>Question</th>
-    <th>Asked by</th>
-    <th>Client</th>
-    <th>Session</th>
-    """
+  defp asked_columns do
+    [
+      {"question", "Question", nil},
+      {"name", "Asked by", nil},
+      {"client", "Client", nil},
+      {"session", "Session", nil}
+    ]
   end
 
   defp asked(assigns) do
@@ -312,11 +334,8 @@ defmodule Phantom.Dashboard.Tasks do
   defp unanswered?(%{status: status, outcome: outcome}),
     do: status == :lapsed or outcome == :timeout
 
-  defp outcome(%{status: :lapsed}), do: "Lapsed"
-  defp outcome(%{outcome: outcome}), do: @outcomes[outcome] || to_string(outcome)
-
-  defp waited(%{status: :lapsed}), do: nil
-  defp waited(question), do: format_wait(question.ended_at - question.requested_at)
+  defp waited(nil), do: nil
+  defp waited(us), do: format_wait(us)
 
   defp read_us(%{read_at: read_at}), do: DateTime.to_unix(read_at, :microsecond)
 

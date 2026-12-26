@@ -36,6 +36,22 @@ defmodule Phantom.Dashboard.HistoryReader do
     {answers, errors ++ failed}
   end
 
+  @doc """
+  `:ok` when each of a reader's tables has the column that its sort is by.
+
+      iex> columns = %{failures: ~w[at name]}
+      iex> Phantom.Dashboard.HistoryReader.check_sorts(%{failures: {"name", :asc}}, columns)
+      :ok
+      iex> Phantom.Dashboard.HistoryReader.check_sorts(%{failures: {"colour", :asc}}, columns)
+      {:error, ~s(Can't sort by "colour", only by at, name.)}
+  """
+  def check_sorts(sorts, columns) do
+    Enum.find_value(sorts, :ok, fn {table, {by, _direction}} ->
+      if by not in columns[table],
+        do: {:error, "Can't sort by #{inspect(by)}, only by #{Enum.join(columns[table], ", ")}."}
+    end)
+  end
+
   defp resolve("all"), do: {[node() | Node.list()], []}
 
   defp resolve(name) do

@@ -9,16 +9,36 @@ defmodule Phantom.Dashboard.A2AReader do
   #
   # The history can't say that a router has no agents, so the routers themselves do.
 
-  import Phantom.Dashboard.HistoryReader, only: [cut: 1, given: 1, start_of_id: 1]
+  import Phantom.Dashboard.Components, only: [sort_rows: 3]
+
+  import Phantom.Dashboard.HistoryReader,
+    only: [check_sorts: 2, cut: 1, given: 1, start_of_id: 1]
 
   alias Phantom.Dashboard.HistoryReader
   alias Phantom.Router
 
+  @answers %{
+    "timeout" => "Timed out",
+    "tls_error" => "TLS error",
+    "connection_refused" => "No connection"
+  }
+
+  # `busiest_agent` is the order of the requests that no column has.
+  @columns %{
+    requests: ~w[busiest_agent agent method requests failed p50 p95 p99],
+    webhooks: ~w[host updates delivered lost gave_up dropped retries last_delivered_at],
+    failures: ~w[at host task update answer outcome]
+  }
+
   @doc """
   The requests, webhooks and failed pushes of the node picked, or of `"all"`, and the
-  names of its routers when none of them has agents.
+  names of its routers when none of them has agents. Each is sorted as `sorts` says.
   """
-  def read(%{"nodes" => [picked]}, opts) do
+  def read(%{"nodes" => [picked], "sorts" => sorts}, opts) do
+    with :ok <- check_sorts(sorts, @columns), do: read(picked, sorts, opts)
+  end
+
+  defp read(picked, sorts, opts) do
     {answers, errors} = HistoryReader.read(picked, __MODULE__, [], opts)
     each = fn key -> Enum.flat_map(answers, fn {_node, answer} -> answer[key] end) end
     updates = updates(each.(:pushes))
@@ -28,13 +48,52 @@ defmodule Phantom.Dashboard.A2AReader do
        picked: picked,
        notes: [],
        errors: errors,
-       requests: requests(each.(:requests)),
-       webhooks: webhooks(updates),
-       failures: failures(updates),
+       sorts: sorts,
+       requests: each.(:requests) |> requests() |> sort_requests(sorts.requests),
+       webhooks: updates |> webhooks() |> sort_rows(sorts.webhooks, value(sorts.webhooks)),
+       failures:
+         updates |> failures() |> sort_rows(sorts.failures, failure_value(sorts.failures)),
        without_agents: without_agents(each.(:routers)),
        histories: HistoryReader.histories(answers)
      }}
   end
+
+  defp sort_requests(rows, {"busiest_agent", _direction}), do: rows
+  defp sort_requests(rows, sort), do: sort_rows(rows, sort, value(sort))
+
+  defp value({"agent", _direction}), do: &given(&1.agent)
+  defp value({"method", _direction}), do: & &1.method
+  defp value({"requests", _direction}), do: & &1.requests
+  defp value({"failed", _direction}), do: & &1.error_rate
+  defp value({"p50", _direction}), do: & &1.p50
+  defp value({"p95", _direction}), do: & &1.p95
+  defp value({"p99", _direction}), do: & &1.p99
+  defp value({"host", _direction}), do: & &1.host
+  defp value({"updates", _direction}), do: & &1.updates
+  defp value({"delivered", _direction}), do: & &1.delivered
+  defp value({"lost", _direction}), do: & &1.lost
+  defp value({"gave_up", _direction}), do: & &1.gave_up
+  defp value({"dropped", _direction}), do: & &1.dropped
+  defp value({"retries", _direction}), do: & &1.retries
+  defp value({"last_delivered_at", _direction}), do: & &1.last_delivered_at
+
+  defp failure_value({"at", _direction}), do: & &1.at
+  defp failure_value({"host", _direction}), do: & &1.host
+  defp failure_value({"task", _direction}), do: &given(&1.task)
+  defp failure_value({"update", _direction}), do: & &1.update
+  # A status is before the ones that are text, as numbers are.
+  defp failure_value({"answer", _direction}), do: &answer/1
+  # The states are in the order of the page's words for them, and then by try.
+  defp failure_value({"outcome", _direction}),
+    do: &{&1.state, &1.attempt || 0, &1.retries_left || 0}
+
+  @doc "What a webhook answered: an HTTP status, or why there's none, or nil."
+  def answer(%{error_code: nil, error_class: class}), do: @answers[class] || class
+  def answer(%{error_code: code}), do: code
+
+  @doc "Whether it's the name of an error, and not in words."
+  def named_error?(%{error_code: code, error_class: class}),
+    do: code == nil and class != nil and not is_map_key(@answers, class)
 
   defp without_agents(routers) do
     if Enum.any?(routers, fn {_name, agents?} -> agents? end),
@@ -112,19 +171,22 @@ defmodule Phantom.Dashboard.A2AReader do
     |> Enum.group_by(fn [last | _] -> last.host end)
     |> Enum.map(fn {host, updates} ->
       states = Enum.frequencies_by(updates, &state/1)
+      gave_up = Map.get(states, :gave_up, 0)
+      dropped = Map.get(states, :dropped, 0)
 
       %{
         host: host,
         updates: length(updates),
         delivered: Map.get(states, :delivered, 0),
-        gave_up: Map.get(states, :gave_up, 0),
-        dropped: Map.get(states, :dropped, 0),
+        lost: gave_up + dropped,
+        gave_up: gave_up,
+        dropped: dropped,
         retries: updates |> Enum.concat() |> Enum.count(&retry?/1),
         last_delivered_at:
           for([%{outcome: :ok, at: at} | _] <- updates, do: at) |> Enum.max(fn -> nil end)
       }
     end)
-    |> Enum.sort_by(&{-(&1.gave_up + &1.dropped), -&1.updates, &1.host})
+    |> Enum.sort_by(&{-&1.lost, -&1.updates, &1.host})
   end
 
   defp state([%{outcome: :ok} | _]), do: :delivered

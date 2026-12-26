@@ -141,12 +141,18 @@ takes no other sort until then.
 
 ### Sort a table
 
-On Processes, ETS, Ports, Registry and Errors, pick a column's header to sort by it, from
-the smallest, the earliest or A. Pick it again for the other way. An arrow marks the column
-and its direction, also when the page opens:
+On these pages, pick a column's header to sort by it, from the smallest, the earliest or A.
+Pick it again for the other way. An arrow marks the column and its direction, also when the
+page opens. Each table of a page has its own sort:
 
 | Page | Opens with | Sorts by |
 | --- | --- | --- |
+| Calls | The ones that fail most first, and the latest failures first | Every column |
+| Clients | The ones that call most first | Every column |
+| Tasks | The tasks that need someone first, the questions that wait longest first, and the ones that ended last first | Every column |
+| A2A | The agent with the most requests first, the webhooks that lost most first, and the failed pushes tried last first | Every column |
+| Auth failures | The reasons with the most requests first, and the latest requests first | Every column |
+| Session trace | The latest 20, in the order they were received | Every column |
 | Processes | The most messages waiting first | Messages waiting, memory, heap and reductions |
 | ETS | The most memory first | Every column |
 | Ports | The most bytes waiting first | Every column |
@@ -155,7 +161,13 @@ and its direction, also when the page opens:
 
 The page sorts all the rows before it cuts them, so its first 100 are the first of all of
 them. A row without a value in the column, such as a port without a peer, is last in both
-directions. IP addresses sort by their numbers.
+directions. IP addresses and the numbers in a client's version sort as numbers. On Calls,
+one that only asked questions counts as 0% in **Failed**.
+
+No column has the order that A2A's requests open with, so a line above them says it. To get
+it back after you sort them, open the page again. By **State**, tasks go from stuck to
+cancelled, and not from A to Z. By **Received**, Session trace has the latest 20 in both
+directions.
 
 **Refresh** and another node keep the sort. **Node** is a column only while all nodes show.
 With one node picked, a page sorted by it has the order it opens with. So does Registry
@@ -294,7 +306,7 @@ has the state before.
 **Waiting on a client** has the questions that a handler is waiting for: the message as the
 handler wrote it, the names of a form's fields or the host of a page to open, the tool and
 request that asked, the client with its protocol version, since when it waits and when it gives
-up. **No longer waiting** says how the others ended: answered, declined, cancelled, with an
+up. **No longer waiting** says when and how the others ended: answered, declined, cancelled, with an
 error from the client, or timed out. One has **Lapsed** when its time ran out and nothing says
 how it ended, such as when its node restarted or its call was cancelled.
 
@@ -323,6 +335,7 @@ that were used.
 
 **Pushes, by webhook** counts the updates about tasks that Phantom sent to clients' webhooks:
 
+- **Lost**: the ones it gave up on and the ones it dropped, together.
 - **Gave up**: every try failed, or the first one did in a way that isn't retried, such as with
   a 404. See `Phantom.A2A.Push` for when it retries.
 - **Dropped**: Phantom never tried, mostly because 100 updates of the same task were already
@@ -417,7 +430,8 @@ event too: see `m:Phantom.Plug#module-rejected-requests`.
 ## Session trace
 
 Session trace takes one of these, and shows its latest 20 requests, in the order they were
-received. **Show earlier calls** has the 20 before those:
+received. **Show earlier calls** has the 20 before those. [Sort them](#sort-a-table) by another
+column, such as **Took**, for the first 20 of all of them, and **Show the next calls** for more:
 
 - **A session's ID**, or its last 8 characters, as Calls and Tasks show it. Whoever
   has a whole one can act as that client, so the page shows only its end. When several
@@ -447,7 +461,7 @@ the outcome and size of a response, never its text, since `redact: true` marks w
 sends and nothing marks what a tool answers. Requests other than tool, prompt and resource
 calls, such as `tools/list`, are stored without their params.
 
-**Diagram** draws the ones shown, from the client to each node, with a red cross for a failed
+**Diagram** draws the ones shown, in the order they were received, from the client to each node, with a red cross for a failed
 one.
 
 The requests are from the [call history](#call-history), so a session without any there isn't

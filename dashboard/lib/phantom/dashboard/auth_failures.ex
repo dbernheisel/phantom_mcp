@@ -27,20 +27,10 @@ defmodule Phantom.Dashboard.AuthFailures do
   alias Phantom.Dashboard.HistoryReader
   alias Phantom.Dashboard.Page
 
-  @reasons %{
-    host_not_allowed: "Host not allowed",
-    origin_not_allowed: "Origin not allowed",
-    request_too_large: "Request too large",
-    unauthorized: "Not signed in, or token refused",
-    forbidden: "Forbidden",
-    rate_limited: "Too many requests"
-  }
-
-  @by_phantom [:host_not_allowed, :origin_not_allowed, :request_too_large]
-  @by_connect [:unauthorized, :forbidden]
-
   @shown_first 10
   @shown_more 20
+  @lists %{"reasons" => :reasons, "recent" => :recent}
+  @default_sorts %{reasons: {"requests", :desc}, recent: {"at", :desc}}
 
   @doc false
   def available?, do: History.auth_failures?()
@@ -50,7 +40,7 @@ defmodule Phantom.Dashboard.AuthFailures do
     do: "It shows who was turned away, so it stays off until your application turns it on."
 
   @impl true
-  def mount(socket), do: {:ok, assign(socket, limit: @shown_first)}
+  def mount(socket), do: {:ok, assign(socket, limit: @shown_first, sorts: @default_sorts)}
 
   @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
@@ -59,10 +49,14 @@ defmodule Phantom.Dashboard.AuthFailures do
   def handle_event("show_more", %{"list" => "recent"}, socket),
     do: {:noreply, update(socket, :limit, &(&1 + @shown_more))}
 
+  def handle_event("sort_" <> name, %{"by" => by}, socket) when is_map_key(@lists, name),
+    do: {:noreply, socket |> Page.toggle_sort(@lists[name], by) |> read()}
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp read(socket), do: Page.read(socket, :rejections, &AuthFailuresReader.read/2)
+  defp read(%{assigns: %{sorts: sorts}} = socket),
+    do: Page.read(socket, :rejections, &AuthFailuresReader.read/2, %{"sorts" => sorts})
 
   @impl true
   def render(assigns) do
@@ -98,7 +92,7 @@ defmodule Phantom.Dashboard.AuthFailures do
               No request was turned away{since(rejections)}.
             </p>
           <% true -> %>
-            <.reasons id={@id} rejections={rejections} />
+            <.reasons id={@id} rejections={rejections} myself={@myself} />
             <.recent id={@id} rejections={rejections} limit={@limit} myself={@myself} />
         <% end %>
         <.histories id={@id} read={rejections} />
@@ -134,11 +128,18 @@ defmodule Phantom.Dashboard.AuthFailures do
       <table id={"#{@id}-reasons"}>
         <thead>
           <tr>
-            <th>Reason</th>
-            <th class="num">Answer</th>
-            <th class="num" aria-sort="descending">Requests</th>
-            <th class="num">Last</th>
-            <th>Decided by</th>
+            <.sort_headers
+              sort={@rejections.sorts.reasons}
+              event="sort_reasons"
+              myself={@myself}
+              columns={[
+                {"reason", "Reason", nil},
+                {"status", "Answer", "num"},
+                {"requests", "Requests", "num"},
+                {"last_at", "Last", "num"},
+                {"decided_by", "Decided by", nil}
+              ]}
+            />
           </tr>
         </thead>
         <tbody>
@@ -147,7 +148,7 @@ defmodule Phantom.Dashboard.AuthFailures do
             <td class="num"><.value text={row.status} /></td>
             <td class="num">{format_number(row.requests)}</td>
             <td class="num">{format_age(row.last_at, @rejections.read_at)} ago</td>
-            <td><.decided_by reason={row.reason} /></td>
+            <td><.decided_by who={AuthFailuresReader.decided_by(row.reason)} /></td>
           </tr>
         </tbody>
       </table>
@@ -164,11 +165,18 @@ defmodule Phantom.Dashboard.AuthFailures do
       <table id={"#{@id}-recent"}>
         <thead>
           <tr>
-            <th>Time, UTC</th>
-            <th>Reason</th>
-            <th>Path</th>
-            <th>Origin</th>
-            <th>Node</th>
+            <.sort_headers
+              sort={@rejections.sorts.recent}
+              event="sort_recent"
+              myself={@myself}
+              columns={[
+                {"at", "Time, UTC", nil},
+                {"reason", "Reason", nil},
+                {"path", "Path", nil},
+                {"origin", "Origin", nil},
+                {"node", "Node", nil}
+              ]}
+            />
           </tr>
         </thead>
         <tbody>
@@ -190,21 +198,15 @@ defmodule Phantom.Dashboard.AuthFailures do
     """
   end
 
-  defp reason(%{reason: reason} = assigns) when is_map_key(@reasons, reason) do
-    assigns = assign(assigns, text: @reasons[reason])
-    ~H"{@text}"
+  defp reason(%{reason: reason} = assigns) do
+    assigns = assign(assigns, text: AuthFailuresReader.in_words(reason))
+    ~H"{@text}<code :if={!@text}>{@reason}</code>"
   end
 
-  # One that an application gives in an event of its own.
-  defp reason(assigns), do: ~H"<code>{@reason}</code>"
-
-  defp decided_by(%{reason: reason} = assigns) when reason in @by_phantom, do: ~H"Phantom"
-
-  defp decided_by(%{reason: reason} = assigns) when reason in @by_connect,
+  defp decided_by(%{who: "Your router's connect/2"} = assigns),
     do: ~H"Your router's <code>connect/2</code>"
 
-  defp decided_by(%{reason: :rate_limited} = assigns), do: ~H"Your rate limiter"
-  defp decided_by(assigns), do: ~H"Your application"
+  defp decided_by(assigns), do: ~H"{@who}"
 
   defp sent(%{text: nil} = assigns), do: ~H"<.value text={nil} />"
   defp sent(assigns), do: ~H"<code>{@text}</code>"

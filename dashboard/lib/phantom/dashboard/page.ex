@@ -13,6 +13,8 @@ defmodule Phantom.Dashboard.Page do
   import Phoenix.Component, only: [assign: 2]
   import Phoenix.LiveView, only: [assign_async: 4]
 
+  alias Phantom.Dashboard.Components
+
   @doc """
   Assigns what the parent passed, and reads when it's new or its node changed.
   A page opens on this node, or the one in `opens_on`.
@@ -93,6 +95,12 @@ defmodule Phantom.Dashboard.Page do
   def sort(%{selected: "all", sort: sort}, _default), do: sort
   def sort(%{sort: {"node", _direction}}, default), do: default
   def sort(%{sort: sort}, _default), do: sort
+
+  @doc "The page's `sorts`, one for each `table`, after the header of a column of it is picked."
+  def toggle_sort(socket, table, by) do
+    sorts = socket.assigns.sorts
+    assign(socket, sorts: %{sorts | table => Components.toggle_sort(sorts[table], by)})
+  end
 
   @doc """
   The number of the page of rows to read again: the one shown, which after a failed read

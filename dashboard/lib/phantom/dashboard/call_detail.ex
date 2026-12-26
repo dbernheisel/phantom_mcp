@@ -72,6 +72,21 @@ defmodule Phantom.Dashboard.CallDetail do
   def in_short(%{error_code: nil}), do: "Protocol error"
   def in_short(%{error_code: code}), do: error_name(code)
 
+  @doc "How a call ended, in a few words, or nil when that wasn't recorded."
+  def outcome(%{outcome: nil}), do: nil
+  def outcome(%{outcome: :exception}), do: "Exception"
+
+  def outcome(%{outcome: :ok, method: "tasks/get", task_status: status}) when status != nil,
+    do: "OK, #{String.replace("#{status}", "_", " ")}"
+
+  def outcome(%{outcome: :ok, method: "tools/call", task_status: status}) when status != nil,
+    do: "OK, started a task"
+
+  def outcome(%{outcome: :ok}), do: "OK"
+  def outcome(%{outcome: :input_required}), do: "Asked the client a question"
+  def outcome(%{outcome: :cancelled}), do: "Cancelled"
+  def outcome(call), do: in_short(call)
+
   @doc """
   A JSON-RPC error's code, with its name if it's one of Phantom's.
 

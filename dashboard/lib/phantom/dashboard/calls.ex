@@ -30,6 +30,7 @@ defmodule Phantom.Dashboard.Calls do
 
   @rows_per_page 100
   @shown_first 5
+  @default_sorts %{rows: {"failed", :desc}, failures: {"at", :desc}}
   @shown_more 20
 
   @impl true
@@ -37,6 +38,7 @@ defmodule Phantom.Dashboard.Calls do
     {:ok,
      assign(socket,
        rows_page: nil,
+       sorts: @default_sorts,
        kind: "all",
        limit: @shown_first,
        opened: MapSet.new(),
@@ -62,6 +64,14 @@ defmodule Phantom.Dashboard.Calls do
     {:noreply, assign(socket, rows_page: {selected, page})}
   end
 
+  def handle_event("sort_rows", %{"by" => by}, socket) do
+    socket = socket |> as_shown() |> Page.toggle_sort(:rows, by) |> assign(rows_page: nil)
+    {:noreply, read(socket)}
+  end
+
+  def handle_event("sort_failures", %{"by" => by}, socket),
+    do: {:noreply, socket |> as_shown() |> Page.toggle_sort(:failures, by) |> read()}
+
   def handle_event("toggle_failure", %{"failure" => id}, socket) do
     opened = socket.assigns.opened
 
@@ -76,15 +86,20 @@ defmodule Phantom.Dashboard.Calls do
 
   defp read_again(socket), do: socket |> as_shown() |> read()
 
-  # After a read fails, the page still shows the failures of the one before.
+  # After a read fails, the page still shows the calls of the one before.
   defp as_shown(%{assigns: %{calls: %{ok?: true, failed: failed, result: shown}}} = socket)
        when failed != nil,
-       do: assign(socket, kind: shown.kind, limit: shown.limit)
+       do: assign(socket, kind: shown.kind, limit: shown.limit, sorts: shown.sorts)
 
   defp as_shown(socket), do: socket
 
-  defp read(%{assigns: %{kind: kind, limit: limit}} = socket),
-    do: Page.read(socket, :calls, &CallReader.read/2, %{"kind" => kind, "limit" => limit})
+  defp read(%{assigns: %{kind: kind, limit: limit, sorts: sorts} = assigns} = socket) do
+    # Node is a column of the failures only while all nodes show.
+    shown = %{selected: assigns.selected, sort: sorts.failures}
+    sorts = %{sorts | failures: Page.sort(shown, @default_sorts.failures)}
+    args = %{"kind" => kind, "limit" => limit, "sorts" => sorts}
+    Page.read(socket, :calls, &CallReader.read/2, args)
+  end
 
   @impl true
   def render(assigns) do
@@ -187,14 +202,17 @@ defmodule Phantom.Dashboard.Calls do
             <th></th>
           </tr>
           <tr>
-            <th>Call</th>
-            <th class="num">Calls</th>
-            <th class="num" aria-sort="descending">Failed</th>
-            <th :for={{_kind, title} <- kinds()} class="num">{title}</th>
-            <th class="num">p50</th>
-            <th class="num">p95</th>
-            <th class="num">p99</th>
-            <th class="last">Last error, UTC</th>
+            <.sort_headers
+              sort={@calls.sorts.rows}
+              event="sort_rows"
+              myself={@myself}
+              columns={
+                [{"name", "Call", nil}, {"calls", "Calls", "num"}, {"failed", "Failed", "num"}] ++
+                  for({kind, title} <- kinds(), do: {to_string(kind), title, "num"}) ++
+                  for(percentile <- ~w[p50 p95 p99], do: {percentile, percentile, "num"}) ++
+                  [{"last_failure", "Last error, UTC", "last"}]
+              }
+            />
           </tr>
         </thead>
         <tbody>
@@ -231,7 +249,7 @@ defmodule Phantom.Dashboard.Calls do
       total={length(@calls.rows)}
       myself={@myself}
     >
-      tools, prompts and resources, the ones that fail most first
+      tools, prompts and resources
     </.turn_page>
     """
   end
@@ -289,11 +307,19 @@ defmodule Phantom.Dashboard.Calls do
           <table id={"#{@id}-failures"}>
             <thead>
               <tr>
-                <th>Time, UTC</th>
-                <th>Failed by</th>
-                <th>Call</th>
-                <th>What happened</th>
-                <th :if={@all_nodes?}>Node</th>
+                <.sort_headers
+                  sort={@calls.sorts.failures}
+                  event="sort_failures"
+                  myself={@myself}
+                  columns={
+                    [
+                      {"at", "Time, UTC", nil},
+                      {"kind", "Failed by", nil},
+                      {"name", "Call", nil},
+                      {"what", "What happened", nil}
+                    ] ++ if(@all_nodes?, do: [{"node", "Node", nil}], else: [])
+                  }
+                />
               </tr>
             </thead>
             <tbody :for={failure <- @calls.failures}>

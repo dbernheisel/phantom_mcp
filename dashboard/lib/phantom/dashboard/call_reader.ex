@@ -6,8 +6,12 @@ defmodule Phantom.Dashboard.CallReader do
   # hold a request of megabytes. Durations are sent whole, since percentiles can't be
   # added up.
 
-  import Phantom.Dashboard.HistoryReader, only: [client: 2, cut: 2, end_of_session: 1]
+  import Phantom.Dashboard.Components, only: [sort_rows: 3]
 
+  import Phantom.Dashboard.HistoryReader,
+    only: [check_sorts: 2, client: 2, cut: 2, end_of_session: 1, given: 1]
+
+  alias Phantom.Dashboard.CallDetail
   alias Phantom.Dashboard.History
   alias Phantom.Dashboard.HistoryReader
   alias Phantom.Dashboard.SessionIds
@@ -19,26 +23,39 @@ defmodule Phantom.Dashboard.CallReader do
 
   @failures HistoryReader.failures()
 
+  @columns %{
+    rows: ~w[name calls failed jsonrpc_error tool_error exception p50 p95 p99 last_failure],
+    failures: ~w[at kind name what node]
+  }
+
   @doc """
-  The calls of the node picked, or of `"all"`, by method and name. It has the latest
-  `limit` failures whose outcome is `kind`, or of every kind for `"all"`.
+  The calls of the node picked, or of `"all"`, by method and name. It has the first
+  `limit` failures whose outcome is `kind`, or of every kind for `"all"`. Its `rows` and
+  its `failures` are each sorted as `sorts` says.
   """
-  def read(%{"nodes" => [picked], "kind" => kind, "limit" => limit}, opts) do
-    {answers, errors} = HistoryReader.read(picked, __MODULE__, [kind, limit], opts)
-    read = add_up(answers, limit, errors)
-    failures = SessionIds.hide(read.failures, opts)
-    {:ok, Map.merge(read, %{kind: kind, limit: limit, failures: failures})}
+  def read(%{"nodes" => [picked], "kind" => kind, "limit" => limit, "sorts" => sorts}, opts) do
+    with :ok <- check_sorts(sorts, @columns) do
+      args = [kind, limit, sorts.failures]
+      {answers, errors} = HistoryReader.read(picked, __MODULE__, args, opts)
+      read = add_up(answers, limit, sorts, errors)
+      failures = SessionIds.hide(read.failures, opts)
+      {:ok, Map.merge(read, %{kind: kind, limit: limit, sorts: sorts, failures: failures})}
+    end
   end
 
-  defp add_up(answers, limit, errors) do
+  defp add_up(answers, limit, sorts, errors) do
     rows =
       answers
       |> Enum.flat_map(fn {_node, answer} -> answer.rows end)
       |> Enum.group_by(& &1.id)
       |> Enum.map(fn {_call, rows} -> rows |> Enum.reduce(&merge_rows/2) |> summarize() end)
       |> Enum.sort_by(&{-(&1.error_rate || 0), -&1.calls, &1.name, &1.method})
+      |> sort_rows(sorts.rows, value(sorts.rows))
 
-    failures = for {node, answer} <- answers, failure <- answer.failures, do: {node, failure}
+    failures =
+      for {node, answer} <- answers,
+          failure <- answer.failures,
+          do: Map.put(failure, :node, node)
 
     %{
       rows: rows,
@@ -48,12 +65,41 @@ defmodule Phantom.Dashboard.CallReader do
       failed: Map.new(@failures, fn kind -> {kind, sum(rows, &count(&1, kind))} end),
       failures:
         failures
-        |> Enum.sort_by(fn {_node, failure} -> failure.at end, :desc)
-        |> Enum.take(limit)
-        |> Enum.map(fn {node, failure} -> Map.put(failure, :node, node) end),
+        |> Enum.sort_by(& &1.at, :desc)
+        |> sort_rows(sorts.failures, failure_value(sorts.failures))
+        |> Enum.take(limit),
       histories: HistoryReader.histories(answers)
     }
   end
+
+  defp value({"name", _direction}), do: &given(&1.name || &1.method)
+  defp value({"calls", _direction}), do: & &1.calls
+  # None failed of the ones that weren't answered yet either.
+  defp value({"failed", _direction}), do: &(&1.error_rate || 0)
+  defp value({"jsonrpc_error", _direction}), do: &some(&1.failed.jsonrpc_error)
+  defp value({"tool_error", _direction}), do: &some(&1.failed.tool_error)
+  defp value({"exception", _direction}), do: &some(&1.failed.exception)
+  defp value({"p50", _direction}), do: & &1.p50
+  defp value({"p95", _direction}), do: & &1.p95
+  defp value({"p99", _direction}), do: & &1.p99
+  defp value({"last_failure", _direction}), do: &(&1.last_failure && &1.last_failure.at)
+
+  # The page has a dash in place of 0.
+  defp some(0), do: nil
+  defp some(failed), do: failed
+
+  defp failure_value({"at", _direction}), do: & &1.at
+  # The outcomes are in the order of the page's names of them.
+  defp failure_value({"kind", _direction}), do: & &1.outcome
+  defp failure_value({"name", _direction}), do: &given(&1.name || &1.method)
+  defp failure_value({"what", _direction}), do: &what/1
+  # On the node itself they all have the same.
+  defp failure_value({"node", _direction}), do: & &1[:node]
+
+  # A tool's errors are by size.
+  defp what(%{outcome: :exception, error_class: class}), do: class && {class, 0}
+  defp what(%{outcome: :tool_error} = failure), do: {"The tool", failure.response_size || 0}
+  defp what(failure), do: {CallDetail.in_short(failure), 0}
 
   defp sum(rows, fun), do: rows |> Enum.map(fun) |> Enum.sum()
 
@@ -92,7 +138,7 @@ defmodule Phantom.Dashboard.CallReader do
 
   @doc false
   # Called on each node.
-  def on_node(kind, limit) do
+  def on_node(kind, limit, sort) do
     %{calls: calls, history: history} = HistoryReader.on_node()
 
     %{
@@ -100,8 +146,10 @@ defmodule Phantom.Dashboard.CallReader do
       failures:
         calls
         |> Enum.filter(&(failed?(&1) and kind in ["all", to_string(&1.outcome)]))
+        |> Enum.map(&{what_happened(&1), &1})
+        |> sort_rows(sort, fn {failure, _entry} -> failure_value(sort).(failure) end)
         |> Enum.take(limit)
-        |> Enum.map(&detail/1),
+        |> Enum.map(fn {_failure, entry} -> detail(entry) end),
       history: history
     }
   end
@@ -142,13 +190,17 @@ defmodule Phantom.Dashboard.CallReader do
 
   defp question(entry), do: {entry[:name], entry[:trace_id]}
 
-  defp what_happened(entry) do
+  @doc "What a call is and how it ended, from its entry on this node."
+  def what_happened(entry) do
     %{
       at: entry.at,
+      method: entry.method,
+      name: cut_middle(entry[:name]),
       outcome: entry[:outcome],
       error_code: entry[:error_code],
       error_class: entry[:error_class],
-      response_size: entry[:response_size]
+      response_size: entry[:response_size],
+      task_status: entry[:task_status]
     }
   end
 
@@ -158,8 +210,6 @@ defmodule Phantom.Dashboard.CallReader do
     |> what_happened()
     |> Map.merge(%{
       id: "#{:erlang.phash2({node(), entry})}",
-      method: entry.method,
-      name: cut_middle(entry[:name]),
       duration_us: entry[:duration_us],
       client: client(entry[:client_name], entry[:client_version]),
       session: end_of_session(entry),
@@ -167,7 +217,6 @@ defmodule Phantom.Dashboard.CallReader do
       trace_origin: entry[:trace_origin],
       span_id: entry[:span_id],
       parent_span_id: entry[:parent_span_id],
-      task_status: entry[:task_status],
       request: entry[:params] && request(entry.params),
       request_size: entry[:request_size],
       stacktrace: Enum.map(entry[:stacktrace] || [], &frame/1)
