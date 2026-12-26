@@ -329,7 +329,10 @@ defmodule Phantom.Tools.RuntimePortTest do
     if match?({:unix, :linux}, :os.type()) do
       @tag :tmp_dir
       test "has all of a path that isn't UTF-8", %{tmp_dir: tmp_dir} do
-        path = Path.join([tmp_dir, <<"Jos", 0xE9>>, "My App", "cat"])
+        dir = Path.join(tmp_dir, <<"Jos", 0xE9>>)
+        # ExUnit keeps tmp_dir, and hashFiles in GitHub Actions can't read this name.
+        on_exit(fn -> File.rm_rf!(dir) end)
+        path = Path.join([dir, "My App", "cat"])
         File.mkdir_p!(Path.dirname(path))
         File.ln_s!(System.find_executable("cat"), path)
         port = Port.open({:spawn_executable, path}, [:binary, :stderr_to_stdout])
