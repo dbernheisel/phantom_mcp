@@ -59,6 +59,9 @@
   or `:env_keys`.
 - New: the Processes, Supervisors, ETS and Ports pages. A process with a
   registered name is shown on every node side by side, with its health on each.
+- New: a port on the Ports page opens in detail: its traffic, socket options, memory, OS
+  process, links and monitors, and for a TLS connection its protocol, cipher and the subject
+  of the peer's certificate. Its owner and links lead to their processes.
 - New: a LiveView on the Phoenix page links to the Processes page, which then lists only
   the processes that run it.
 - New: Processes shows each process's heap size, and sorts by it.

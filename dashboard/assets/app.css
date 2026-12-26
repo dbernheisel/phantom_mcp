@@ -763,7 +763,7 @@ code {
   color: var(--accent);
 }
 
-/* One process, with a column for each node. */
+/* One process or port, with a column for each node. */
 .page .matrix :is(th, td) {
   padding-left: 10px;
   white-space: normal;
@@ -773,6 +773,14 @@ code {
   padding-left: 0;
   font-weight: 400;
   white-space: nowrap;
+}
+
+.page .matrix tr:has(> th[scope="rowgroup"]) > * {
+  padding-top: 18px;
+}
+
+.page .matrix tbody th[scope="rowgroup"] {
+  font-weight: 600;
 }
 
 .page .matrix td {

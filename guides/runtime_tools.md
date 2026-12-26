@@ -28,6 +28,7 @@ For people rather than agents, see the [Runtime Dashboard](runtime_dashboard.md)
 | `runtime_process` | one process: label, initial call, stacktrace, links, monitors, ancestors, stack size, garbage collection |
 | `runtime_ets` | ETS tables with their size and memory |
 | `runtime_ports` | ports and sockets with their addresses, state, type and I/O counters |
+| `runtime_port` | one port or socket: its traffic, options, memory, links and monitors, and for a TLS connection its protocol, cipher and the peer certificate's subject |
 | `runtime_supervisors` | the applications' supervision trees, with the processes linked to their workers |
 | `runtime_db_pool` | database connection pools: who holds each connection and where, and who waits and how long |
 | `runtime_db_stats` | one of your database's statistics, such as index use, table sizes, cache hits, bloat or locks |
@@ -115,7 +116,8 @@ defmodule MyApp.MCP.Router do
 
   @runtime_tools ~w[runtime_system runtime_memory runtime_os
                     runtime_processes runtime_process runtime_ets
-                    runtime_ports runtime_supervisors runtime_call_latency
+                    runtime_ports runtime_port runtime_supervisors
+                    runtime_call_latency
                     runtime_errors runtime_phoenix runtime_db_pool
                     runtime_db_stats runtime_telemetry runtime_metrics
                     runtime_oban]
@@ -128,6 +130,7 @@ defmodule MyApp.MCP.Router do
                         :runtime_process,
                         :runtime_ets,
                         :runtime_ports,
+                        :runtime_port,
                         :runtime_supervisors,
                         :runtime_call_latency,
                         :runtime_errors,
@@ -310,8 +313,38 @@ doesn't note it. Each socket has a `state`, the flags Erlang reports, such as
 a `type`, such as `stream` or `dgram`; and a `module`, such as `inet_tcp`,
 `gen_tcp_socket` or `socket`. These are null for a port that isn't a socket. A
 socket of the `socket` backend has its module as its `name`, and no `port` or
-`queue_size`, so it ranks as an empty queue. `:max_collect` and the row and
-byte caps count ports and sockets together.
+`queue_size`, so it ranks as an empty queue. It goes by its `socket`, such as
+`#Socket<0.1.2.3>`. A port that runs a command has only the program as its
+`name`, with `…` for the arguments, which can hold a secret. A program whose
+path has a space in it is cut there too, unless the port runs it by its full
+path with `:spawn_executable`. `:max_collect` and the row and byte caps count
+ports and sockets together.
+
+`runtime_port` reads one of them in detail. Pass a row's `port`, `socket` or
+`registered_name` as `port`, and its `node` in `nodes`, since an ID means
+something only on its own node. Without `nodes`, it looks on the node that
+serves the request, and refuses an ID that has another node's number, such as
+`#Port<21234.5>`. A row has:
+
+- `traffic`: the bytes and packets received and sent, the largest and average
+  packet each way, and in `pending_bytes` what waits to be sent. A port that
+  isn't a socket has only its bytes, and a socket of the `socket` backend has no
+  `pending_bytes`.
+- `options`: `buffer`, `recbuf`, `sndbuf`, `active`, `nodelay`, `keepalive` and
+  `packet`, those that apply to the socket. For a TLS connection they're those
+  of the TCP socket under it.
+- `id`, `registered_name`, `memory`, `os_pid`, `links`, `monitors` and
+  `monitored_by`, for a port.
+- `tls`: the `protocol`, the `cipher` and in `peer_subject` who the peer's
+  certificate is for, for a TLS connection.
+
+Without a group that doesn't apply, its value is null. A process answers for the
+options of a socket of the `socket` backend, and for a TLS connection. When it's
+stuck, the group is null after a second, or half of `:timeout` when that's less,
+and `unanswered` names it. The tool never returns what a port sends or receives,
+a key, or of a certificate more than the `CN`, `O`, `OU`, `L`, `ST` and `C` of
+its subject, as they are. `peer_subject` is empty for a certificate that has
+none of them, and null without a certificate.
 
 `runtime_phoenix` is read-only. It reports an endpoint's settings from an
 allow-list, never its `secret_key_base`, salts or session options, and a
@@ -655,7 +688,8 @@ The collecting tools look at the node that serves the request by default. To
 look at others, a call names them in `nodes`, or passes `["all"]` for every
 connected node. Each row says which node it came from. A node that doesn't
 answer in time is listed in `errors`, and the call still returns the other
-nodes' rows. `runtime_process` follows the pid to its node. `runtime_trace`,
+nodes' rows. `runtime_process` follows the pid to its node. `runtime_port` needs
+the row's node in `nodes`. `runtime_trace`,
 `runtime_call_latency` and `runtime_eval` run on the node that serves the
 request.
 

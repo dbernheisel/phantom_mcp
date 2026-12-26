@@ -113,6 +113,7 @@ defmodule Phantom.Dashboard.Live do
        node: kept["node"],
        process: kept["process"],
        live_view: kept["live_view"],
+       port: kept["port"],
        find: found(linked, socket.assigns),
        linked: linked
      )}
@@ -148,6 +149,12 @@ defmodule Phantom.Dashboard.Live do
     do: {:noreply, open(socket, socket.assigns.page, node, process)}
 
   def handle_event("close_process", _params, socket),
+    do: {:noreply, open(socket, socket.assigns.page, socket.assigns.node)}
+
+  def handle_event("open_port", %{"port" => port, "node" => node}, socket),
+    do: {:noreply, open(socket, socket.assigns.page, node, nil, {:port, port})}
+
+  def handle_event("close_port", _params, socket),
     do: {:noreply, open(socket, socket.assigns.page, socket.assigns.node)}
 
   defp open(socket, page, node, process \\ nil, linked \\ nil),
@@ -189,6 +196,7 @@ defmodule Phantom.Dashboard.Live do
           trace_path={path_of("session-trace", assigns)}
           find={@find}
           live_view={@live_view}
+          port={@port}
           base_path={@base_path}
           count_to={self()}
           {kept(@page, @node, @process)}

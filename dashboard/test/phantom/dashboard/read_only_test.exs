@@ -37,8 +37,8 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
   ]
 
   # Every event a page's markup can send. Each reads, or changes only what's shown.
-  @events ~w[allocators change_target close_process find_calls open_process refresh runtime_open_page
-             select_application select_node select_query show show_earlier show_kind show_later show_more sort start_trace
+  @events ~w[allocators change_target close_port close_process find_calls open_port open_process refresh
+             runtime_open_page select_application select_node select_query show show_earlier show_kind show_later show_more sort start_trace
              toggle_call toggle_failure turn_page]
 
   test "no page handles an event that kills a process" do
@@ -58,7 +58,11 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
     paths =
       ~w[worth-a-look calls clients registry tasks a2a auth-failures session-trace overview system os processes supervisors ets ports errors
          call-latency metrics trace phoenix db-pool db-stats oban] ++
-        ["processes?process=Phantom.Dashboard.Supervisor", "session-trace?session=18ec759d"]
+        [
+          "ports?port=%23Port<0.0>",
+          "processes?process=Phantom.Dashboard.Supervisor",
+          "session-trace?session=18ec759d"
+        ]
 
     for path <- paths do
       {:ok, view, _html} = live(build_conn(), "/runtime/#{path}")

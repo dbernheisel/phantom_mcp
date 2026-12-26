@@ -132,6 +132,7 @@ defmodule Phantom.Tools.Runtime do
   alias Phantom.Tools.Runtime.ObanCollect
   alias Phantom.Tools.Runtime.OsCollect
   alias Phantom.Tools.Runtime.PhoenixCollect
+  alias Phantom.Tools.Runtime.PortCollect
   alias Phantom.Tools.Runtime.TelemetryCollect
   alias Phantom.Tools.Runtime.Trace
 
@@ -165,6 +166,9 @@ defmodule Phantom.Tools.Runtime do
 
   # How long runtime_os measures CPU use when the call doesn't say.
   @cpu_ms 1_000
+
+  # How long runtime_port waits for the process that a socket belongs to.
+  @owner_ms 1_000
 
   # How long a job runs before runtime_oban calls it stuck, in seconds.
   @stuck_after_s 600
@@ -386,6 +390,58 @@ defmodule Phantom.Tools.Runtime do
     |> sort(order_by)
     |> result(opts, [])
   end
+
+  @doc "One port or socket, by its ID or registered name."
+  def runtime_port(args, session, opts \\ []), do: args |> port(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_port` returns: one port or socket in detail.
+
+  Arguments: `"port"`, what `ports/2` has as `port`, `socket` or
+  `registered_name`, and `"nodes"`, where to look for it. A port means something
+  only on its own node, so one with a registered name is a row for each node
+  that has it, and an ID that another node's row has needs that row's node.
+
+  Some of its details come from a process, which can be stuck: the options of
+  a socket of the `socket` backend, and what's known of a TLS connection. After
+  a second, or half of `:timeout` when that's less, the row has `nil` for them
+  and their names in `unanswered`.
+
+      iex> {:ok, %{rows: [row]}} = Phantom.Tools.Runtime.port(%{"port" => "#Port<0.0>"})
+      iex> row.name
+      "forker"
+
+      iex> Phantom.Tools.Runtime.port(%{"port" => "no_such_port"})
+      {:error, "No port or socket no_such_port is open."}
+  """
+  def port(%{"port" => ref} = args, opts \\ []) do
+    local_ref = String.replace(ref, ~r/^#(Port|Socket)<\d+\./, "#\\1<0.")
+
+    if local_ref != ref and args["nodes"] in [nil, []],
+      do: {:error, "#{ref} is the ID of a port on another node. Pass its node in nodes."},
+      else: read_port(local_ref, args, Keyword.merge(@defaults, opts))
+  end
+
+  # A node's number for another node means something only to itself, so an ID
+  # that has one can't say which node it's of.
+  defp read_port(local_ref, %{"port" => ref} = args, opts) do
+    owner_timeout = min(@owner_ms, div(opts[:timeout], 2))
+
+    args
+    |> on_nodes(opts, {PortCollect, :port}, [local_ref, %{owner_timeout: owner_timeout}], 0)
+    |> fit_lists(
+      [:links, :monitors, :monitored_by],
+      "Cut the links and monitors to fit.",
+      opts
+    )
+    |> found_port(ref, opts)
+  end
+
+  defp found_port(%{rows: [], errors: []}, ref, _opts),
+    do: {:error, "No port or socket #{ref} is open."}
+
+  defp found_port(result, _ref, opts), do: result(result, opts, [])
 
   @doc "The applications' supervision trees, with the processes linked to their workers."
   def runtime_supervisors(args, session, opts \\ []),
@@ -928,6 +984,29 @@ defmodule Phantom.Tools.Runtime do
             unquote(nodes)
           end
         end,
+      runtime_port:
+        quote do
+          tool :runtime_port,
+            description: """
+            One port or socket in detail: owner, addresses, state, type, traffic in \
+            bytes and packets with the largest and average, bytes pending, socket \
+            options (buffers, active, nodelay, keepalive, packet), memory, OS pid, \
+            links and monitors; for a TLS connection, its protocol, cipher and the \
+            subject of the peer's certificate. In unanswered, what a stuck process \
+            didn't answer in time. Never what is sent or received.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :port, :string,
+              required: true,
+              description: """
+              The port, socket or registered_name of a row of runtime_ports, such as \
+              #Port<0.5>. Pass the row's node in nodes too.\
+              """
+
+            unquote(nodes)
+          end
+        end,
       runtime_supervisors:
         quote do
           tool :runtime_supervisors,
@@ -1385,7 +1464,7 @@ defmodule Phantom.Tools.Runtime do
 
     cuttable =
       for {{row, size}, index} <- Enum.with_index(sized),
-          Enum.any?(lists, &(Map.fetch!(row, &1) != [])),
+          Enum.any?(lists, &(Map.fetch!(row, &1) not in [nil, []])),
           do: {size, index}
 
     if total > max_bytes and cuttable != [] do
@@ -1401,7 +1480,7 @@ defmodule Phantom.Tools.Runtime do
   defp json_size(row), do: byte_size(JSON.encode!(jsonify(row)))
 
   defp halve_longest(row, lists) do
-    longest = Enum.max_by(lists, &length(Map.fetch!(row, &1)))
+    longest = Enum.max_by(lists, &length(Map.fetch!(row, &1) || []))
     Map.update!(row, longest, &Enum.take(&1, div(length(&1), 2)))
   end
 

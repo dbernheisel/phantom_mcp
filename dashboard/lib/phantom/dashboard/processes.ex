@@ -74,7 +74,7 @@ defmodule Phantom.Dashboard.Processes do
 
   # Another column of the same process shows what was read until it's read again.
   defp read(%{assigns: %{process: process, read: read}} = socket) do
-    keep? = match?({_node, ^process, _find, _live_view}, read)
+    keep? = match?({_node, ^process, _find, _live_view, _port}, read)
     args = %{"process" => process}
     Page.read(socket, :detail, &ProcessReader.on_each_node/2, args, keep: keep?)
   end
@@ -343,11 +343,8 @@ defmodule Phantom.Dashboard.Processes do
 
   defp health(nil, node, result) do
     case Enum.find(result.errors, &(&1.node == node)) do
-      %{error: error} when error in ["timeout", "noconnection", "not connected"] ->
-        "Didn't answer"
-
-      %{} ->
-        "Couldn't be read"
+      %{error: error} ->
+        unread(error)
 
       nil ->
         if node in result.too_large, do: "Too large to show", else: "Not running here"

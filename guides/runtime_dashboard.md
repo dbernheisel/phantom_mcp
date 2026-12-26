@@ -97,7 +97,7 @@ shows.
 | Processes | The processes with the most messages waiting, memory, heap or reductions, and any one in detail, on every node side by side |
 | Supervisors | One application's supervision tree on each node, with how many of its children run and restart |
 | ETS | The ETS tables that take the most memory, with their owners, never what's in them |
-| Ports | Ports and sockets, with their addresses and how many bytes wait to be sent |
+| Ports | Ports and sockets, with their addresses and how many bytes wait to be sent, and any one in detail. See [One port](#one-port) |
 | Errors | The errors logged, grouped by who failed, where and why |
 | Call latency | How long one GenServer's messages wait and take to handle, how busy it is, and who's blocked on it, when you ask |
 | Metrics | Your application's own `Telemetry.Metrics`, measured for 10 seconds |
@@ -451,6 +451,32 @@ with a number in place of the children where a supervisor has more than 10. The
 dashboard serves the script that draws them, [Pele](https://pele.run),
 itself, and loads it with the first map or diagram you open.
 
+## One port
+
+Pick a port or a socket on **Ports** to open it on its own node. The page shows the
+groups that apply to it:
+
+| Group | Shows |
+| --- | --- |
+| Traffic | The bytes and packets received and sent, the largest and average packet each way, and the bytes that wait to be sent |
+| Socket options | The buffers, active mode, no delay, keepalive and packet |
+| Port | Its ID, registered name, memory, OS process, links and monitors |
+| TLS | The protocol, the cipher, and who the peer's certificate is for |
+
+Its owner and its links lead to their page on **Processes**. A port with a registered
+name has a column for each node, as a process with one has.
+
+A stuck process can't stop the page from opening. The owner of a TLS connection, and the
+process that holds a socket of Erlang's `socket` backend, get a second to answer, or half of
+the `:timeout` in `:runtime_opts` when that's less. After that, their group says that the
+owner didn't answer.
+
+The page never shows what a port sends or receives, or a key. Of a certificate it shows only
+the `CN`, `O`, `OU`, `L`, `ST` and `C` of the subject, as they are: a `CN` that is an email
+address shows. Of a command it shows only the program, with `…` for the arguments. A
+program whose path has a space in it is cut there too, unless the port runs it by its full
+path with `:spawn_executable`.
+
 ## Metrics
 
 Metrics listens while it loads, so it takes as long as it listens for: 10
@@ -521,8 +547,8 @@ them picked, each is listed once for each node.
 
 Each page opens on the node that serves it, except Worth a look, Tasks and Session trace,
 which open on all of them. Pick another connected node, or all of them, in its header.
-Supervisors has a tab for each node instead, and a process has a column for
-each. The dashboard keeps the node picked from page to page, in the address. A
+Supervisors has a tab for each node instead, and a process or a port with a
+registered name has a column for each. The dashboard keeps the node picked from page to page, in the address. A
 node that doesn't answer in time is named on the page, beside what the others
 returned. A node must run `phantom_mcp` to be read, and `phantom_mcp_dashboard`
 too for Calls, Clients, Registry, Tasks, A2A, Auth failures and Session trace.
