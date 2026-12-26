@@ -298,6 +298,15 @@ defmodule Phantom.Dashboard.DBStatsTest do
       assert alert =~ ~r/Partial: #{stuck} timed out after 1 s/
       assert has_element?(view, "td", "orders")
 
+      # What this node's database takes isn't the time that one was waited for.
+      ObanRepo.checkout(fn ->
+        view |> element("header button", "Refresh") |> render_click()
+        render_async(view, @timeout)
+      end)
+
+      assert has_element?(view, "[role=alert]", "table_size query")
+      assert has_element?(view, "[role=alert]", "#{stuck} timed out after 1 s.")
+
       pick_node(view, stuck)
       assert [alert] = texts(view, "[role=alert]")
       assert alert =~ "#{stuck} timed out"

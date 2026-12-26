@@ -103,13 +103,15 @@ defmodule Phantom.Dashboard.DBStats do
   # Asks only the nodes that said which repos they run, so that one that doesn't
   # answer is waited for once.
   defp read_repo(%{"repo" => picked} = args, opts) do
-    with {:ok, running} <- read_running(args, opts) do
+    {took, running} = :timer.tc(fn -> read_running(args, opts) end, :millisecond)
+
+    with {:ok, running} <- running do
       repos = in_order(Enum.flat_map(running.rows, & &1.repos), opts[:repo])
       repo = if picked in repos, do: picked, else: List.first(repos)
       args = %{args | "repo" => repo, "nodes" => Enum.map(running.rows, & &1.node)}
 
       with {:ok, result} <- read_answered(args, opts, running) do
-        errors = running.errors ++ result.errors
+        errors = Enum.map(running.errors, &Map.put(&1, :took_ms, took)) ++ result.errors
         {:ok, Map.merge(result, %{errors: errors, repos: repos, repo: repo})}
       end
     end
