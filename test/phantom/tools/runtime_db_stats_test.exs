@@ -538,6 +538,37 @@ defmodule Phantom.Tools.RuntimeDbStatsTest do
     end
   end
 
+  describe "db_repos" do
+    test "lists each node's running repos by name", context do
+      assert {:ok, %{rows: [%{repos: []}], notes: [], errors: []}} = Runtime.db_repos()
+
+      start_repo(context, OtherRepo)
+      start_repo(context)
+      repos = [inspect(OtherRepo), inspect(Repo)]
+      local = to_string(node())
+      assert {:ok, %{rows: [%{node: ^local, repos: ^repos}]}} = Runtime.db_repos()
+    end
+
+    test "lists only those in :repo, in its order", context do
+      start_repo(context, OtherRepo)
+      start_repo(context)
+
+      assert repos(repo: [Repo, PostgresRepo, OtherRepo]) == [inspect(Repo), inspect(OtherRepo)]
+      assert repos(repo: Repo) == [inspect(Repo)]
+      assert repos(repo: PostgresRepo) == []
+    end
+
+    test "says which node didn't answer" do
+      assert {:ok, %{rows: [], errors: [%{node: "nope@nowhere", error: "not connected"}]}} =
+               Runtime.db_repos(%{"nodes" => ["nope@nowhere"]})
+    end
+
+    defp repos(opts) do
+      {:ok, %{rows: [%{repos: repos}]}} = Runtime.db_repos(%{}, opts)
+      repos
+    end
+  end
+
   test "a node that isn't connected is a per-node error", %{session: session} do
     assert %{rows: [], errors: [%{node: "nope@nowhere", error: "not connected"}]} =
              stats(session, "table_size", %{nodes: ["nope@nowhere"]})

@@ -21,6 +21,7 @@ defmodule Phantom.Tools.RuntimeReadingTest do
           supervisors: %{},
           db_pool: %{},
           db_stats: %{"show" => "integrity_check"},
+          db_repos: %{},
           errors: %{"window_ms" => 1},
           phoenix: %{"show" => "endpoints"},
           telemetry: %{"window_ms" => 1},

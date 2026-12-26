@@ -44,6 +44,13 @@ defmodule Phantom.Tools.Runtime.DbStatsCollect do
 
   def names, do: Enum.map(@names, &to_string/1)
 
+  # The names of the repos that `stats/1` can ask here, with the same `allowed`.
+  def repos(allowed) do
+    names = allowed |> running() |> Enum.map(&inspect/1)
+    names = if allowed, do: names, else: Enum.sort(names)
+    %{rows: [%{node: node(), repos: names}], total: 1, notes: []}
+  end
+
   def stats(opts) do
     Process.flag(:priority, :low)
 
@@ -69,7 +76,7 @@ defmodule Phantom.Tools.Runtime.DbStatsCollect do
   ## Repo
 
   defp find_repo(allowed, name) do
-    case {Enum.filter(allowed || all_running(), &running?/1), name} do
+    case {running(allowed), name} do
       {[], _name} ->
         {:none, "No Ecto SQL repo is running on #{node()}#{among(allowed)}."}
 
@@ -97,6 +104,8 @@ defmodule Phantom.Tools.Runtime.DbStatsCollect do
         {:ok, repo}
     end
   end
+
+  defp running(allowed), do: Enum.filter(allowed || all_running(), &running?/1)
 
   defp all_running do
     if Code.ensure_loaded?(Ecto.Repo), do: Ecto.Repo.all_running(), else: []

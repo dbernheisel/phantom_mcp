@@ -7,6 +7,7 @@ defmodule Phantom.Dashboard.DBStatsTest do
   import Phoenix.LiveViewTest
 
   alias Phantom.Dashboard.DBStats
+  alias Phantom.DashboardTest.AnalyticsRepo
   alias Phantom.DashboardTest.Library
   alias Phantom.DashboardTest.ObanRepo
   alias Phantom.DashboardTest.PageLive
@@ -32,6 +33,25 @@ defmodule Phantom.Dashboard.DBStatsTest do
     view |> element("#page-query") |> render_change(%{"query" => query})
     render_async(view, @timeout)
   end
+
+  defp pick_repo(view, repo) do
+    view |> element("#page-repo") |> render_change(%{"repo" => inspect(repo)})
+    render_async(view, @timeout)
+  end
+
+  defp pick_node(view, node) do
+    view |> element("#page-nodes") |> render_change(%{"node" => to_string(node)})
+    render_async(view, @timeout)
+  end
+
+  # A repo on a database of its own, with a table named `table`.
+  defp start_sqlite(repo, tmp_dir, table) do
+    database = Path.join(tmp_dir, "#{table}.db")
+    start_supervised!({repo, database: database, pool_size: 1, log: false})
+    repo.query!("CREATE TABLE #{table} (id INTEGER PRIMARY KEY)")
+  end
+
+  defp names(repos), do: Enum.map(repos, &inspect/1)
 
   # PostgreSQL's answers: `columns` and `rows`, with each extension it's asked for.
   defp start_repo(columns, rows) do
@@ -112,6 +132,196 @@ defmodule Phantom.Dashboard.DBStatsTest do
     assert texts(view, "th") == ["Schema", "Name", "Size"]
     assert texts(view, "td") == ["public", "orders", "1.2 MB"]
     refute has_element?(view, "header .meta", "via")
+  end
+
+  describe "the repo picker" do
+    @describetag :tmp_dir
+
+    test "lists the repos that run, and reads the one picked", %{tmp_dir: tmp_dir} do
+      start_sqlite(ObanRepo, tmp_dir, "orders")
+      start_sqlite(AnalyticsRepo, tmp_dir, "visits")
+
+      view = open(repo: nil)
+      assert texts(view, "#page-repo option") == names([AnalyticsRepo, ObanRepo])
+      assert has_element?(view, "#page-repo option[selected]", inspect(AnalyticsRepo))
+      assert has_element?(view, "header .meta span", inspect(AnalyticsRepo))
+
+      pick(view, "table_size")
+      assert has_element?(view, "td", "visits")
+      refute has_element?(view, "td", "orders")
+
+      pick_repo(view, ObanRepo)
+      assert has_element?(view, "#page-repo option[selected]", inspect(ObanRepo))
+      assert has_element?(view, "header .meta span", inspect(ObanRepo))
+      assert has_element?(view, "#page-query option[selected]", "table_size")
+      assert has_element?(view, "td", "orders")
+      refute has_element?(view, "td", "visits")
+
+      view |> element("header button", "Refresh") |> render_click()
+      render_async(view, @timeout)
+      assert has_element?(view, "td", "orders")
+    end
+
+    test "stays while the repo picked is read", %{tmp_dir: tmp_dir} do
+      start_sqlite(ObanRepo, tmp_dir, "orders")
+      start_sqlite(AnalyticsRepo, tmp_dir, "visits")
+      view = open(repo: nil)
+
+      ObanRepo.checkout(fn ->
+        view |> element("#page-repo") |> render_change(%{"repo" => inspect(ObanRepo)})
+        assert has_element?(view, "[role=status]", "Loading")
+        assert texts(view, "#page-repo option") == names([AnalyticsRepo, ObanRepo])
+        assert has_element?(view, "#page-repo option[selected]", inspect(ObanRepo))
+      end)
+
+      render_async(view, @timeout)
+    end
+
+    test "names the repo when only one runs", %{tmp_dir: tmp_dir} do
+      start_sqlite(ObanRepo, tmp_dir, "orders")
+      view = open(repo: nil)
+      assert has_element?(view, "header .meta span", inspect(ObanRepo))
+      assert texts(view, "#page-repo option") == names([ObanRepo])
+    end
+
+    test "opens on the first of the host's repos that runs, and offers only those",
+         %{tmp_dir: tmp_dir} do
+      start_sqlite(ObanRepo, tmp_dir, "orders")
+      start_sqlite(AnalyticsRepo, tmp_dir, "visits")
+
+      view = open(repo: [PostgresRepo, ObanRepo, AnalyticsRepo])
+      assert texts(view, "#page-repo option") == names([ObanRepo, AnalyticsRepo])
+      assert has_element?(view, "header .meta span", inspect(ObanRepo))
+
+      view = open(repo: ObanRepo)
+      assert texts(view, "#page-repo option") == names([ObanRepo])
+
+      # As someone can send without the picker.
+      pick(view, "table_size")
+      pick_repo(view, AnalyticsRepo)
+      assert has_element?(view, "header .meta span", inspect(ObanRepo))
+      assert has_element?(view, "td", "orders")
+      refute render(view) =~ "visits"
+    end
+
+    test "keeps the statistic, and says when the repo's database doesn't have it",
+         %{tmp_dir: tmp_dir} do
+      start_repo(~w[name ratio], [["index hit rate", 0.99]])
+      start_sqlite(ObanRepo, tmp_dir, "orders")
+      view = open(repo: [PostgresRepo, ObanRepo])
+      assert has_element?(view, "td", "index hit rate")
+
+      pick_repo(view, ObanRepo)
+      assert has_element?(view, "#page-query option[selected]", "cache_hit")
+      assert has_element?(view, ".notes", "has no cache_hit for #{inspect(ObanRepo)}")
+      refute has_element?(view, "[role=alert]")
+      refute has_element?(view, "table")
+
+      pick(view, "table_size")
+      pick_repo(view, PostgresRepo)
+      assert has_element?(view, "#page-query option[selected]", "table_size")
+      refute has_element?(view, ".notes")
+    end
+
+    test "hides the SQL text of each repo unless the host enables it", %{tmp_dir: tmp_dir} do
+      start_repo(~w[pid duration query], [[42, "00:05:00", "SELECT 's3cr3t'"]])
+      start_sqlite(ObanRepo, tmp_dir, "orders")
+
+      view = open(repo: [ObanRepo, PostgresRepo])
+      pick_repo(view, PostgresRepo)
+      pick(view, "long_running_queries")
+      assert texts(view, "th") == ["Pid", "Duration"]
+      assert has_element?(view, "p", @hidden)
+      refute render(view) =~ "s3cr3t"
+    end
+
+    test "takes one connection of the repo picked, and none of another", %{tmp_dir: tmp_dir} do
+      start_sqlite(ObanRepo, tmp_dir, "orders")
+      start_sqlite(AnalyticsRepo, tmp_dir, "visits")
+      view = open(repo: [ObanRepo, AnalyticsRepo], timeout: 1_000)
+      pick(view, "table_size")
+
+      # Each pool has one connection.
+      AnalyticsRepo.checkout(fn ->
+        pick_repo(view, ObanRepo)
+        assert has_element?(view, "td", "orders")
+
+        pick_repo(view, AnalyticsRepo)
+        assert has_element?(view, "[role=alert]", "table_size query")
+        refute has_element?(view, "table")
+      end)
+
+      pick_repo(view, AnalyticsRepo)
+      assert has_element?(view, "td", "visits")
+      assert %{num_rows: 1} = AnalyticsRepo.query!("SELECT 1")
+    end
+
+    test "lists each node's own repos", %{tmp_dir: tmp_dir} do
+      start_sqlite(ObanRepo, tmp_dir, "orders")
+      {peer, other} = Peer.start(:dashboard_repos)
+      on_exit(fn -> Peer.stop(peer, other) end)
+      AnalyticsRepo.start_on(other, Path.join(tmp_dir, "other.db"))
+
+      view = open(repo: nil)
+      pick(view, "table_size")
+      assert texts(view, "#page-repo option") == names([ObanRepo])
+
+      pick_node(view, other)
+      assert texts(view, "#page-repo option") == names([AnalyticsRepo])
+      assert has_element?(view, "header .meta span", inspect(AnalyticsRepo))
+      assert has_element?(view, "#page-query option[selected]", "table_size")
+      assert has_element?(view, "td", "elsewhere")
+
+      pick_node(view, "all")
+      assert texts(view, "#page-repo option") == names([AnalyticsRepo, ObanRepo])
+
+      pick_repo(view, ObanRepo)
+      assert has_element?(view, "td", "orders")
+      assert has_element?(view, ".notes", ~r/#{inspect(ObanRepo)} isn't .* on #{other}/)
+
+      # The repo picked is asked again where it runs.
+      pick_node(view, other)
+      assert has_element?(view, "header .meta span", inspect(AnalyticsRepo))
+      pick_node(view, node())
+      assert has_element?(view, "header .meta span", inspect(ObanRepo))
+    end
+
+    test "waits once for a node that doesn't answer", %{tmp_dir: tmp_dir} do
+      start_sqlite(ObanRepo, tmp_dir, "orders")
+      {os_pid, stuck} = Peer.start_stuck(:dashboard_stuck_repos)
+      on_exit(fn -> Peer.kill(os_pid, stuck) end)
+
+      view = open(repo: nil, timeout: 1_000)
+      pick(view, "table_size")
+      pick_node(view, "all")
+      assert [alert] = texts(view, "[role=alert]")
+      assert alert =~ ~r/Partial: #{stuck} timed out after 1 s/
+      assert has_element?(view, "td", "orders")
+
+      pick_node(view, stuck)
+      assert [alert] = texts(view, "[role=alert]")
+      assert alert =~ "#{stuck} timed out"
+      refute has_element?(view, "#page-repo")
+      refute has_element?(view, "p", "Check that")
+    end
+  end
+
+  test "says what to check when no repo runs" do
+    view = open(repo: nil)
+    assert has_element?(view, ".notes", "No Ecto SQL repo is running on #{node()}")
+    assert has_element?(view, "p", "Check that")
+    refute has_element?(view, "p", ":repo")
+    refute has_element?(view, "#page-repo")
+    refute has_element?(view, "[role=alert]")
+
+    view = open(repo: ObanRepo)
+    assert has_element?(view, ".notes", inspect(ObanRepo))
+    assert has_element?(view, "p", ":repo")
+    refute has_element?(view, "[role=alert]")
+  end
+
+  test "is behind the host's authorization" do
+    assert build_conn() |> get("/staff/runtime/db-stats") |> response(403)
   end
 
   test "reads another statistic when it's picked" do
