@@ -25,6 +25,17 @@
     }
   };
 
+  // The boxes that Phantom.Dashboard.Flowchart links lead to other pages of the dashboard,
+  // which LiveView opens as it does its own links.
+  const patchLinks = (svg) => {
+    for (const link of svg.querySelectorAll("a")) {
+      link.dataset.phxLink = "patch";
+      link.dataset.phxLinkState = "push";
+      const lines = [...link.querySelectorAll("tspan")].map((line) => line.textContent);
+      if (lines.length) link.setAttribute("aria-label", lines.join(" "));
+    }
+  };
+
   // A content security policy with nonces blocks style attributes in markup,
   // but not styles that a script sets.
   const sanitize = (svg) => {
@@ -37,6 +48,7 @@
       element.removeAttribute("data-style");
     }
     markFailed(node);
+    patchLinks(node);
     return node;
   };
 
@@ -44,14 +56,14 @@
   const options = {
     fontSize: 14,
     images: false,
-    links: false,
+    linkSchemes: [],
     sanitize,
     zoom: { always: true, controls: false },
   };
 
   window.RuntimeMap = {
     mounted() {
-      this.drawing = this.el.querySelector("[role=img]");
+      this.drawing = this.el.firstElementChild;
 
       this.el.addEventListener("click", ({ target }) => {
         const by = target.closest("[data-zoom]")?.dataset.zoom;

@@ -35,6 +35,17 @@ defmodule Phantom.Dashboard.FlowchartTest do
     assert inside =~ "#60;img#62;"
   end
 
+  test "a box links to where it leads, and an address can't break out either" do
+    href = ~s(/orgs/a"\nclick b/processes?process=%23PID%3C0.5.0%3E)
+    source = Flowchart.source([%{id: "a", lines: ["A"], level: :hot, href: href}], [])
+
+    assert source == """
+           flowchart LR
+           hot_a["A"]
+           click hot_a href "/orgs/a%22%0Aclick b/processes?process=%23PID%3C0.5.0%3E"
+           """
+  end
+
   test "cuts a long name" do
     source = Flowchart.source([%{id: "a", lines: [String.duplicate("a", 100)]}], [])
     assert source =~ ~s(a["#{String.duplicate("a", 59)}#8230;"])

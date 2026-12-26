@@ -18,6 +18,7 @@ defmodule Phantom.Dashboard.Flowchart do
   attr :source, :string, required: true, doc: "as `source/2` returns it"
   attr :label, :string, required: true
   attr :script, :string, required: true, doc: "where Pele is"
+  attr :links, :boolean, default: false, doc: "whether its boxes can have an `:href`"
 
   def flowchart(assigns) do
     ~H"""
@@ -30,7 +31,7 @@ defmodule Phantom.Dashboard.Flowchart do
       data-label={@label}
       data-script={@script}
     >
-      <div role="img">Drawing…</div>
+      <div role={if @links, do: "group", else: "img"}>Drawing…</div>
       <button type="button" data-zoom="1.4" aria-label="Zoom in">+</button>
       <button type="button" data-zoom="0.7" aria-label="Zoom out">−</button>
       <button type="button" data-zoom="reset" aria-label="Reset the zoom">⟲</button>
@@ -42,8 +43,8 @@ defmodule Phantom.Dashboard.Flowchart do
   The Mermaid text of a flowchart.
 
   A box has an `:id`, its `:lines` of text, and optionally the `:group` it's
-  drawn in and a `:level` of `:hot` or `:warn`, which the stylesheet finds at
-  the start of its ID. An edge is `{from, kind, to}`.
+  drawn in, the `:href` it links to, and a `:level` of `:hot` or `:warn`, which the
+  stylesheet finds at the start of its ID. An edge is `{from, kind, to}`.
   """
   def source(boxes, edges) do
     ids = Map.new(boxes, &{&1.id, drawn_id(&1)})
@@ -58,12 +59,17 @@ defmodule Phantom.Dashboard.Flowchart do
 
     arrows = for {from, kind, to} <- edges, do: "#{ids[from]} #{@arrows[kind]} #{ids[to]}"
 
-    ["flowchart LR", Enum.map(alone, &box/1), groups, arrows]
+    links = for %{href: "" <> href} = box <- boxes, do: link(drawn_id(box), href)
+
+    ["flowchart LR", Enum.map(alone, &box/1), groups, arrows, links]
     |> List.flatten()
     |> Enum.map_join(&(&1 <> "\n"))
   end
 
   defp box(box), do: ~s(#{drawn_id(box)}["#{Enum.map_join(box.lines, "<br/>", &escape/1)}"])
+
+  # An address is already encoded, but for what the host's path has in it.
+  defp link(id, href), do: ~s(click #{id} href "#{URI.encode(href, &(&1 not in ~c("\n\r)))}")
 
   defp drawn_id(%{level: level, id: id}) when level != nil, do: "#{level}_#{id}"
   defp drawn_id(%{id: id}), do: id

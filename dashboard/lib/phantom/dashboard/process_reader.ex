@@ -18,7 +18,7 @@ defmodule Phantom.Dashboard.ProcessReader do
   @busiest 5
 
   # How many are read for each way to be around a process, and how many names
-  # are shown of those around it in the same way.
+  # a map shows of those around it in the same way.
   @max_read 50
   @max_names 8
 
@@ -26,6 +26,10 @@ defmodule Phantom.Dashboard.ProcessReader do
   One process on each node, or an unnamed one on its own, and what's around it
   on the node picked. With all nodes picked, that's where it has the most
   messages waiting.
+
+  Each row has its group leader as `leader`, and the one drawn has those around it, each
+  as a map of its `label`, what opens it as `open` (`{:process, ref}`, `{:port, ref}`, or
+  nil when nothing does) and the `node` it's on.
   """
   def on_each_node(%{"process" => ref, "nodes" => [picked]}, opts) do
     nodes = nodes_of(ref, picked)
@@ -41,14 +45,16 @@ defmodule Phantom.Dashboard.ProcessReader do
     unknown = too_large ++ Enum.map(errors, & &1.node)
     absent = nodes -- (unknown ++ Enum.map(rows, & &1.node))
 
-    drawn =
-      rows
-      |> drawn(picked, nodes)
-      |> put_around([:supervisor, :monitored_by, :links, :monitors], opts)
+    drawn = drawn(rows, picked, nodes)
+    relations = [:supervisor, :monitored_by, :links, :monitors]
+    leaders = for row <- rows, do: {row.node, row.group_leader}
+    found = read(leaders ++ targets(drawn, relations), opts)
+    found = Map.merge(found, nodes_of_unread(found, opts))
+    drawn = put_around(drawn, relations, found)
 
     {:ok,
      %{
-       rows: rows,
+       rows: Enum.map(rows, &Map.put(&1, :leader, member(&1.group_leader, &1, found))),
        total: length(rows),
        notes: Enum.map(too_large, &"#{&1}: the process has too many links and monitors to show."),
        errors: errors,
@@ -101,7 +107,8 @@ defmodule Phantom.Dashboard.ProcessReader do
             {:error, why} when why != :not_running <- [found[{node, pid}]],
             do: "Couldn't read who monitors #{name(row)} on #{node}."
 
-      {:ok, %{result | rows: put_around(rows, [:monitored_by], opts), notes: notes}}
+      around = rows |> targets([:monitored_by]) |> read(opts)
+      {:ok, %{result | rows: put_around(rows, [:monitored_by], around), notes: notes}}
     end
   end
 
@@ -157,23 +164,21 @@ defmodule Phantom.Dashboard.ProcessReader do
 
   ## Around a process
 
+  # Those that put_around/3 names.
+  defp targets(rows, relations) do
+    for row <- rows,
+        relation <- relations,
+        ref <- row |> refs(relation) |> Enum.take(@max_read),
+        relation == :supervisor or pid?(ref),
+        do: {row.node, ref}
+  end
+
   # Puts in each row, as `around`, the groups of processes related to it: how,
   # what they're called, and how many are. Those that couldn't be read, and those
-  # past the ones shown, are groups without a name.
-  defp put_around(rows, relations, opts) do
-    found =
-      read(
-        for(
-          row <- rows,
-          relation <- relations,
-          ref <- row |> refs(relation) |> Enum.take(@max_read),
-          relation == :supervisor or pid?(ref),
-          do: {row.node, ref}
-        ),
-        opts
-      )
-
-    for row <- rows, do: Map.put(row, :around, around(row, relations -- [:supervisor], found))
+  # past the ones shown, are groups without a name. `members` has each of them on
+  # its own, and `more` how many others there are for each relation.
+  defp put_around(rows, relations, found) do
+    for row <- rows, do: Map.merge(row, around(row, relations -- [:supervisor], found))
   end
 
   defp refs(row, relation),
@@ -188,46 +193,56 @@ defmodule Phantom.Dashboard.ProcessReader do
           ref <- Enum.take(refs(row, relation), @max_read),
           do: {ref, relation}
 
-    named =
+    members =
       first
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Enum.flat_map(fn {ref, relations} -> related(ref, relations, row, supervisor, found) end)
-      |> Enum.frequencies()
-      |> Enum.group_by(fn {{relations, _kind, _name}, _count} -> relations end)
-      |> Enum.flat_map(&shown/1)
 
     unread =
       for relation <- relations,
           count = length(refs(row, relation)) - @max_read,
           count > 0,
-          do: more([relation(relation, supervisor?(row))], count)
+          do: {relation(relation, supervisor?(row)), count}
 
-    supervised_by(supervisor) ++ named ++ unread
+    supervised_by = supervised_by(supervisor, row)
+    named = members |> Enum.group_by(& &1.relations) |> Enum.flat_map(&shown/1)
+    more = for {relation, count} <- unread, do: more([relation], count)
+
+    %{
+      around: Enum.map(supervised_by, &group([&1])) ++ named ++ more,
+      members: supervised_by ++ Enum.sort_by(members, & &1.label),
+      more: Map.new(unread)
+    }
   end
 
-  defp supervised_by(nil), do: []
+  defp supervised_by(nil, _row), do: []
 
-  defp supervised_by(supervisor),
-    do: [%{relations: [:supervised_by], kind: :named, name: name(supervisor), count: 1}]
+  defp supervised_by(supervisor, row),
+    do: [supervisor |> process(row) |> Map.put(:relations, [:supervised_by])]
 
   # The names that most have, and how many have another.
-  defp shown({relations, groups}) do
+  defp shown({relations, members}) do
     {shown, others} =
-      groups
-      |> Enum.sort_by(fn {{_relations, _kind, name}, count} -> {-count, name} end)
+      members
+      |> Enum.group_by(&{&1.kind, &1.name})
+      |> Enum.map(fn {_known_by, members} -> group(members) end)
+      |> Enum.sort_by(&{-&1.count, &1.name})
       |> Enum.split(@max_names)
 
-    shown =
-      for {{relations, kind, name}, count} <- shown,
-          do: %{relations: relations, kind: kind, name: name, count: count}
-
-    case Enum.sum_by(others, &elem(&1, 1)) do
+    case Enum.sum_by(others, & &1.count) do
       0 -> shown
       count -> shown ++ [more(relations, count)]
     end
   end
 
-  defp more(relations, count), do: %{relations: relations, kind: :more, name: nil, count: count}
+  # With its `only` member when it has one.
+  defp group([%{relations: relations, kind: kind, name: name} = first | others] = members) do
+    only = if others == [], do: first
+    %{relations: relations, kind: kind, name: name, count: length(members), only: only}
+  end
+
+  defp more(relations, count),
+    do: %{relations: relations, kind: :more, name: nil, count: count, only: nil}
 
   # Its parent, which is only the process that started it unless it's a supervisor.
   defp supervisor(row, found) do
@@ -240,29 +255,74 @@ defmodule Phantom.Dashboard.ProcessReader do
 
   defp supervisor?(row), do: String.starts_with?(row.initial_call || "", ":supervisor.")
 
-  # What a group is known by, for one of those around `row`.
-  defp related("#PID<" <> _ = ref, relations, row, supervisor, found) do
+  # One of those around `row`, unless it has exited since.
+  defp related(ref, relations, row, supervisor, found) do
     case found[{row.node, ref}] do
       {:ok, %{pid: pid}} when supervisor != nil and pid == supervisor.pid ->
         []
 
       {:ok, process} ->
         relations = Enum.map(relations, &relation(&1, child?(process, row)))
-        [{relations, kind(process), name_from(process, row)}]
+        [process |> process(row) |> Map.put(:relations, relations)]
 
       {:error, :not_running} ->
         []
 
-      {:error, _why} ->
-        [{Enum.map(relations, &relation(&1, false)), :unread, nil}]
+      _not_a_pid_or_unread ->
+        relations = Enum.map(relations, &relation(&1, false))
+        [ref |> member(row, found) |> Map.put(:relations, relations)]
     end
   end
 
-  defp related("#Port<" <> _, relations, _row, _supervisor, _found),
-    do: [{Enum.map(relations, &relation(&1, false)), :port, "port"}]
+  # What `ref` names, as the node of `row` writes it: the `kind` and `name` that a map
+  # groups it by, its `id` when that's all that tells it from others, and where it opens.
+  defp member(ref, %{node: node} = row, found) do
+    case found[{node, ref}] do
+      {:ok, process} -> process(process, row)
+      _not_a_pid_or_unread -> unread(ref, node, found[{:node_of, node, ref}])
+    end
+  end
 
-  # Monitored by its name.
-  defp related(ref, relations, _row, _supervisor, _found), do: [{relations, :named, ref}]
+  defp process(process, row) do
+    pid = local_pid(process.pid)
+    id = if kind(process) == :unnamed, do: pid
+    where = if process.node != row.node, do: "on #{process.node}"
+
+    %{
+      kind: kind(process),
+      name: name_from(process, row),
+      id: id,
+      label: [name(process), id, where] |> Enum.reject(&is_nil/1) |> Enum.join(" "),
+      open: {:process, process.registered_name || pid},
+      node: process.node
+    }
+  end
+
+  defp unread("#PID<0." <> _ = pid, node, _node_of),
+    do: %{kind: :unread, name: nil, id: pid, label: pid, open: {:process, pid}, node: node}
+
+  defp unread("#PID<" <> _ = pid, node, nil),
+    do: %{kind: :unread, name: nil, id: pid, label: pid, open: nil, node: node}
+
+  defp unread("#PID<" <> _ = pid, _node, other) do
+    label = "#{local_pid(pid)} on #{other}"
+    %{kind: :unread, name: nil, id: label, label: label, open: nil, node: other}
+  end
+
+  defp unread("#Port<" <> _ = port, node, _node_of),
+    do: %{kind: :port, name: "port", id: port, label: port, open: {:port, port}, node: node}
+
+  # Monitored by its name. What isn't a process has none, such as a socket's reference.
+  defp unread(ref, node, _node_of) do
+    case Regex.run(~r/^\{(.+), :"?([^ "]+@[^ "]+)"?\}$/, ref, capture: :all_but_first) do
+      [name, ^node] -> named(name, {:process, name}, node)
+      [name, other] -> named("#{name} on #{other}", {:process, name}, other)
+      nil -> named(ref, nil, node)
+    end
+  end
+
+  defp named(label, open, node),
+    do: %{kind: :named, name: label, id: nil, label: label, open: open, node: node}
 
   defp relation(:links, true), do: :supervises
   defp relation(:links, false), do: :linked
@@ -295,6 +355,29 @@ defmodule Phantom.Dashboard.ProcessReader do
 
   defp request(node, ref, opts),
     do: :erpc.send_request(node, Runtime, :process, [%{"process" => lookup(ref)}, opts])
+
+  # Which node a pid that couldn't be read is on, when it's another one than the node that
+  # wrote it: only that one can tell, from a number that's its own.
+  defp nodes_of_unread(found, opts) do
+    nodes = Map.new([node() | Node.list()], &{to_string(&1), &1})
+    deadline = System.monotonic_time(:millisecond) + (opts[:timeout] || @timeout)
+
+    requests =
+      for {{node, "#PID" <> pid = ref}, {:error, _why}} <- found,
+          not String.starts_with?(pid, "<0."),
+          is_map_key(nodes, node) do
+        args = [String.to_charlist(pid)]
+        {{:node_of, node, ref}, :erpc.send_request(nodes[node], :erlang, :list_to_pid, args)}
+      end
+
+    Map.new(requests, fn {key, request} -> {key, receive_node(request, deadline)} end)
+  end
+
+  defp receive_node(request, deadline) do
+    request |> :erpc.receive_response({:abs, deadline}) |> node() |> to_string()
+  catch
+    _kind, _reason -> nil
+  end
 
   # The runtime takes a name without the quotes that some are written with.
   defp lookup(~s(:") <> name), do: name |> String.trim_trailing(~s(")) |> Macro.unescape_string()

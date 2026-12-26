@@ -13,7 +13,8 @@ defmodule Phantom.Dashboard.Processes do
 
   To draw maps too, give it `map_script`, as the
   [Runtime Dashboard guide](https://hexdocs.pm/phantom_mcp/runtime_dashboard.html)
-  shows. Give it `runtime_opts` to read with options of
+  shows. Only in the dashboard do a process's group leader and those around it link to
+  their own pages. Give it `runtime_opts` to read with options of
   `Phantom.Tools.Runtime`, such as `runtime_opts={[max_rows: 500]}` to list
   more than 100.
   """
@@ -43,7 +44,8 @@ defmodule Phantom.Dashboard.Processes do
        live_view: nil,
        view: "table",
        order_by: hd(@order_names),
-       map_script: nil
+       map_script: nil,
+       base_path: nil
      )}
   end
 
@@ -248,6 +250,7 @@ defmodule Phantom.Dashboard.Processes do
         order_by={@order_by}
         grouped_by={:node}
         script={@map_script}
+        base_path={nil}
       />
     </.page>
     """
@@ -307,7 +310,7 @@ defmodule Phantom.Dashboard.Processes do
                 {health(row, node, result)}
               </td>
             </tr>
-            <tr :for={{heading, value} <- facts()}>
+            <tr :for={{heading, value} <- facts(@base_path)}>
               <th scope="row">{heading}</th>
               <td
                 :for={{node, row} <- columns(result)}
@@ -328,6 +331,7 @@ defmodule Phantom.Dashboard.Processes do
         id={@id}
         row={result.drawn}
         script={@map_script}
+        base_path={@base_path}
       />
       <p :if={!result.drawn && result.absent != []}>
         {@process} isn't running on {Enum.join(result.absent, ", ")}.
@@ -359,7 +363,7 @@ defmodule Phantom.Dashboard.Processes do
     end
   end
 
-  defp facts do
+  defp facts(base_path) do
     [
       {"Messages waiting", &format_number(&1.message_queue_len)},
       {"Memory", &format_bytes(&1.memory)},
@@ -370,7 +374,7 @@ defmodule Phantom.Dashboard.Processes do
       {"Label", &code(&1.label)},
       {"Application", & &1.application},
       {"Reductions", &format_rounded(&1.reductions)},
-      {"Group leader", &code(&1.group_leader)},
+      {"Group leader", &leader(&1, base_path)},
       {"Stack size", &count(&1.stack_size, "word", "words")},
       {"Garbage collection", &garbage_collection(&1.garbage_collection)},
       {"Error handler", &code(&1.error_handler)},
@@ -382,6 +386,35 @@ defmodule Phantom.Dashboard.Processes do
     assigns = %{text: text}
     ~H"<code :if={@text}>{@text}</code>"
   end
+
+  # With its pid, which one with a name isn't opened by.
+  defp leader(%{leader: leader} = row, base_path) do
+    assigns = %{
+      leader: leader,
+      base_path: base_path,
+      pid: if(leader.kind == :named, do: ProcessReader.local_pid(row.group_leader))
+    }
+
+    ~H"{opening(@leader, @base_path)} <code :if={@pid}>{@pid}</code>"
+  end
+
+  # A process or a port, which links to its page when the dashboard is around it.
+  defp opening(member, base_path) do
+    assigns = %{label: member.label, path: path(member, base_path)}
+
+    if assigns.path,
+      do: ~H"<.link patch={@path}><code>{@label}</code></.link>",
+      else: ~H"<code>{@label}</code>"
+  end
+
+  defp path(_member, nil), do: nil
+  defp path(%{open: nil}, _base_path), do: nil
+
+  defp path(%{open: {:process, ref}, node: node}, base_path),
+    do: page_path(base_path, %{path: "processes"}, node, ref)
+
+  defp path(%{open: {:port, _ref} = port, node: node}, base_path),
+    do: page_path(base_path, %{path: "ports"}, node, nil, port)
 
   defp processes_count(list), do: count(length(Enum.uniq(list)), "process", "processes")
 
@@ -401,8 +434,19 @@ defmodule Phantom.Dashboard.Processes do
       order_by="message_queue_len"
       grouped_by={nil}
       script={@script}
+      base_path={@base_path}
     />
-    <p :if={!@script}>{in_words(@row)}</p>
+    <p :if={@row.around == []}>{in_words(@row)}</p>
+    <div :if={@row.around != []} class="scroll">
+      <table id={"#{@id}-around"} class="matrix">
+        <tbody>
+          <tr :for={{heading, members, more} <- members(@row)}>
+            <th scope="row">{heading}</th>
+            <td phx-no-format><%= for {member, index} <- Enum.with_index(members) do %>{if index > 0, do: ", "}{opening(member, @base_path)}<% end %>{if more > 0, do: " and #{format_number(more)} more"}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
     """
   end
 
@@ -410,9 +454,10 @@ defmodule Phantom.Dashboard.Processes do
     ~H"""
     <.flowchart
       id={"#{@id}-map"}
-      source={source(@rows, @order_by, @grouped_by)}
+      source={source(@rows, @order_by, @grouped_by, @base_path)}
       label={Enum.map_join(@rows, " ", &"#{ProcessReader.name(&1)} on #{&1.node}: #{in_words(&1)}")}
       script={@script}
+      links={@base_path != nil}
     />
     <p class="mute">
       Solid arrow: supervises. Plain line: linked. Dashed: monitors, which is how a caller waits for a
@@ -422,16 +467,16 @@ defmodule Phantom.Dashboard.Processes do
   end
 
   # Inside its node, unless it's the one process that the page says the node of.
-  defp source(rows, order_by, grouped_by) do
+  defp source(rows, order_by, grouped_by, base_path) do
     {boxes, edges} =
       rows
-      |> Enum.with_index(&boxes(&1, "p#{&2}", order_by, grouped_by && &1.node))
+      |> Enum.with_index(&boxes(&1, "p#{&2}", order_by, grouped_by && &1.node, base_path))
       |> Enum.unzip()
 
     Flowchart.source(List.flatten(boxes), List.flatten(edges))
   end
 
-  defp boxes(row, id, order_by, group) do
+  defp boxes(row, id, order_by, group, base_path) do
     box = %{
       id: id,
       lines: [ProcessReader.name(row), measure(row, order_by)],
@@ -443,7 +488,8 @@ defmodule Phantom.Dashboard.Processes do
       row.around
       |> Enum.with_index(fn group, index ->
         other = "#{id}_#{index}"
-        box = %{id: other, lines: lines(group), group: box.group}
+        href = group.only && path(group.only, base_path)
+        box = %{id: other, lines: lines(group), group: box.group, href: href}
         {box, Enum.map(group.relations, &edge(&1, id, other))}
       end)
       |> Enum.unzip()
@@ -463,11 +509,16 @@ defmodule Phantom.Dashboard.Processes do
   defp edge(relation, process, other), do: {process, relation, other}
 
   defp lines(%{kind: :named, name: name}), do: [name]
+  defp lines(%{kind: :unnamed, only: %{id: id}} = group), do: [group.name, id]
+  defp lines(%{kind: :port, only: %{id: id}}), do: [id]
 
   defp lines(%{kind: :unnamed} = group),
     do: [group.name, count(group.count, "process", "processes")]
 
   defp lines(%{kind: :port, count: count}), do: [count(count, "port", "ports")]
+
+  defp lines(%{kind: :unread, only: %{open: {:process, pid}}}),
+    do: ["1 process that couldn't be read", pid]
 
   defp lines(%{kind: :unread, count: count}),
     do: [count(count, "process", "processes") <> " that couldn't be read"]
@@ -482,6 +533,14 @@ defmodule Phantom.Dashboard.Processes do
     linked: "Linked to",
     monitors: "Monitors"
   ]
+
+  defp members(row) do
+    for {relation, heading} <- @relations,
+        members = Enum.filter(row.members, &(relation in &1.relations)),
+        more = Map.get(row.more, relation, 0),
+        members != [] or more > 0,
+        do: {heading, members, more}
+  end
 
   defp in_words(%{around: []}), do: "Nothing is linked to it, monitors it or supervises it."
 
