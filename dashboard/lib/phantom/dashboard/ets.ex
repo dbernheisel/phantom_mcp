@@ -19,14 +19,23 @@ defmodule Phantom.Dashboard.ETS do
   alias Phantom.Dashboard.ProcessReader
   alias Phantom.Tools.Runtime
 
+  @default_sort {"memory", :desc}
+
+  @impl true
+  def mount(socket), do: {:ok, assign(socket, sort: @default_sort)}
+
   @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
   @impl true
+  def handle_event("sort", %{"by" => by}, socket)
+      when by in ~w[name node owner type size memory],
+      do: {:noreply, socket |> assign(sort: toggle_sort(socket.assigns.sort, by)) |> read()}
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp read(socket), do: Page.read(socket, :tables, &read_tables/2)
+  defp read(socket), do: Page.read_sorted(socket, :tables, &read_tables/2, @default_sort)
 
   defp read_tables(args, opts) do
     with {:ok, result} <- args |> Runtime.ets(opts) |> Page.without_count_note(),
@@ -48,18 +57,24 @@ defmodule Phantom.Dashboard.ETS do
         result={@tables}
       >
         <:meta :let={tables}>
-          <span :if={tables.rows != []}>{top(tables, "table", "tables")}, most memory first</span>
+          <span :if={tables.rows != []}>{top(tables, "table", "tables")}, {first(tables.sort)}</span>
         </:meta>
         <div :if={tables.rows != []} class="scroll">
           <table>
             <thead>
               <tr>
-                <th>Table</th>
-                <th :if={@selected == "all"}>Node</th>
-                <th>Owner</th>
-                <th>Type</th>
-                <th class="num">Size</th>
-                <th class="num">Memory</th>
+                <.sort_header by="name" sort={tables.sort} myself={@myself}>Table</.sort_header>
+                <.sort_header :if={@selected == "all"} by="node" sort={tables.sort} myself={@myself}>
+                  Node
+                </.sort_header>
+                <.sort_header by="owner" sort={tables.sort} myself={@myself}>Owner</.sort_header>
+                <.sort_header by="type" sort={tables.sort} myself={@myself}>Type</.sort_header>
+                <.sort_header by="size" sort={tables.sort} myself={@myself} class="num">
+                  Size
+                </.sort_header>
+                <.sort_header by="memory" sort={tables.sort} myself={@myself} class="num">
+                  Memory
+                </.sort_header>
               </tr>
             </thead>
             <tbody>
@@ -78,4 +93,11 @@ defmodule Phantom.Dashboard.ETS do
     </div>
     """
   end
+
+  defp first({"memory", :asc}), do: "least memory first"
+  defp first({"memory", :desc}), do: "most memory first"
+  defp first({"size", :asc}), do: "fewest rows first"
+  defp first({"size", :desc}), do: "most rows first"
+  defp first({text, :asc}), do: "#{text}s from A to Z"
+  defp first({text, :desc}), do: "#{text}s from Z to A"
 end

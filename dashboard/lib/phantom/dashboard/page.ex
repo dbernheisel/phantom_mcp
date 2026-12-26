@@ -63,6 +63,38 @@ defmodule Phantom.Dashboard.Page do
   end
 
   @doc """
+  Reads as `read/5` does, in the order of the page's `sort`, `{column, :asc | :desc}`, which
+  the runtime's function sorts by before it cuts. The result has it as `sort`, for the rows
+  to keep until they're read in another.
+  """
+  def read_sorted(socket, key, runtime_function, default) do
+    {by, direction} = sort = sort(socket.assigns, default)
+
+    read(
+      socket,
+      key,
+      fn args, opts ->
+        with {:ok, result} <- runtime_function.(args, opts),
+             do: {:ok, Map.put(result, :sort, sort)}
+      end,
+      %{"order_by" => by, "direction" => to_string(direction)}
+    )
+  end
+
+  @doc """
+  The page's `sort`, or its `default` while that's by node and only one is shown.
+
+      iex> Phantom.Dashboard.Page.sort(%{selected: "all", sort: {"node", :asc}}, {"memory", :desc})
+      {"node", :asc}
+
+      iex> Phantom.Dashboard.Page.sort(%{selected: "a@host", sort: {"node", :asc}}, {"memory", :desc})
+      {"memory", :desc}
+  """
+  def sort(%{selected: "all", sort: sort}, _default), do: sort
+  def sort(%{sort: {"node", _direction}}, default), do: default
+  def sort(%{sort: sort}, _default), do: sort
+
+  @doc """
   The number of the page of rows to read again: the one shown, which after a failed read
   is the one before it, or the first of another node's.
   """

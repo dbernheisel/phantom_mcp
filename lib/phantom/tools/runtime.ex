@@ -173,6 +173,11 @@ defmodule Phantom.Tools.Runtime do
   # How long a job runs before runtime_oban calls it stuck, in seconds.
   @stuck_after_s 600
 
+  # What each can be sorted by from code. Its tool ranks by the numbers only.
+  @ets_columns ~w[name node owner type size memory]
+  @port_columns ~w[name node type state local_address peer_address queue_size input output]
+  @error_columns ~w[why where node count last_at]
+
   ## Tools
 
   @doc "Memory by category, counts against their limits, allocators, I/O, run queues and uptime."
@@ -347,25 +352,32 @@ defmodule Phantom.Tools.Runtime do
   Reads what `runtime_ets` returns: ETS tables with their size and memory.
 
   Arguments: `"order_by"` (`"memory"` or `"size"`), `"name"`, `"limit"`,
-  `"window_ms"` and `"nodes"`.
+  `"window_ms"` and `"nodes"`. From code only, `"order_by"` can also be `"name"`,
+  `"node"`, `"owner"` or `"type"`, and `"direction"` `"desc"`, the default, or
+  `"asc"`. By `"owner"`, each row has the `owner_name` it's sorted by.
   """
   def ets(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
     {window, notes} = window(args, opts)
-    order_by = order_by(args["order_by"] || "memory", window)
 
-    collect_opts = %{
-      name: args["name"],
-      order_by: order_by,
-      limit: limit(args, opts),
-      window_ms: window,
-      max_collect: opts[:max_collect]
-    }
+    with {:ok, column} <- column(args["order_by"] || "memory", @ets_columns) do
+      order_by = order_by(column, window)
+      direction = direction(args["direction"])
 
-    args
-    |> on_nodes(opts, :ets, [collect_opts], window)
-    |> sort(order_by)
-    |> result(opts, notes)
+      collect_opts = %{
+        name: args["name"],
+        order_by: order_by,
+        direction: direction,
+        limit: limit(args, opts),
+        window_ms: window,
+        max_collect: opts[:max_collect]
+      }
+
+      args
+      |> on_nodes(opts, :ets, [collect_opts], window)
+      |> sort(order_by, direction)
+      |> result(opts, notes)
+    end
   end
 
   @doc "Ports and sockets with their owner, addresses, state, type and I/O counters."
@@ -376,23 +388,31 @@ defmodule Phantom.Tools.Runtime do
   Reads what `runtime_ports` returns: ports and sockets.
 
   Arguments: `"order_by"` (`"queue_size"`, `"input"` or `"output"`),
-  `"name"`, `"limit"` and `"nodes"`.
+  `"name"`, `"limit"` and `"nodes"`. From code only, `"order_by"` can also be
+  `"name"`, `"node"`, `"type"`, `"state"`, `"local_address"` or `"peer_address"`,
+  and `"direction"` `"desc"`, the default, or `"asc"`. Those without a value are
+  last in both.
   """
   def ports(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
-    order_by = field(args["order_by"] || "queue_size")
 
-    collect_opts = %{
-      name: args["name"],
-      order_by: order_by,
-      limit: limit(args, opts),
-      max_collect: opts[:max_collect]
-    }
+    with {:ok, column} <- column(args["order_by"] || "queue_size", @port_columns) do
+      order_by = field(column)
+      direction = direction(args["direction"])
 
-    args
-    |> on_nodes(opts, :ports, [collect_opts], 0)
-    |> sort(order_by)
-    |> result(opts, [])
+      collect_opts = %{
+        name: args["name"],
+        order_by: order_by,
+        direction: direction,
+        limit: limit(args, opts),
+        max_collect: opts[:max_collect]
+      }
+
+      args
+      |> on_nodes(opts, :ports, [collect_opts], 0)
+      |> sort(order_by, direction)
+      |> result(opts, [])
+    end
   end
 
   @doc "One port or socket, by its ID or registered name."
@@ -616,27 +636,34 @@ defmodule Phantom.Tools.Runtime do
   Reads what `runtime_errors` returns: errors logged, grouped by who failed and why.
 
   Arguments: `"window_ms"`, `"order_by"` (`"last_at"` or `"count"`),
-  `"limit"` and `"nodes"`. Without a `Phantom.Tools.Runtime.ErrorBuffer`, it
-  listens for `"window_ms"`, 1,000 by default.
+  `"limit"` and `"nodes"`. From code only, `"order_by"` can also be `"why"`,
+  `"where"` or `"node"`, and `"direction"` `"desc"`, the default, or `"asc"`.
+  Without a `Phantom.Tools.Runtime.ErrorBuffer`, it listens for `"window_ms"`,
+  1,000 by default.
   """
   def errors(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
     {window, notes} = if args["window_ms"], do: window(args, opts), else: {nil, []}
-    order_by = field(args["order_by"] || "last_at")
 
-    collect_opts = %{
-      buffer: Keyword.get(opts, :buffer, ErrorBuffer),
-      window_ms: window,
-      default_window_ms: min(@listen_ms, opts[:max_window_ms]),
-      max_events: opts[:max_events],
-      order_by: order_by,
-      limit: limit(args, opts)
-    }
+    with {:ok, column} <- column(args["order_by"] || "last_at", @error_columns) do
+      order_by = field(column)
+      direction = direction(args["direction"])
 
-    args
-    |> on_nodes(opts, :errors, [collect_opts], window || collect_opts.default_window_ms)
-    |> sort(order_by)
-    |> result(opts, notes)
+      collect_opts = %{
+        buffer: Keyword.get(opts, :buffer, ErrorBuffer),
+        window_ms: window,
+        default_window_ms: min(@listen_ms, opts[:max_window_ms]),
+        max_events: opts[:max_events],
+        order_by: order_by,
+        direction: direction,
+        limit: limit(args, opts)
+      }
+
+      args
+      |> on_nodes(opts, :errors, [collect_opts], window || collect_opts.default_window_ms)
+      |> sort(order_by, direction)
+      |> result(opts, notes)
+    end
   end
 
   @doc "A Phoenix application's endpoints, unreachable routes, LiveViews, channels or PubSub topics."
@@ -1346,12 +1373,19 @@ defmodule Phantom.Tools.Runtime do
 
   @fields Map.new(
             ~w[memory total_heap_size reductions message_queue_len size queue_size input output
-               initial_call registered_name application last_at count]a,
+               initial_call registered_name application last_at count name node owner type
+               state local_address peer_address why where]a,
             &{to_string(&1), &1}
           )
 
   # Argument values are checked against the schema's enum before they get here.
   defp field(name), do: Map.fetch!(@fields, name)
+
+  defp column(name, columns) do
+    if name in columns,
+      do: {:ok, name},
+      else: {:error, "Can't sort by #{inspect(name)}, only by #{Enum.join(columns, ", ")}."}
+  end
 
   defp order_by(name, 0), do: field(name)
   defp order_by(name, _window), do: Collect.delta_key(field(name))
@@ -1464,11 +1498,8 @@ defmodule Phantom.Tools.Runtime do
 
   defp format_error({kind, reason}), do: Exception.format_banner(kind, reason)
 
-  defp sort(result, field, direction \\ :desc)
-  defp sort(result, nil, _direction), do: result
-
-  defp sort(result, field, direction),
-    do: %{result | rows: Enum.sort_by(result.rows, &(Map.get(&1, field) || 0), direction)}
+  defp sort(result, field, direction \\ :desc),
+    do: %{result | rows: Collect.sort_rows(result.rows, field, direction)}
 
   # A row's lists, such as an exhausted pool's holders and waiters or a node's
   # applications or disks, can outgrow the byte cap, which would drop the row.

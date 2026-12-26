@@ -31,8 +31,19 @@ defmodule Phantom.Dashboard.Registry do
 
   @rows_per_page 100
 
+  # By name when there's one router.
+  @default_sort {"router", :asc}
+
   @impl true
-  def mount(socket), do: {:ok, assign(socket, kind: :tools, page: nil)}
+  def mount(socket) do
+    {:ok,
+     assign(socket,
+       kind: :tools,
+       page: nil,
+       sort: @default_sort,
+       not_here_sort: {"last_at", :desc}
+     )}
+  end
 
   @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
@@ -48,10 +59,34 @@ defmodule Phantom.Dashboard.Registry do
     {:noreply, assign(socket, page: {selected, if(to == "next", do: page + 1, else: page - 1)})}
   end
 
+  def handle_event("sort", %{"by" => by}, socket)
+      when by in ~w[name router added_by node calls last_at] do
+    sort = socket.assigns |> shown_sort() |> toggle_sort(by)
+    {:noreply, socket |> assign(sort: sort, page: nil) |> read()}
+  end
+
+  def handle_event("sort_not_here", %{"by" => by}, socket) when by in ~w[name calls last_at] do
+    sort = toggle_sort(socket.assigns.not_here_sort, by)
+    {:noreply, socket |> assign(not_here_sort: sort) |> read()}
+  end
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp read(socket), do: Page.read(socket, :registry, &RegistryReader.read/2)
+  defp read(%{assigns: assigns} = socket) do
+    sorts = %{
+      "sort" => Page.sort(assigns, @default_sort),
+      "not_here_sort" => assigns.not_here_sort
+    }
+
+    Page.read(socket, :registry, &RegistryReader.read/2, sorts)
+  end
+
+  # A page sorted by a column that it doesn't have now is in its default order.
+  defp shown_sort(%{registry: registry} = assigns) do
+    sort = Page.sort(assigns, @default_sort)
+    if registry.ok?, do: RegistryReader.sorted_by(sort, registry.result.routers), else: sort
+  end
 
   # Of the node picked, as another's rows start at the first page. A read can have
   # fewer rows than the one before.
@@ -94,7 +129,7 @@ defmodule Phantom.Dashboard.Registry do
               page={page(@page, @selected, registry.kinds[@kind].items)}
               myself={@myself}
             />
-            <.not_here id={@id} registry={registry} kind={@kind} />
+            <.not_here id={@id} registry={registry} kind={@kind} myself={@myself} />
         <% end %>
         <.histories id={@id} read={registry} />
       </.page>
@@ -162,6 +197,7 @@ defmodule Phantom.Dashboard.Registry do
         rows: Enum.slice(all, before, @rows_per_page),
         shared?: shared?,
         all_nodes?: registry.picked == "all",
+        routers?: length(registry.routers) > 1,
         recorded?: not recording_off?(registry.histories)
       )
 
@@ -171,19 +207,30 @@ defmodule Phantom.Dashboard.Registry do
       <table id={"#{@id}-items"}>
         <thead>
           <tr>
-            <th>{elem(@words, 0)}</th>
-            <th>Added by</th>
-            <th :if={@all_nodes?}>Nodes</th>
-            <th class="num">Calls</th>
-            <th class="num">Last called</th>
+            <.sort_header by="name" sort={@registry.sort} myself={@myself}>
+              {elem(@words, 0)}
+            </.sort_header>
+            <.sort_header :if={@routers?} by="router" sort={@registry.sort} myself={@myself}>
+              Router
+            </.sort_header>
+            <.sort_header by="added_by" sort={@registry.sort} myself={@myself}>
+              Added by
+            </.sort_header>
+            <.sort_header :if={@all_nodes?} by="node" sort={@registry.sort} myself={@myself}>
+              Nodes
+            </.sort_header>
+            <.sort_header by="calls" sort={@registry.sort} myself={@myself} class="num">
+              Calls
+            </.sort_header>
+            <.sort_header by="last_at" sort={@registry.sort} myself={@myself} class="num">
+              Last called
+            </.sort_header>
           </tr>
         </thead>
-        <tbody :for={[%{router: router} | _] = rows <- Enum.chunk_by(@rows, & &1.router)}>
-          <tr :if={length(@registry.routers) > 1} class="group">
-            <th colspan={if @all_nodes?, do: 5, else: 4} scope="rowgroup"><code>{router}</code></th>
-          </tr>
-          <tr :for={item <- rows}>
+        <tbody>
+          <tr :for={item <- @rows}>
             <td class="wrap"><code>{item.name}</code></td>
+            <td :if={@routers?} class="wrap"><code>{item.router}</code></td>
             <td>{if item.by_router?, do: "The router", else: "The running app"}</td>
             <.on :if={@all_nodes?} item={item} />
             <td class="num"><.value text={if @recorded?, do: format_number(item.calls)} /></td>
@@ -249,9 +296,22 @@ defmodule Phantom.Dashboard.Registry do
         <table id={"#{@id}-not-here"}>
           <thead>
             <tr>
-              <th>{elem(@words, 0)}</th>
-              <th class="num">Calls</th>
-              <th class="num">Last called</th>
+              <.sort_header
+                :for={
+                  {by, title, class} <- [
+                    {"name", elem(@words, 0), nil},
+                    {"calls", "Calls", "num"},
+                    {"last_at", "Last called", "num"}
+                  ]
+                }
+                by={by}
+                sort={@registry.not_here_sort}
+                myself={@myself}
+                event="sort_not_here"
+                class={class}
+              >
+                {title}
+              </.sort_header>
               <th></th>
             </tr>
           </thead>
@@ -268,11 +328,18 @@ defmodule Phantom.Dashboard.Registry do
         </table>
       </div>
       <p :if={length(@rows) < @total} class="fine">
-        The {length(@rows)} called last, of {format_number(@total)}.
+        The {shown_first(@registry.not_here_sort, length(@rows))}, of {format_number(@total)}.
       </p>
     <% end %>
     """
   end
+
+  defp shown_first({"name", :asc}, shown), do: "first #{shown} by name"
+  defp shown_first({"name", :desc}, shown), do: "last #{shown} by name"
+  defp shown_first({"calls", :asc}, shown), do: "#{shown} called least"
+  defp shown_first({"calls", :desc}, shown), do: "#{shown} called most"
+  defp shown_first({"last_at", :asc}, shown), do: "#{shown} called longest ago"
+  defp shown_first({"last_at", :desc}, shown), do: "#{shown} called last"
 
   defp why(%{name: nil}, _kind), do: "A client sent none"
   defp why(_call, :resources), do: "Removed, or a client has the URI wrong"

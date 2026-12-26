@@ -175,6 +175,7 @@ defmodule Phantom.Tools.Runtime.Collect do
 
     rows
     |> Enum.filter(&contains?(&1.name, opts.name))
+    |> put_owner_names(opts.order_by)
     |> finish(opts, notes)
   end
 
@@ -475,6 +476,32 @@ defmodule Phantom.Tools.Runtime.Collect do
         }
     end
   end
+
+  # Only this node can read them, and only a sort by owner needs every one.
+  defp put_owner_names(rows, :owner) do
+    names = rows |> Enum.map(& &1.owner) |> Enum.uniq() |> Map.new(&{&1, owner_name(&1)})
+    Enum.map(rows, &Map.put(&1, :owner_name, names[&1.owner]))
+  end
+
+  defp put_owner_names(rows, _order_by), do: rows
+
+  # As the Runtime Dashboard names a process: its registered name, or what it runs.
+  defp owner_name(pid) do
+    case Process.info(pid, [:registered_name, :initial_call, {:dictionary, :"$initial_call"}]) do
+      nil -> nil
+      [{:registered_name, []}, initial, {_dictionary, proc_lib}] -> runs(proc_lib, initial)
+      [{:registered_name, name} | _] -> registered_name(name)
+    end
+  end
+
+  defp runs({:supervisor, name, 1}, _initial_call) when is_atom(name),
+    do: name |> Atom.to_string() |> String.replace_prefix("Elixir.", "")
+
+  defp runs({module, function, _arity}, _initial_call) when function in [:init, :mount],
+    do: inspect(module)
+
+  defp runs({_, _, _} = mfa, _initial_call), do: format_mfa(mfa)
+  defp runs(_none, {:initial_call, mfa}), do: format_mfa(mfa)
 
   ## Ports
 
@@ -1117,13 +1144,58 @@ defmodule Phantom.Tools.Runtime.Collect do
   end
 
   defp finish(rows, opts, notes) do
-    sorted =
-      case opts.order_by do
-        nil -> rows
-        field -> Enum.sort_by(rows, &(Map.get(&1, field) || 0), opts[:direction] || :desc)
-      end
-
+    sorted = sort_rows(rows, opts.order_by, opts[:direction] || :desc)
     %{rows: Enum.take(sorted, opts.limit), total: length(rows), notes: notes}
+  end
+
+  @doc false
+  # On each node before the cut, and again once the nodes' rows are together. Rows
+  # without a value are last either way.
+  def sort_rows(rows, nil, _direction), do: rows
+
+  def sort_rows(rows, field, direction) do
+    {without, with_value} =
+      rows |> Enum.map(&{sort_value(&1, field), &1}) |> Enum.split_with(&(elem(&1, 0) == nil))
+
+    sorted = Enum.sort_by(with_value, &elem(&1, 0), direction)
+    Enum.map(sorted ++ without, &elem(&1, 1))
+  end
+
+  defp sort_value(row, :owner), do: row[:owner_name]
+  defp sort_value(row, :type), do: type(row)
+  defp sort_value(row, :state), do: state(row.state)
+  defp sort_value(row, :why), do: {row.why, row.who || ""}
+
+  defp sort_value(row, field) when field in [:local_address, :peer_address],
+    do: address_value(row[field])
+
+  defp sort_value(row, field), do: row[field]
+
+  # A port's type and state in the words the Runtime Dashboard has for them.
+  defp type(%{local_address: "/" <> _}), do: "unix"
+  defp type(%{type: :stream}), do: "tcp"
+  defp type(%{type: :dgram}), do: "udp"
+  defp type(%{type: type}), do: type && to_string(type)
+
+  defp state(states) when states in [nil, []], do: nil
+
+  defp state(states) do
+    cond do
+      :connected in states -> "connected"
+      :listen in states or :listening in states -> "listening"
+      :bound in states -> "bound"
+      true -> Enum.join(states, ", ")
+    end
+  end
+
+  # By the numbers of an IP address and its port, IPv4 first, and then paths.
+  defp address_value(nil), do: nil
+
+  defp address_value(address) do
+    with [_, ip, port] <- Regex.run(~r/^(.+):(\d+)$/, address),
+         {:ok, ip} <- :inet.parse_address(String.to_charlist(ip)),
+         do: {tuple_size(ip), ip, String.to_integer(port)},
+         else: (_path -> {:path, address, nil})
   end
 
   @doc false
@@ -1132,6 +1204,7 @@ defmodule Phantom.Tools.Runtime.Collect do
   def delta_key(:reductions), do: :reductions_delta
   def delta_key(:message_queue_len), do: :message_queue_len_delta
   def delta_key(:size), do: :size_delta
+  def delta_key(unmeasured), do: unmeasured
 
   defp contains?(_value, nil), do: true
   defp contains?(nil, _filter), do: false

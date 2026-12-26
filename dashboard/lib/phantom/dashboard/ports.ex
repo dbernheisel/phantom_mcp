@@ -24,8 +24,10 @@ defmodule Phantom.Dashboard.Ports do
   alias Phantom.Dashboard.PortReader
   alias Phantom.Tools.Runtime
 
+  @default_sort {"queue_size", :desc}
+
   @impl true
-  def mount(socket), do: {:ok, assign(socket, port: nil, base_path: nil)}
+  def mount(socket), do: {:ok, assign(socket, port: nil, base_path: nil, sort: @default_sort)}
 
   @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
@@ -37,10 +39,15 @@ defmodule Phantom.Dashboard.Ports do
   def handle_event("close_port", _params, socket),
     do: {:noreply, Page.update(%{port: nil}, socket, &read/1)}
 
+  def handle_event("sort", %{"by" => by}, socket)
+      when by in ~w[name node type state local_address peer_address queue_size],
+      do: {:noreply, socket |> assign(sort: toggle_sort(socket.assigns.sort, by)) |> read()}
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp read(%{assigns: %{port: nil}} = socket), do: Page.read(socket, :ports, &read_ports/2)
+  defp read(%{assigns: %{port: nil}} = socket),
+    do: Page.read_sorted(socket, :ports, &read_ports/2, @default_sort)
 
   defp read(%{assigns: %{port: port}} = socket),
     do: Page.read(socket, :detail, &PortReader.on_each_node/2, %{"port" => port})
@@ -97,13 +104,17 @@ defmodule Phantom.Dashboard.Ports do
         <table>
           <thead>
             <tr>
-              <th>Name</th>
-              <th :if={@selected == "all"}>Node</th>
-              <th>Type</th>
-              <th>State</th>
-              <th>Local</th>
-              <th>Peer</th>
-              <th class="num">Queue</th>
+              <.sort_header by="name" sort={ports.sort} myself={@myself}>Name</.sort_header>
+              <.sort_header :if={@selected == "all"} by="node" sort={ports.sort} myself={@myself}>
+                Node
+              </.sort_header>
+              <.sort_header by="type" sort={ports.sort} myself={@myself}>Type</.sort_header>
+              <.sort_header by="state" sort={ports.sort} myself={@myself}>State</.sort_header>
+              <.sort_header by="local_address" sort={ports.sort} myself={@myself}>Local</.sort_header>
+              <.sort_header by="peer_address" sort={ports.sort} myself={@myself}>Peer</.sort_header>
+              <.sort_header by="queue_size" sort={ports.sort} myself={@myself} class="num">
+                Queue
+              </.sort_header>
             </tr>
           </thead>
           <tbody>
@@ -143,7 +154,17 @@ defmodule Phantom.Dashboard.Ports do
   end
 
   defp summary(%{rows: rows, total: total} = ports) when length(rows) < total,
-    do: "#{top(ports, "", "")} ports and sockets, most bytes waiting first"
+    do: "#{top(ports, "", "")} ports and sockets, #{first(ports.sort)}"
 
   defp summary(ports), do: count(ports.total, "port or socket", "ports and sockets")
+
+  defp first({"queue_size", :asc}), do: "fewest bytes waiting first"
+  defp first({"queue_size", :desc}), do: "most bytes waiting first"
+  defp first({"local_address", direction}), do: "#{end_of(direction)} local address first"
+  defp first({"peer_address", direction}), do: "#{end_of(direction)} peer address first"
+  defp first({text, :asc}), do: "#{text}s from A to Z"
+  defp first({text, :desc}), do: "#{text}s from Z to A"
+
+  defp end_of(:asc), do: "lowest"
+  defp end_of(:desc), do: "highest"
 end

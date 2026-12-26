@@ -71,6 +71,10 @@
 - New: Processes sorts by messages waiting, memory, heap size and reductions in both
   directions, before it cuts the list to 100. The first pick of a column sorts it ascending,
   and the next one descending. It still opens with the most messages waiting first.
+- New: ETS, Ports, Registry and Errors sort by each of their columns in the same way, before
+  they cut their rows. Registry has a Router column in place of a group for each router, and
+  sorts over all of them, and **Called, but not here** on its own. Each page still opens in
+  the order it had, and its header marks it.
 - New: maps on Processes and Supervisors, drawn by Pele, which the dashboard
   serves itself and loads with the first map.
 - New: the Phoenix, DB pool, DB stats and Oban pages. A page whose library the

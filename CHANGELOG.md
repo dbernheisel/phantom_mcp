@@ -15,6 +15,10 @@
   follows it. The next request made Phantom forget it, and its response never came.
 - New: `Phantom.Tools.Runtime.processes/2` takes `"direction"`, and with `"asc"` ranks the
   smallest first. The `runtime_processes` tool doesn't have it.
+- New: `ets/2`, `ports/2` and `errors/2` of `Phantom.Tools.Runtime` take `"direction"` too,
+  and sort by names, nodes, owners, types, states, addresses and where an error was. An
+  `"order_by"` that they don't have is `{:error, message}`: it raised, or sorted by nothing.
+  The tools still rank by the same numbers.
 - New: `Phantom.Tools.Runtime.db_repos/2` reads which Ecto repos `db_stats/2` can
   ask on each node.
 - New: `runtime_oban`'s `queues` says how much of its limit each queue uses and
