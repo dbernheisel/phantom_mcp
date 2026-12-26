@@ -401,8 +401,9 @@ defmodule Phantom.Dashboard.Components do
 
   @doc """
   Sorts rows by what `value` has of each, such as its bytes and not their text. Rows
-  without a value are last either way, and without a sort they stay as they are. It's for a
-  page that has every row: one that cuts them has its reader sort first.
+  without a value, or with an empty one, are last either way, and without a sort they stay
+  as they are. It's for a page that has every row: one that cuts them has its reader sort
+  first.
 
       iex> rows = [%{bytes: 1_258_291}, %{bytes: nil}, %{bytes: 921_600}]
       iex> Phantom.Dashboard.Components.sort_rows(rows, {"size", :asc}, & &1.bytes)
@@ -411,7 +412,7 @@ defmodule Phantom.Dashboard.Components do
   def sort_rows(rows, nil, _value), do: rows
 
   def sort_rows(rows, {_by, direction}, value) do
-    {without, with_value} = Enum.split_with(rows, &is_nil(value.(&1)))
+    {without, with_value} = Enum.split_with(rows, &(value.(&1) in [nil, "", []]))
     Enum.sort_by(with_value, &comparable(value.(&1)), direction) ++ without
   end
 

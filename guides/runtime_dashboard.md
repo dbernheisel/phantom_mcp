@@ -143,7 +143,7 @@ takes no other sort until then.
 
 Pick a column's header to sort by it, from the smallest, the earliest or A. Pick it again for
 the other way. An arrow marks the column and its direction, also when the page opens. Each
-table of a page has its own sort, and a table of one row has none:
+table of a page has its own sort:
 
 | Page | Opens with | Sorts by |
 | --- | --- | --- |
@@ -192,6 +192,10 @@ sorted by **Router** when there is only one.
   before 1.2 MB. On Metrics, sizes come before durations, and both before other units.
 - On **Oban**, **Limit used** sorts by the share, and **Available, 10 min** by the most there
   were in one of those minutes.
+- A table of one row has nothing to pick on Overview, System, OS, Supervisors, Call latency,
+  Metrics, Trace, Phoenix, DB stats and Oban. On the other pages its headers can still be picked.
+- With all nodes picked, Metrics, Trace, Phoenix, DB stats and Oban show the first 100 of all
+  nodes together, and not of each. Call latency has its own tables for each node.
 - **DB pool** has no table to sort, and neither has **Worth a look**, which has the worst first.
 
 Metrics, Call latency, Trace, Phoenix, DB stats and Oban read up to 5,000 rows and show the

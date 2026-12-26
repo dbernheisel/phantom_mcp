@@ -140,6 +140,20 @@ defmodule Phantom.Dashboard.PageSortTest do
       ])
     end
 
+    test "says when it didn't read every row", %{nodes: [node, _other]} do
+      channels = for n <- 1..5_001, do: %{module: "C#{n}", count: n, topics: n, memory: 1}
+
+      Stub.answer(node, PhoenixCollect, :channels, channels, """
+      def endpoints(_opts), do: %{rows: [], total: 0, notes: []}
+      def live_views(_opts), do: %{rows: [], total: 0, notes: []}
+      """)
+
+      view = open("phoenix", node)
+      note = "Only the first 5,000 of 5,001 rows were read. A sort leaves out the rest."
+      assert has_element?(view, ".notes li", note)
+      assert has_element?(view, "header .meta", "100 of 5,001 channels and LiveViews")
+    end
+
     test "keeps the sort on Refresh and on another node", %{nodes: [node, other]} do
       seeds = seed_phoenix(node)
       [only | _] = seed_phoenix(other, 1..1)
@@ -339,6 +353,15 @@ defmodule Phantom.Dashboard.PageSortTest do
       end
     end
 
+    test "has empty text last either way" do
+      start_repo(~w[name reason], [["a", ""], ["b", "x"], ["c", nil], ["d", "y"]])
+      view = open_stats("locks")
+      sort(view, "Reason")
+      assert names(view) == ~w[b d a c]
+      sort(view, "Reason")
+      assert names(view) == ~w[d b a c]
+    end
+
     test "sorts versions by their numbers and dates by time" do
       rows = [
         ["hstore", "1.10", "2026-02-01 00:00"],
@@ -470,6 +493,23 @@ defmodule Phantom.Dashboard.PageSortTest do
       sort(view, "Version")
       sort(view, "Version")
       assert hd(cells(view, "tbody td:first-child")) == "app600"
+    end
+
+    test "has empty cells last either way", %{nodes: [node, _other]} do
+      seed_system(node, [
+        {"a", "", "", true},
+        {"b", "1.0", "Text", true},
+        {"c", "2.0", "Web", true}
+      ])
+
+      view = open("system", node)
+
+      for title <- ["Version", "Description"] do
+        sort(view, title)
+        assert cells(view, "tbody td:first-child") == ~w[b c a]
+        sort(view, title)
+        assert cells(view, "tbody td:first-child") == ~w[c b a]
+      end
     end
 
     test "keeps the sort on Refresh and on other nodes", %{nodes: [node, other]} do
@@ -710,6 +750,22 @@ defmodule Phantom.Dashboard.PageSortTest do
         sort(view, title)
         assert {title, names(view, "window")} == {title, Enum.reverse(ascending) ++ without}
       end
+    end
+
+    test "has those without tags last either way", %{nodes: [node, _other]} do
+      tags = %{"a" => %{}, "b" => %{"m" => "x"}, "c" => %{}, "d" => %{"m" => "a"}}
+
+      rows =
+        for {name, tags} <- tags do
+          %{rank: 0, source: "window", name: name, tags: tags, unit: "unit", count: 1, sum: 1}
+        end
+
+      Stub.answer(node, MetricsCollect, :metrics, rows)
+      view = open_metrics(node)
+      sort(view, "Tags")
+      assert names(view, "window") == ~w[d b a c]
+      sort(view, "Tags")
+      assert names(view, "window") == ~w[b d a c]
     end
 
     test "sorts the history on its own, and keeps both sorts", %{nodes: [node, other]} do
