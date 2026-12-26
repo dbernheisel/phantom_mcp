@@ -206,6 +206,10 @@ defmodule Phantom.Dashboard.Components do
     """
   end
 
+  # A page that reads more than once says how long it waited for the node.
+  defp missing_node(%{error: "timeout", took_ms: waited_ms} = error, _took_ms),
+    do: missing_node(Map.delete(error, :took_ms), waited_ms)
+
   defp missing_node(%{node: node, error: "timeout"}, took_ms),
     do: "#{node} timed out after #{format_duration(took_ms)}."
 

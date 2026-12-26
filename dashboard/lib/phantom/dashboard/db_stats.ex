@@ -10,13 +10,15 @@ defmodule Phantom.Dashboard.DBStats do
 
       <.live_component module={Phantom.Dashboard.DBStats} id="db-stats" />
 
+  It asks one Ecto repo at a time, and offers each one that runs on the node.
   It leaves out the SQL of statements, which can hold any value, until you
-  allow it. When several Ecto repos run, name the one to ask:
+  allow it. To offer only some repos, name one or a list of them. The page opens
+  on the first that runs:
 
       <.live_component
         module={Phantom.Dashboard.DBStats}
         id="db-stats"
-        runtime_opts={[repo: MyApp.Repo, sql_text: true]}
+        runtime_opts={[repo: [MyApp.Repo, MyApp.AnalyticsRepo], sql_text: true]}
       />
 
   `runtime_opts` takes the other options of `Phantom.Tools.Runtime` too.
@@ -70,7 +72,7 @@ defmodule Phantom.Dashboard.DBStats do
     queries = queries()
     names = queries |> Map.keys() |> Enum.sort()
     query = Enum.find(@opens_on, hd(names ++ @opens_on), &(&1 in names))
-    {:ok, assign(socket, queries: queries, names: names, query: query)}
+    {:ok, assign(socket, queries: queries, names: names, query: query, repo: nil, repos: [])}
   end
 
   @impl true
@@ -79,15 +81,59 @@ defmodule Phantom.Dashboard.DBStats do
   @impl true
   def handle_event("select_query", %{"query" => query}, socket)
       when is_map_key(socket.assigns.queries, query),
-      do: {:noreply, socket |> assign(query: query) |> read_stats(keep: false)}
+      do: {:noreply, socket |> assign(query: query) |> read_other_stats()}
+
+  def handle_event("select_repo", %{"repo" => repo}, socket),
+    do: {:noreply, socket |> assign(repo: repo) |> read_other_stats()}
 
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp read(socket), do: read_stats(socket, [])
+  defp read(socket), do: socket |> assign(repos: []) |> read_stats([])
 
-  defp read_stats(socket, keep),
-    do: Page.read(socket, :stats, &read_highlighted/2, %{"show" => socket.assigns.query}, keep)
+  # The repos stay to pick from while it reads, since they're the same node's.
+  defp read_other_stats(socket) do
+    {repos, _repo} = offered_repos(socket.assigns)
+    socket |> assign(repos: repos) |> read_stats(keep: false)
+  end
+
+  defp read_stats(%{assigns: %{query: query, repo: repo}} = socket, keep),
+    do: Page.read(socket, :stats, &read_repo/2, %{"show" => query, "repo" => repo}, keep)
+
+  # Asks only the nodes that said which repos they run, so that one that doesn't
+  # answer is waited for once.
+  defp read_repo(%{"repo" => picked} = args, opts) do
+    {took, running} = :timer.tc(fn -> read_running(args, opts) end, :millisecond)
+
+    with {:ok, running} <- running do
+      repos = in_order(Enum.flat_map(running.rows, & &1.repos), opts[:repo])
+      repo = if picked in repos, do: picked, else: List.first(repos)
+      args = %{args | "repo" => repo, "nodes" => Enum.map(running.rows, & &1.node)}
+
+      with {:ok, result} <- read_answered(args, opts, running) do
+        errors = Enum.map(running.errors, &Map.put(&1, :took_ms, took)) ++ result.errors
+        {:ok, Map.merge(result, %{errors: errors, repos: repos, repo: repo})}
+      end
+    end
+  end
+
+  # Without the caps that the host sets for the rows of a statistic.
+  defp read_running(args, opts),
+    do: args |> Map.take(["nodes"]) |> Runtime.db_repos(Keyword.take(opts, [:repo, :timeout]))
+
+  # The runtime takes no nodes as this one.
+  defp read_answered(%{"nodes" => []}, _opts, running), do: {:ok, %{running | errors: []}}
+  defp read_answered(args, opts, _running), do: read_highlighted(args, opts)
+
+  # Each repo once, as nodes can run the same ones: in the host's order, or by name.
+  defp in_order(repos, nil), do: repos |> Enum.uniq() |> Enum.sort()
+
+  defp in_order(repos, allowed),
+    do: for(repo <- List.wrap(allowed), name = inspect(repo), name in repos, do: name)
+
+  # The repos to pick from, and the one picked.
+  defp offered_repos(%{stats: %{ok?: true, result: result}}), do: {result.repos, result.repo}
+  defp offered_repos(%{repos: repos, repo: repo}), do: {repos, repo}
 
   # Only in an application that has Lumis. While it reads and not when it
   # renders, since the first SQL that a node highlights waits for Lumis to
@@ -135,6 +181,9 @@ defmodule Phantom.Dashboard.DBStats do
 
   @impl true
   def render(assigns) do
+    {offered, asked} = offered_repos(assigns)
+    assigns = assign(assigns, offered: offered, asked: asked)
+
     ~H"""
     <div>
       <.page
@@ -148,9 +197,18 @@ defmodule Phantom.Dashboard.DBStats do
         result={@stats}
       >
         <:meta :let={stats}>
+          <span :if={stats.repo}>{stats.repo}</span>
           <span :if={sources(stats.rows) != ""}>{sources(stats.rows)}</span>
         </:meta>
         <:controls>
+          <form :if={@offered != []} id={"#{@id}-repo"} phx-change="select_repo" phx-target={@myself}>
+            <label>
+              Repo
+              <select name="repo">
+                <option :for={repo <- @offered} value={repo} selected={repo == @asked}>{repo}</option>
+              </select>
+            </label>
+          </form>
           <form :if={@names != []} id={"#{@id}-query"} phx-change="select_query" phx-target={@myself}>
             <label>
               Query
@@ -161,6 +219,13 @@ defmodule Phantom.Dashboard.DBStats do
           </form>
         </:controls>
         <p :if={stats.rows == [] and @names == []}>{how_to_add()}</p>
+        <p :if={@names != [] and stats.repo == nil and stats.notes != []}>
+          Check that the application runs there, and that its supervision tree starts the repo
+          under its module's name.
+          <span :if={@runtime_opts[:repo]}>
+            The host offers only the repos in <code>:repo</code>, so check those names too.
+          </span>
+        </p>
         <p :if={stats.rows == [] and stats.errors == [] and stats.notes == []}>
           {@query} has no rows.
         </p>

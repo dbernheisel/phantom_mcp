@@ -104,7 +104,7 @@ shows.
 | Trace | The calls to a module's functions, who sends messages to a process, or what a process starts, links to and how it exits, when you ask |
 | Phoenix | Channels and LiveViews with how many processes run each, and the endpoints. A LiveView links to its processes |
 | DB pool | Each database connection pool: its size, the connections checked out, and who waits for one |
-| DB stats | One of the statistics your database keeps at a time, such as cache hits, index use, table sizes or locks |
+| DB stats | One of the statistics the database of an Ecto repo keeps at a time, such as cache hits, index use, table sizes or locks |
 | Oban | Each queue with its available, executing and retryable jobs, how much of its limit it uses, and its oldest job's wait, never a job's args. With Oban Met, also its last ten minutes |
 
 A page reads when it opens, when you pick a node and when you pick **Refresh**.
@@ -536,14 +536,25 @@ such as `call :charge`.
 
 ## Database and Oban
 
-Each time DB stats reads, it takes one connection of your repo's pool for a
-short while. When several repos run, name the one to ask in `:repo`. Oban reads
-the instance named `Oban`, or the one in `:oban`:
+DB stats asks one Ecto repo at a time, and its header says which. **Repo** lists
+those that run on the node picked, and the page opens on the first by name. To
+offer only some, name one or a list in `:repo`. The page then opens on the first
+of those that runs, and can't ask another. Oban reads the instance named `Oban`,
+or the one in `:oban`:
 
 ```elixir
 runtime_dashboard "/runtime",
-  runtime_opts: [repo: MyApp.Repo, oban: MyApp.Oban]
+  runtime_opts: [repo: [MyApp.Repo, MyApp.AnalyticsRepo], oban: MyApp.Oban]
 ```
+
+Each time DB stats reads, it takes one connection of that repo's pool for a
+short while, and none of another's. The statistic stays when you pick another
+repo or node. When the repo's database doesn't have it, the page says so and
+names those it has.
+
+With all nodes picked, **Repo** lists the repos of every node, and the page says
+which nodes don't run the one picked. A repo started under another name than its
+module's isn't listed.
 
 DB stats leaves out the SQL of statements, which can hold any value your
 application puts in a query, such as an email address or a token. If everyone

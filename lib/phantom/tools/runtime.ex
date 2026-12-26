@@ -521,7 +521,7 @@ defmodule Phantom.Tools.Runtime do
       show: show,
       name: args["name"],
       repo: args["repo"],
-      repos: opts[:repo] && List.wrap(opts[:repo]),
+      repos: repos(opts),
       sql_text: opts[:sql_text] == true,
       limit: limit(args, opts),
       timeout: opts[:timeout]
@@ -531,6 +531,24 @@ defmodule Phantom.Tools.Runtime do
     |> on_nodes(opts, {DbStatsCollect, :stats}, [collect_opts], 0)
     |> result(opts, [])
   end
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads which Ecto repos `db_stats/2` can ask: a row for each node, with the
+  names of its `:repos`. They're those in the `:repo` option that run there, in
+  its order, or without it every one that runs, by name. It asks no database.
+
+  Arguments: `"nodes"`.
+  """
+  def db_repos(args \\ %{}, opts \\ []) do
+    opts = merge(opts, args)
+
+    args
+    |> on_nodes(opts, {DbStatsCollect, :repos}, [repos(opts)], 0)
+    |> result(opts, [])
+  end
+
+  defp repos(opts), do: opts[:repo] && List.wrap(opts[:repo])
 
   @doc "A short trace on this node: who sends to a process, calls per function, or a process's exits."
   def runtime_trace(args, session, opts \\ []), do: args |> trace(opts) |> reply(session)

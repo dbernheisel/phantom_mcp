@@ -72,9 +72,10 @@
   serves itself and loads with the first map.
 - New: the Phoenix, DB pool, DB stats and Oban pages. A page whose library the
   application doesn't have is dimmed in the sidebar and says what to add. DB
-  stats leaves out the SQL of statements unless `:runtime_opts` has
-  `sql_text: true`, and highlights it in an application that has
-  [Lumis](https://lumis.sh). Oban shows each queue's throughput, failures, and
+  stats has a picker of the Ecto repos that run on the node, or of only those in
+  the `:repo` of `:runtime_opts`, and says which one it asked. It leaves out the
+  SQL of statements unless `:runtime_opts` has `sql_text: true`, and highlights
+  it in an application that has [Lumis](https://lumis.sh). Oban shows each queue's throughput, failures, and
   run and wait times in an application that has
   [Oban Met](https://hexdocs.pm/oban_met).
 - New: the Call latency, Metrics and Trace pages. Metrics is dimmed
