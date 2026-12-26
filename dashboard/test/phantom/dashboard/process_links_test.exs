@@ -215,10 +215,14 @@ defmodule Phantom.Dashboard.ProcessLinksTest do
       pid = agent()
       far = :erpc.call(other, :erlang, :whereis, [:user])
       in_process(pid, fn -> Process.monitor(far) end)
+      in_process(pid, fn -> Process.monitor({:kernel_sup, other}) end)
       view = open_process(pid)
 
       assert links(view, @around, "Monitors") == []
-      assert view |> cell(@around, "Monitors") |> text() =~ ~r/^#PID<0\.\d+\.0> on #{other}$/
+
+      assert view |> cell(@around, "Monitors") |> text() =~
+               ~r/^#PID<0\.\d+\.0> on #{other}, :kernel_sup on #{other}$/
+
       refute Enum.any?(drawn_links(view), &(&1 =~ URI.encode_www_form(to_string(other))))
       assert source(view) =~ "1 process that couldn#39;t be read"
     end
@@ -239,6 +243,33 @@ defmodule Phantom.Dashboard.ProcessLinksTest do
       assert_patch(view, path)
       render_async(view, @timeout)
       assert has_element?(view, "#ports h1", inspect(port))
+    end
+
+    test "links a port that it monitors by name to the port's page" do
+      pid = agent()
+      cat = {:spawn_executable, System.find_executable("cat")}
+
+      in_process(pid, fn ->
+        cat |> Port.open([:binary]) |> Process.register(:dashboard_named_port)
+        :erlang.monitor(:port, :dashboard_named_port)
+      end)
+
+      port = inspect(Process.whereis(:dashboard_named_port))
+      view = open_process(pid)
+      path = "/runtime/ports?#{URI.encode_query(node: node(), port: port)}"
+      assert links(view, @around, "Monitors") == [{path, port}]
+      assert path in drawn_links(view)
+    end
+
+    test "has one that it monitors by its pid and by its name once" do
+      [pid, other] = [agent(), agent(:dashboard_twice)]
+      in_process(pid, fn -> Process.monitor(other) end)
+      in_process(pid, fn -> Process.monitor(:dashboard_twice) end)
+      view = open_process(pid)
+
+      path = path(":dashboard_twice")
+      assert links(view, @around, "Monitors") == [{path, ":dashboard_twice"}]
+      assert path in drawn_links(view)
     end
 
     test "lists each of several that the diagram draws as one box" do
@@ -308,6 +339,28 @@ defmodule Phantom.Dashboard.ProcessLinksTest do
       assert_patch(view, "/runtime/processes?#{URI.encode_query(node: other)}")
       render_async(view, @timeout)
       assert has_element?(view, "th[aria-sort=descending]", "Memory")
+    end
+
+    test "to a port keeps the order picked for when the reader comes back" do
+      agent = agent()
+      cat = {:spawn_executable, System.find_executable("cat")}
+      in_process(agent, fn -> Port.open(cat, [:binary]) end)
+      view = open("/runtime/processes")
+      view |> element("th button", "Memory") |> render_click()
+      render_async(view, @timeout)
+      render_patch(view, path(agent))
+      render_async(view, @timeout)
+
+      [port] =
+        for {"/runtime/ports" <> _ = path, _} <- links(view, @around, "Linked to"), do: path
+
+      follow(view, @around, port)
+      render_patch(view, path(agent))
+      render_async(view, @timeout)
+      view |> element("header button", "All processes") |> render_click()
+      render_async(view, @timeout)
+      assert has_element?(view, "th[aria-sort=descending]", "Memory")
+      assert has_element?(view, "header .meta", "most memory first")
     end
 
     test "works by keyboard and says where it goes" do

@@ -45,16 +45,23 @@ defmodule Phantom.Dashboard.Processes do
        view: "table",
        order_by: hd(@order_names),
        map_script: nil,
-       base_path: nil
+       base_path: nil,
+       kept_order: nil
      )}
   end
 
   @impl true
+  # The dashboard keeps the order for when the reader comes back from another page.
+  def update(%{kept_order: "" <> order_by} = assigns, socket),
+    do: {:ok, assigns |> Map.put(:order_by, order_by) |> Page.update(socket, &read/1)}
+
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
   @impl true
-  def handle_event("sort", %{"by" => order_by}, socket) when order_by in @order_names,
-    do: {:noreply, socket |> assign(order_by: order_by) |> read()}
+  def handle_event("sort", %{"by" => order_by}, socket) when order_by in @order_names do
+    if socket.assigns.kept_order, do: send(self(), {:runtime_process_order, order_by})
+    {:noreply, socket |> assign(order_by: order_by) |> read()}
+  end
 
   def handle_event("show", %{"view" => view}, socket) when view in ~w[table map],
     do: {:noreply, socket |> assign(view: view) |> read()}

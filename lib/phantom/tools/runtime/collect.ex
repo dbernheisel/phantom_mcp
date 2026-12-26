@@ -139,7 +139,7 @@ defmodule Phantom.Tools.Runtime.Collect do
           ancestors: Enum.map(ancestors, &inspect/1),
           supervisor: ancestors |> List.first() |> then(&(&1 && inspect(&1))),
           links: Enum.map(info.links, &inspect/1),
-          monitors: Enum.map(info.monitors, fn {_kind, target} -> inspect(target) end),
+          monitors: Enum.map(info.monitors, &monitored/1),
           monitored_by: Enum.map(info.monitored_by, &inspect/1),
           memory: info.memory,
           heap_size: info.heap_size,
@@ -156,6 +156,17 @@ defmodule Phantom.Tools.Runtime.Collect do
         }
     end
   end
+
+  # A port monitored by its name, which is always on this node, by its ID: a name alone
+  # reads as a process's.
+  defp monitored({:port, {name, _node} = target}) do
+    case Process.whereis(name) do
+      port when is_port(port) -> inspect(port)
+      _closed_since -> inspect(target)
+    end
+  end
+
+  defp monitored({_kind, target}), do: inspect(target)
 
   def ets(opts) do
     low_priority()

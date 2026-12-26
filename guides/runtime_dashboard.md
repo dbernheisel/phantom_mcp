@@ -451,7 +451,7 @@ too. A box for several isn't: the list has each of them. A linked port opens on
 - One that has exited since the page was read says that it isn't running.
 
 Your browser's Back returns to the process you came from. **All processes** keeps the node
-and the order you picked, until you leave Processes for another page.
+and the order you picked.
 
 On the Phoenix page, pick a LiveView to list only the processes that run it, on
 that row's node. You can sort them, draw their map and pick another node, and

@@ -646,6 +646,25 @@ defmodule Phantom.Tools.RuntimeTest do
       assert row.suspending == [%{process: inspect(suspended), active: 1, outstanding: 0}]
     end
 
+    test "shows a port that it monitors by name by its ID, unlike a process",
+         %{session: session, test: test} do
+      port = Port.open({:spawn_executable, System.find_executable("cat")}, [:binary])
+      Process.register(port, :"#{test} port")
+      Process.register(self(), :"#{test} process")
+
+      pid =
+        labeled(:monitoring, test, fn ->
+          :erlang.monitor(:port, :"#{test} port")
+          Process.monitor(:"#{test} process")
+        end)
+
+      assert %{rows: [%{monitors: monitors}]} =
+               session |> call_tool(:runtime_process, %{process: inspect(pid)}) |> structured()
+
+      assert Enum.sort(monitors) ==
+               Enum.sort([inspect(port), inspect({:"#{test} process", node()})])
+    end
+
     test "keeps the atoms and modules of a label and masks the rest",
          %{session: session, test: test} do
       labels = [

@@ -169,8 +169,16 @@ defmodule Phantom.Dashboard.ProcessReader do
     for row <- rows,
         relation <- relations,
         ref <- row |> refs(relation) |> Enum.take(@max_read),
-        relation == :supervisor or pid?(ref),
-        do: {row.node, ref}
+        relation == :supervisor or pid?(ref) or String.starts_with?(ref, "{"),
+        do: target(ref, row.node)
+  end
+
+  # Where to read what `node` writes as `ref`: a process monitored by its name has its node.
+  defp target(ref, node) do
+    case Regex.run(~r/^\{(.+), :"?([^ "]+@[^ "]+)"?\}$/, ref, capture: :all_but_first) do
+      [name, other] -> {other, name}
+      nil -> {node, ref}
+    end
   end
 
   # Puts in each row, as `around`, the groups of processes related to it: how,
@@ -195,8 +203,11 @@ defmodule Phantom.Dashboard.ProcessReader do
 
     members =
       first
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-      |> Enum.flat_map(fn {ref, relations} -> related(ref, relations, row, supervisor, found) end)
+      |> Enum.group_by(fn {ref, _relation} -> known_as(target(ref, row.node), found) end)
+      |> Enum.flat_map(fn {_known_as, [{ref, _relation} | _] = refs} ->
+        relations = refs |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+        related(ref, relations, row, supervisor, found)
+      end)
 
     unread =
       for relation <- relations,
@@ -255,9 +266,17 @@ defmodule Phantom.Dashboard.ProcessReader do
 
   defp supervisor?(row), do: String.starts_with?(row.initial_call || "", ":supervisor.")
 
+  # The same for a process's pid and its name.
+  defp known_as(target, found) do
+    case found[target] do
+      {:ok, process} -> {process.node, local_pid(process.pid)}
+      _not_a_process_or_unread -> target
+    end
+  end
+
   # One of those around `row`, unless it has exited since.
   defp related(ref, relations, row, supervisor, found) do
-    case found[{row.node, ref}] do
+    case found[target(ref, row.node)] do
       {:ok, %{pid: pid}} when supervisor != nil and pid == supervisor.pid ->
         []
 
@@ -277,7 +296,7 @@ defmodule Phantom.Dashboard.ProcessReader do
   # What `ref` names, as the node of `row` writes it: the `kind` and `name` that a map
   # groups it by, its `id` when that's all that tells it from others, and where it opens.
   defp member(ref, %{node: node} = row, found) do
-    case found[{node, ref}] do
+    case found[target(ref, node)] do
       {:ok, process} -> process(process, row)
       _not_a_pid_or_unread -> unread(ref, node, found[{:node_of, node, ref}])
     end
@@ -312,17 +331,13 @@ defmodule Phantom.Dashboard.ProcessReader do
   defp unread("#Port<" <> _ = port, node, _node_of),
     do: %{kind: :port, name: "port", id: port, label: port, open: {:port, port}, node: node}
 
-  # Monitored by its name. What isn't a process has none, such as a socket's reference.
+  # A name, or what isn't a process, such as a socket's reference. It isn't known to open: on
+  # a node with an earlier phantom_mcp, a name can be a port's.
   defp unread(ref, node, _node_of) do
-    case Regex.run(~r/^\{(.+), :"?([^ "]+@[^ "]+)"?\}$/, ref, capture: :all_but_first) do
-      [name, ^node] -> named(name, {:process, name}, node)
-      [name, other] -> named("#{name} on #{other}", {:process, name}, other)
-      nil -> named(ref, nil, node)
-    end
+    {on, name} = target(ref, node)
+    label = if on == node, do: name, else: "#{name} on #{on}"
+    %{kind: :named, name: label, id: nil, label: label, open: nil, node: on}
   end
-
-  defp named(label, open, node),
-    do: %{kind: :named, name: label, id: nil, label: label, open: open, node: node}
 
   defp relation(:links, true), do: :supervises
   defp relation(:links, false), do: :linked

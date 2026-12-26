@@ -4,6 +4,8 @@
   answered that it isn't loaded when a part of its name wasn't an atom.
 - Fix: `runtime_phoenix` shows `server: true` for an endpoint that `mix phx.server`
   serves. It read only the endpoint's own `:server` setting.
+- Fix: `runtime_process` shows a port that a process monitors by its name as the port's
+  ID. It showed the name, which reads as a process's.
 - Fix: `[:phantom, :dispatch, :stop]` telemetry is emitted when a request is
   answered, so its `duration` covers the tool or prompt. It was emitted before the
   handler had run. A request that raises emits only
