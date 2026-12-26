@@ -26,7 +26,6 @@ defmodule Phantom.Dashboard.PageTest do
           Phantom.Dashboard.ETS,
           Phantom.Dashboard.Ports,
           Phantom.Dashboard.Errors,
-          Phantom.Dashboard.Telemetry,
           Phantom.Dashboard.CallLatency,
           Phantom.Dashboard.Metrics,
           Phantom.Dashboard.Trace,

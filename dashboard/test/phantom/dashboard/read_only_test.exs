@@ -27,7 +27,6 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
     Dashboard.ETS,
     Dashboard.Ports,
     Dashboard.Errors,
-    Dashboard.Telemetry,
     Dashboard.CallLatency,
     Dashboard.Metrics,
     Dashboard.Trace,
@@ -57,7 +56,7 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
 
   test "no page's markup sends any other event" do
     paths =
-      ~w[worth-a-look calls clients registry tasks a2a auth-failures session-trace overview system os processes supervisors ets ports errors telemetry
+      ~w[worth-a-look calls clients registry tasks a2a auth-failures session-trace overview system os processes supervisors ets ports errors
          call-latency metrics trace phoenix db-pool db-stats oban] ++
         ["processes?process=Phantom.Dashboard.Supervisor", "session-trace?session=18ec759d"]
 

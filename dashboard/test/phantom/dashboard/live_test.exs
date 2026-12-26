@@ -59,7 +59,6 @@ defmodule Phantom.Dashboard.LiveTest do
           ets: "ETS",
           ports: "Ports",
           errors: "Errors",
-          telemetry: "Telemetry",
           "call-latency": "Call latency",
           metrics: "Metrics",
           trace: "Trace",
@@ -76,7 +75,7 @@ defmodule Phantom.Dashboard.LiveTest do
 
   test "only the pages with a map say where the script is that draws one" do
     for path <-
-          ~w[worth-a-look calls clients registry tasks a2a auth-failures session-trace overview system os ets ports errors telemetry call-latency
+          ~w[worth-a-look calls clients registry tasks a2a auth-failures session-trace overview system os ets ports errors call-latency
              metrics trace phoenix db-pool db-stats oban] do
       refute has_element?(open("/runtime/#{path}"), "[data-script]")
     end
@@ -103,14 +102,17 @@ defmodule Phantom.Dashboard.LiveTest do
     assert_error_sent 404, fn -> get(build_conn(), "/runtime/nope") end
   end
 
-  test "has no Sessions page, in the menu or at its old address" do
+  test "has no Sessions or Telemetry page, in the menu or at its old address" do
     view = open("/runtime/clients")
     assert has_element?(view, "nav a", "Clients")
-    refute has_element?(view, "nav a[href*='/sessions']")
-    refute has_element?(view, "nav option[value=sessions]")
 
-    for path <- ["/runtime/sessions", "/runtime/sessions?node=all"] do
-      assert_error_sent 404, fn -> get(build_conn(), path) end
+    for page <- ~w[sessions telemetry] do
+      refute has_element?(view, "nav a[href*='/#{page}']")
+      refute has_element?(view, "nav option[value=#{page}]")
+
+      for path <- ["/runtime/#{page}", "/runtime/#{page}?node=all"] do
+        assert_error_sent 404, fn -> get(build_conn(), path) end
+      end
     end
   end
 
