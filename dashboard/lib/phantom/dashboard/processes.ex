@@ -128,9 +128,7 @@ defmodule Phantom.Dashboard.Processes do
         <.all_processes :if={@live_view} target={@picker_target} />
         <.view_picker :if={@map_script} view={@view} myself={@myself} />
       </:controls>
-      <p :if={@live_view != nil and result.rows == [] and result.errors == []}>
-        No process is running this LiveView.
-      </p>
+      <.not_running :if={not_running?(@live_view, result)} />
       <div :if={result.rows != []} class="scroll">
         <table>
           <thead>
@@ -184,6 +182,16 @@ defmodule Phantom.Dashboard.Processes do
   defp title(nil), do: "Processes"
   defp title(live_view), do: live_view
 
+  # By the total: the map also has no rows when no messages are waiting.
+  defp not_running?(live_view, result),
+    do: live_view != nil and result.total == 0 and result.errors == []
+
+  defp not_running(assigns) do
+    ~H"""
+    <p>No process is running this LiveView.</p>
+    """
+  end
+
   defp all_processes(assigns) do
     ~H"""
     <button type="button" phx-click="close_process" phx-target={@target}>All processes</button>
@@ -227,7 +235,8 @@ defmodule Phantom.Dashboard.Processes do
         <.all_processes :if={@live_view} target={@picker_target} />
         <.view_picker view={@view} myself={@myself} />
       </:controls>
-      <p :if={result.rows == [] and result.errors == []}>
+      <.not_running :if={not_running?(@live_view, result)} />
+      <p :if={result.rows == [] and result.errors == [] and not not_running?(@live_view, result)}>
         No messages are waiting. To draw the largest processes, sort the table by memory.
       </p>
       <.map

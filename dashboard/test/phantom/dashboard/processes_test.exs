@@ -188,6 +188,25 @@ defmodule Phantom.Dashboard.ProcessesTest do
       refute has_element?(view, "header button", "All processes")
     end
 
+    test "say so on the map only when none is running" do
+      other = peer(:dashboard_live_nowhere)
+      running(ShopWeb.HomeLive, :dashboard_shop_idle)
+      view = open("/runtime/processes?live_view=ShopWeb.HomeLive")
+      click(view, ".seg button", "Map")
+      assert has_element?(view, "#processes p", "No messages are waiting.")
+      refute has_element?(view, "#processes p", "No process is running this LiveView.")
+
+      for order <- ["Messages waiting", "Memory"] do
+        view = open("/runtime/processes?live_view=ShopWeb.HomeLive&node=#{node()}")
+        click(view, "th button", order)
+        click(view, ".seg button", "Map")
+        view |> element("#processes-nodes") |> render_change(%{"node" => to_string(other)})
+        render_async(view, @timeout)
+        assert has_element?(view, "#processes p", "No process is running this LiveView.")
+        refute has_element?(view, "#processes p", "No messages are waiting.")
+      end
+    end
+
     test "say so when none is running, for any name in the address" do
       for name <- ["ShopWeb.GoneLive", "%7B*%7D", ""] do
         view = open("/runtime/processes?live_view=#{name}")

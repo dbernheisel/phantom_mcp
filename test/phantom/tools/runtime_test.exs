@@ -519,6 +519,23 @@ defmodule Phantom.Tools.RuntimeTest do
       assert row.registered_name == inspect(:"#{test} shop")
     end
 
+    test "answers a node on 0.10.0-rc.1, which sends no label", %{test: test} do
+      labeled(:rc_1, :"#{test}")
+
+      opts = %{
+        registered_name: inspect(:"#{test}"),
+        initial_call: nil,
+        application: nil,
+        group_by: nil,
+        order_by: :memory,
+        limit: 1,
+        window_ms: 0,
+        max_collect: 100_000
+      }
+
+      assert %{rows: [_], total: 1} = Phantom.Tools.Runtime.Collect.processes(opts)
+    end
+
     test "groups by initial call with counts and sums", %{session: session} do
       assert %{rows: [%{key: key, count: count, memory: memory} | _]} =
                session

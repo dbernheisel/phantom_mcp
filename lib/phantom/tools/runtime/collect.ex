@@ -379,11 +379,12 @@ defmodule Phantom.Tools.Runtime.Collect do
     end
   end
 
+  # A node on 0.10.0-rc.1 or earlier sends no `:label`.
   defp process_match?(row, opts) do
     contains?(row.registered_name, opts.registered_name) and
       contains?(row.initial_call, opts.initial_call) and
       opts.application in [nil, row.application] and
-      opts.label in [nil, row.label]
+      opts[:label] in [nil, row.label]
   end
 
   defp applications_by_master do
