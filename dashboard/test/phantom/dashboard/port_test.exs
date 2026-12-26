@@ -5,6 +5,7 @@ defmodule Phantom.Dashboard.PortTest do
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
 
+  alias Phantom.Dashboard.PortReader
   alias Phantom.DashboardTest.PageLive
   alias Phantom.DashboardTest.Peer
   alias Phantom.DashboardTest.TLS
@@ -195,6 +196,14 @@ defmodule Phantom.Dashboard.PortTest do
       assert cells(open_port(server), "Peer certificate") |> hd() =~ "CN=client Peer cert"
     end
 
+    test "to a TLS socket whose peer's certificate names nobody" do
+      %{client: client} = TLS.connect("hello", nameless: true)
+
+      assert cells(open_port(client), "Peer certificate") == [
+               "A certificate, with no subject to show"
+             ]
+    end
+
     test "to a program's port" do
       port = cat(node())
       {:os_pid, os_pid} = Port.info(port, :os_pid)
@@ -279,6 +288,16 @@ defmodule Phantom.Dashboard.PortTest do
   end
 
   describe "on several nodes" do
+    test "a host's low caps don't make an open port look closed" do
+      other = peer(:dashboard_port_capped)
+      cat(node(), :dashboard_cat_capped)
+      cat(other, :dashboard_cat_capped)
+      args = %{"port" => ":dashboard_cat_capped", "nodes" => [to_string(node())]}
+
+      assert {:ok, %{rows: [_, _], absent: []}} =
+               PortReader.on_each_node(args, max_rows: 1, max_bytes: 300)
+    end
+
     test "a port with a registered name has a column for each" do
       other = peer(:dashboard_port_named)
       without = peer(:dashboard_port_without)

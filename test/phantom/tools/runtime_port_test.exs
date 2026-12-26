@@ -46,6 +46,8 @@ defmodule Phantom.Tools.RuntimePortTest do
     %{server_config: server, client_config: client} =
       :public_key.pkix_test_data(%{server_chain: chain, client_chain: chain})
 
+    server = if opts[:nameless], do: without_subject(server), else: server
+
     asks = Keyword.get(opts, :asks_client, true)
     asked = [verify: if(asks, do: :verify_peer, else: :verify_none), fail_if_no_peer_cert: asks]
     {:ok, listener} = :ssl.listen(0, server ++ asked ++ [ip: @loopback, active: false])
@@ -73,6 +75,15 @@ defmodule Phantom.Tools.RuntimePortTest do
     {:ok, {_ip, client_port}} = :ssl.sockname(socket)
     keys = for config <- [server, client], {_type, der} <- [config[:key]], do: der
     %{client: at_port(client_port), server: at_peer(client_port), keys: keys}
+  end
+
+  # The client that gets it doesn't check who signed it.
+  defp without_subject(config) do
+    {type, der} = config[:key]
+    {:OTPCertificate, certificate, _, _} = :public_key.pkix_decode_cert(config[:cert], :otp)
+    certificate = put_elem(certificate, 6, {:rdnSequence, []})
+    key = :public_key.der_decode(type, der)
+    Keyword.put(config, :cert, :public_key.pkix_sign(certificate, key))
   end
 
   defp at_port(port), do: find_port(&(:inet.sockname(&1) == {:ok, {@loopback, port}}))
@@ -216,6 +227,11 @@ defmodule Phantom.Tools.RuntimePortTest do
       assert %{protocol: "tlsv1.3", peer_subject: nil} = read(inspect(server)).tls
     end
 
+    test "has an empty subject when the peer's certificate names nobody" do
+      %{client: client} = tls(nameless: true)
+      assert %{protocol: "tlsv1.3", peer_subject: ""} = read(inspect(client)).tls
+    end
+
     test "never shows what is sent, a key, or more of the certificate than its subject" do
       %{client: client, server: server, keys: keys} = tls()
 
@@ -267,6 +283,24 @@ defmodule Phantom.Tools.RuntimePortTest do
       refute JSON.encode!([row | rows]) =~ @secret
     end
 
+    @tag :tmp_dir
+    test "has all of a path with a space in it, and never an argument", %{tmp_dir: tmp_dir} do
+      path = Path.join([tmp_dir, "My App", "cat"])
+      File.mkdir_p!(Path.dirname(path))
+      File.ln_s!(System.find_executable("cat"), path)
+      port = Port.open({:spawn_executable, path}, [:binary, args: ["-", @secret]])
+      assert read(inspect(port)).name == path
+
+      for {command, name} <- [
+            {" cat - #{@secret}", "cat …"},
+            {"cat<&0 #{@secret}", "cat …"},
+            {"\"#{path}\" - #{@secret}", "\"#{Path.join(tmp_dir, "My")} …"}
+          ] do
+        port = Port.open({:spawn, command}, [:binary, :stderr_to_stdout])
+        assert read(inspect(port)).name == name
+      end
+    end
+
     test "goes by its registered name too", %{test: test} do
       port = Port.open({:spawn_executable, System.find_executable("cat")}, [:binary])
       Process.register(port, test)
@@ -290,6 +324,29 @@ defmodule Phantom.Tools.RuntimePortTest do
 
     for ref <- refs ++ ["#Port<0.99999999>", "#Port<nope>", "#Socket<nope>", "no_such_port", ""] do
       assert Runtime.port(%{"port" => ref}) == {:error, "No port or socket #{ref} is open."}
+    end
+  end
+
+  test "a row over the byte cap is cut and says so, on both backends" do
+    for client <- [connected([]), connected(inet_backend: :socket)] do
+      row = listed(client)
+
+      assert {:ok, %{rows: [], total: 1, truncated: true, notes: notes}} =
+               Runtime.port(%{"port" => row.port || row.socket}, max_bytes: 300)
+
+      assert "Showing 0 of 1 rows." in notes
+    end
+  end
+
+  test "an ID with another node's number needs the node, and never reads a port here" do
+    client = connected([])
+    socket = listed(connected(inet_backend: :socket)).socket
+
+    for ref <- [inspect(client), socket] do
+      elsewhere = String.replace(ref, "<0.", "<99999.")
+      assert {:error, message} = Runtime.port(%{"port" => elsewhere})
+      assert message =~ "Pass its node in nodes"
+      assert {:error, ^message} = Runtime.port(%{"port" => elsewhere, "nodes" => []})
     end
   end
 

@@ -6,6 +6,8 @@ defmodule Phantom.Dashboard.PortReader do
   alias Phantom.Dashboard.ProcessReader
   alias Phantom.Tools.Runtime
 
+  @max_bytes 1_000_000
+
   @doc """
   One port on its own node, or one with a registered name on each node.
   """
@@ -23,8 +25,11 @@ defmodule Phantom.Dashboard.PortReader do
      })}
   end
 
-  # The runtime's error is that no node that answered has it.
+  # The runtime's error is that no node that answered has it. The host's caps are
+  # for lists: here, a row they drop would look like a closed port.
   defp read(ref, nodes, opts) do
+    opts = Keyword.merge(opts, max_rows: length(nodes), max_bytes: @max_bytes)
+
     case Runtime.port(%{"port" => ref, "nodes" => nodes}, opts) do
       {:ok, result} -> result
       {:error, _not_open} -> %{rows: [], total: 0, notes: [], errors: []}

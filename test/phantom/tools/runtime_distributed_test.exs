@@ -107,7 +107,7 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
              |> call_tool(:runtime_supervisors, %{application: to_string(app)})
   end
 
-  test "runtime_port reads a port on its own node, however its ID is written" do
+  test "runtime_port reads a port on the node named, however its ID is written" do
     node1 = String.to_atom(@node1)
     listener = :erpc.call(node1, Kernel, :inspect, [listen_on(node1, [])])
 
@@ -126,7 +126,6 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
     assert ref
 
     for args <- [
-          %{port: ref},
           %{port: ref, nodes: [@node1]},
           %{port: listener, nodes: [@node1]},
           %{port: socket, nodes: [@node1]}
@@ -135,7 +134,8 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
                call_tool(session, :runtime_port, args)
     end
 
-    assert %{isError: true} = call_tool(session, :runtime_port, %{port: socket})
+    for args <- [%{port: ref}, %{port: socket}],
+        do: assert(%{isError: true} = call_tool(session, :runtime_port, args))
   end
 
   defp listen_on(node, opts) do

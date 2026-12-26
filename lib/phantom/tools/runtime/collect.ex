@@ -532,13 +532,18 @@ defmodule Phantom.Tools.Runtime.Collect do
   def socket_ref(socket), do: to_string(:socket.to_list(socket))
 
   # The name of a port that runs a command is all of it, and its arguments can
-  # hold a secret.
+  # hold a secret. A path that's a file has none, whatever is in it.
   defp program(name) do
-    case name |> to_string() |> String.split(~r/\s+/, parts: 2) do
+    name = to_string(name)
+
+    case name |> String.trim_leading() |> String.split(~r/[\s<>|&;()`]+/, parts: 2) do
       [program] -> program
-      [program, _arguments] -> program <> " …"
+      [program, _arguments] -> if executable?(name), do: name, else: program <> " …"
     end
   end
+
+  defp executable?(name),
+    do: Path.type(name) == :absolute and File.regular?(name, [:raw])
 
   # Only :gen_tcp and :gen_udp set a socket's meta.
   defp socket_module(%{}, :stream), do: :gen_tcp_socket

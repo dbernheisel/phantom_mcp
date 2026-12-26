@@ -472,8 +472,10 @@ the `:timeout` in `:runtime_opts` when that's less. After that, their group says
 owner didn't answer.
 
 The page never shows what a port sends or receives, or a key. Of a certificate it shows only
-the parts of the subject that name an organization or a host, such as `CN` and `O`, and not
-an email address. Of a command it shows only the program, with `…` for the arguments.
+the `CN`, `O`, `OU`, `L`, `ST` and `C` of the subject, as they are: a `CN` that is an email
+address shows. Of a command it shows only the program, with `…` for the arguments. A
+program whose path has a space in it is cut there too, unless the port runs it by its full
+path with `:spawn_executable`.
 
 ## Metrics
 

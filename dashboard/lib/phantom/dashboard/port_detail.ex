@@ -155,10 +155,14 @@ defmodule Phantom.Dashboard.PortDetail do
        [
          {"Protocol", &(&1.tls && &1.tls.protocol)},
          {"Cipher", &(&1.tls && {:code, &1.tls.cipher})},
-         {"Peer certificate", &(&1.tls && (&1.tls.peer_subject || "None"))}
+         {"Peer certificate", &(&1.tls && certificate(&1.tls.peer_subject))}
        ]}
     ]
   end
+
+  defp certificate(nil), do: "None"
+  defp certificate(""), do: "A certificate, with no subject to show"
+  defp certificate(subject), do: subject
 
   # Only a socket counts packets.
   defp amount(traffic, bytes, packets) do

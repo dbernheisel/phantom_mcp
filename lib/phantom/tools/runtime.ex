@@ -401,7 +401,7 @@ defmodule Phantom.Tools.Runtime do
   Arguments: `"port"`, what `ports/2` has as `port`, `socket` or
   `registered_name`, and `"nodes"`, where to look for it. A port means something
   only on its own node, so one with a registered name is a row for each node
-  that has it.
+  that has it, and an ID that another node's row has needs that row's node.
 
   Some of its details come from a process, which can be stuck: the options of
   a socket of the `socket` backend, and what's known of a TLS connection. After
@@ -416,12 +416,20 @@ defmodule Phantom.Tools.Runtime do
       {:error, "No port or socket no_such_port is open."}
   """
   def port(%{"port" => ref} = args, opts \\ []) do
-    opts = Keyword.merge(@defaults, opts)
+    local_ref = String.replace(ref, ~r/^#(Port|Socket)<\d+\./, "#\\1<0.")
+
+    if local_ref != ref and args["nodes"] in [nil, []],
+      do: {:error, "#{ref} is the ID of a port on another node. Pass its node in nodes."},
+      else: read_port(local_ref, args, Keyword.merge(@defaults, opts))
+  end
+
+  # A node's number for another node means something only to itself, so an ID
+  # that has one can't say which node it's of.
+  defp read_port(local_ref, %{"port" => ref} = args, opts) do
     owner_timeout = min(@owner_ms, div(opts[:timeout], 2))
-    args = Map.put(args, "nodes", port_nodes(ref, args["nodes"]))
 
     args
-    |> on_nodes(opts, {PortCollect, :port}, [local_ref(ref), %{owner_timeout: owner_timeout}], 0)
+    |> on_nodes(opts, {PortCollect, :port}, [local_ref, %{owner_timeout: owner_timeout}], 0)
     |> fit_lists(
       [:links, :monitors, :monitored_by],
       "Cut the links and monitors to fit.",
@@ -434,17 +442,6 @@ defmodule Phantom.Tools.Runtime do
     do: {:error, "No port or socket #{ref} is open."}
 
   defp found_port(result, _ref, opts), do: result(result, opts, [])
-
-  # A port of another node is written with that node's number here.
-  defp port_nodes(ref, nodes) when nodes in [nil, []] do
-    [ref |> String.to_charlist() |> :erlang.list_to_port() |> node() |> to_string()]
-  rescue
-    ArgumentError -> nodes
-  end
-
-  defp port_nodes(_ref, nodes), do: nodes
-
-  defp local_ref(ref), do: String.replace(ref, ~r/^#(Port|Socket)<\d+\./, "#\\1<0.")
 
   @doc "The applications' supervision trees, with the processes linked to their workers."
   def runtime_supervisors(args, session, opts \\ []),
@@ -1467,7 +1464,7 @@ defmodule Phantom.Tools.Runtime do
 
     cuttable =
       for {{row, size}, index} <- Enum.with_index(sized),
-          Enum.any?(lists, &(Map.fetch!(row, &1) != [])),
+          Enum.any?(lists, &(Map.fetch!(row, &1) not in [nil, []])),
           do: {size, index}
 
     if total > max_bytes and cuttable != [] do
@@ -1483,7 +1480,7 @@ defmodule Phantom.Tools.Runtime do
   defp json_size(row), do: byte_size(JSON.encode!(jsonify(row)))
 
   defp halve_longest(row, lists) do
-    longest = Enum.max_by(lists, &length(Map.fetch!(row, &1)))
+    longest = Enum.max_by(lists, &length(Map.fetch!(row, &1) || []))
     Map.update!(row, longest, &Enum.take(&1, div(length(&1), 2)))
   end
 

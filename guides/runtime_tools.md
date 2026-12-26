@@ -315,12 +315,16 @@ a `type`, such as `stream` or `dgram`; and a `module`, such as `inet_tcp`,
 socket of the `socket` backend has its module as its `name`, and no `port` or
 `queue_size`, so it ranks as an empty queue. It goes by its `socket`, such as
 `#Socket<0.1.2.3>`. A port that runs a command has only the program as its
-`name`, with `…` for the arguments, which can hold a secret. `:max_collect` and
-the row and byte caps count ports and sockets together.
+`name`, with `…` for the arguments, which can hold a secret. A program whose
+path has a space in it is cut there too, unless the port runs it by its full
+path with `:spawn_executable`. `:max_collect` and the row and byte caps count
+ports and sockets together.
 
 `runtime_port` reads one of them in detail. Pass a row's `port`, `socket` or
 `registered_name` as `port`, and its `node` in `nodes`, since an ID means
-something only on its own node. A row has:
+something only on its own node. Without `nodes`, it looks on the node that
+serves the request, and refuses an ID that has another node's number, such as
+`#Port<21234.5>`. A row has:
 
 - `traffic`: the bytes and packets received and sent, the largest and average
   packet each way, and in `pending_bytes` what waits to be sent. A port that
@@ -338,8 +342,9 @@ Without a group that doesn't apply, its value is null. A process answers for the
 options of a socket of the `socket` backend, and for a TLS connection. When it's
 stuck, the group is null after a second, or half of `:timeout` when that's less,
 and `unanswered` names it. The tool never returns what a port sends or receives,
-a key, or of a certificate more than the parts of its subject that name an
-organization or a host: `CN`, `O`, `OU`, `L`, `ST` and `C`.
+a key, or of a certificate more than the `CN`, `O`, `OU`, `L`, `ST` and `C` of
+its subject, as they are. `peer_subject` is empty for a certificate that has
+none of them, and null without a certificate.
 
 `runtime_phoenix` is read-only. It reports an endpoint's settings from an
 allow-list, never its `secret_key_base`, salts or session options, and a
@@ -683,8 +688,8 @@ The collecting tools look at the node that serves the request by default. To
 look at others, a call names them in `nodes`, or passes `["all"]` for every
 connected node. Each row says which node it came from. A node that doesn't
 answer in time is listed in `errors`, and the call still returns the other
-nodes' rows. `runtime_process` follows the pid to its node, and `runtime_port` a
-port that another node's row has. `runtime_trace`,
+nodes' rows. `runtime_process` follows the pid to its node. `runtime_port` needs
+the row's node in `nodes`. `runtime_trace`,
 `runtime_call_latency` and `runtime_eval` run on the node that serves the
 request.
 
