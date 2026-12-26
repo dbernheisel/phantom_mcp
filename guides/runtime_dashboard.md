@@ -159,8 +159,8 @@ page opens. Each table of a page has its own sort:
 | Registry | By router, and then by name | Every column |
 | Errors | The latest first | Every column |
 
-The page sorts all the rows before it cuts them, so its first 100 are the first of all of
-them. A row without a value in the column, such as a port without a peer, is last in both
+The page sorts all the rows before it cuts them, so the ones it shows are the first of all
+of them. A row without a value in the column, such as a port without a peer, is last in both
 directions. IP addresses and the numbers in a client's version sort as numbers. On Calls,
 one that only asked questions counts as 0% in **Failed**.
 
@@ -169,8 +169,9 @@ it back after you sort them, open the page again. By **State**, tasks go from st
 cancelled, and not from A to Z. By **Received**, Session trace has the latest 20 in both
 directions.
 
-**Refresh** and another node keep the sort. **Node** is a column only while all nodes show.
-With one node picked, a page sorted by it has the order it opens with. So does Registry
+**Refresh** and another node keep the sort. **Node** is a column only while all nodes show,
+except on Auth failures, which always has it. With one node picked, a page without that
+column that was sorted by it has the order it opens with. So does Registry
 sorted by **Router** when there is only one.
 
 ## Worth a look
@@ -306,9 +307,9 @@ has the state before.
 **Waiting on a client** has the questions that a handler is waiting for: the message as the
 handler wrote it, the names of a form's fields or the host of a page to open, the tool and
 request that asked, the client with its protocol version, since when it waits and when it gives
-up. **No longer waiting** says when and how the others ended: answered, declined, cancelled, with an
-error from the client, or timed out. One has **Lapsed** when its time ran out and nothing says
-how it ended, such as when its node restarted or its call was cancelled.
+up. **No longer waiting** says when and how the others ended: answered, declined, cancelled,
+with an error from the client, or timed out. One has **Lapsed** when its time ran out and
+nothing says how it ended, such as when its node restarted or its call was cancelled.
 
 The page can't show:
 
@@ -461,8 +462,8 @@ the outcome and size of a response, never its text, since `redact: true` marks w
 sends and nothing marks what a tool answers. Requests other than tool, prompt and resource
 calls, such as `tools/list`, are stored without their params.
 
-**Diagram** draws the ones shown, in the order they were received, from the client to each node, with a red cross for a failed
-one.
+**Diagram** draws the ones shown, in the order they were received, from the client to each
+node, with a red cross for a failed one.
 
 The requests are from the [call history](#call-history), so a session without any there isn't
 found, even while its client is connected.

@@ -30,8 +30,8 @@ defmodule Phantom.Dashboard.Calls do
 
   @rows_per_page 100
   @shown_first 5
-  @default_sorts %{rows: {"failed", :desc}, failures: {"at", :desc}}
   @shown_more 20
+  @default_sorts %{rows: {"failed", :desc}, failures: {"at", :desc}}
 
   @impl true
   def mount(socket) do
