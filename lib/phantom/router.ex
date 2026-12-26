@@ -42,7 +42,7 @@ defmodule Phantom.Router do
     or its response can't be encoded as JSON, with the same meta and:
     `~w[kind reason stacktrace request session]a`
   - `[:phantom, :task, :sent]`, when a task's state is pushed to a client that
-    subscribed to it, with meta: 
+    subscribed to it, with meta:
     `~w[task_id status session_id mcp_session_id trace_id trace_origin]a`
   - `[:phantom, :elicitation, :requested]` and
     `[:phantom, :elicitation, :resolved]`. See [below](#module-elicitations).
