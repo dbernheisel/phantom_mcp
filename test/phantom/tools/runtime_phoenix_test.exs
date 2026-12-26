@@ -125,6 +125,10 @@ defmodule Phantom.Tools.RuntimePhoenixTest do
     plug WebRouter
   end
 
+  defmodule DefaultServerEndpoint do
+    use Phoenix.Endpoint, otp_app: :phantom_mcp
+  end
+
   defmodule UnixEndpoint do
     use Phoenix.Endpoint, otp_app: :phantom_mcp
   end
@@ -181,6 +185,8 @@ defmodule Phantom.Tools.RuntimePhoenixTest do
       server: false,
       http: [ip: {:local, "/tmp/phantom_test.sock"}, port: 0]
     )
+
+    Application.put_env(:phantom_mcp, DefaultServerEndpoint, secret_key_base: @secret_key_base)
 
     start_supervised!({Phoenix.PubSub, name: @pubsub})
     start_supervised!(Endpoint)
@@ -245,6 +251,22 @@ defmodule Phantom.Tools.RuntimePhoenixTest do
 
       assert unix = Enum.find(rows, &(&1.endpoint == inspect(UnixEndpoint)))
       assert unix.http == %{ip: "local:/tmp/phantom_test.sock", port: 0}
+    end
+
+    test "an endpoint without its own server setting follows Phoenix's", %{session: session} do
+      start_supervised!(DefaultServerEndpoint)
+      name = inspect(DefaultServerEndpoint)
+
+      assert %{rows: [%{server: false}]} = phoenix(session, %{show: "endpoints", name: name})
+
+      serve_endpoints = Application.get_env(:phoenix, :serve_endpoints, false)
+      on_exit(fn -> Application.put_env(:phoenix, :serve_endpoints, serve_endpoints) end)
+      Application.put_env(:phoenix, :serve_endpoints, true)
+
+      assert %{rows: [%{server: true}]} = phoenix(session, %{show: "endpoints", name: name})
+
+      assert %{rows: [%{server: false}]} =
+               phoenix(session, %{show: "endpoints", name: inspect(UnixEndpoint)})
     end
   end
 

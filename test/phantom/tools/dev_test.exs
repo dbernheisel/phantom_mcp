@@ -135,6 +135,56 @@ defmodule Phantom.Tools.DevTest do
                "def register(router)"
     end
 
+    @tag :tmp_dir
+    test "finds a module that isn't loaded yet", %{session: session, tmp_dir: tmp_dir} do
+      segment = "NotLoadedYetDevTest"
+      module = String.to_atom("Elixir.Phantom.#{segment}")
+
+      contents =
+        quote do
+          @compile {:debug_info, true}
+          def hello, do: :world
+        end
+
+      {:module, ^module, beam, _} = Module.create(module, contents, __ENV__)
+
+      File.write!(Path.join(tmp_dir, "#{module}.beam"), beam)
+      Code.prepend_path(tmp_dir)
+
+      on_exit(fn ->
+        :code.purge(module)
+        :code.delete(module)
+        Code.delete_path(tmp_dir)
+      end)
+
+      for reference <- ["Phantom.#{segment}", "Phantom.#{segment}.hello/0"] do
+        :code.purge(module)
+        :code.delete(module)
+        refute :code.is_loaded(module)
+        assert_raise ArgumentError, fn -> String.to_existing_atom(segment) end
+
+        assert %{locations: [%{file: file}]} =
+                 session
+                 |> call_tool(:get_source_location, %{reference: reference})
+                 |> structured()
+
+        assert String.ends_with?(file, "dev_test.exs")
+      end
+    end
+
+    test "an unknown function is a tool error", %{session: session} do
+      session
+      |> call_tool(:get_source_location, %{reference: "Phantom.Cache.no_such_function_anywhere/1"})
+      |> assert_tool_error(~r/No module or function/)
+    end
+
+    test "finds an operator", %{session: session} do
+      assert %{locations: [%{function: "+/2"} | _]} =
+               session
+               |> call_tool(:get_source_location, %{reference: "Kernel.+/2"})
+               |> structured()
+    end
+
     test "finds a dependency's folder", %{session: session} do
       assert %{locations: [%{file: folder}]} =
                session

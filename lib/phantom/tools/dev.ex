@@ -266,9 +266,11 @@ defmodule Phantom.Tools.Dev do
   ## References
 
   # Parses Module, Module.fun, Module.fun/arity and the Erlang :mod forms
-  # without creating atoms.
+  # without creating atoms. Names stay strings until they're looked up: the parts
+  # of an alias may not be atoms, and a function's name may not be one until its
+  # module is loaded.
   defp parse_reference(reference) do
-    case Code.string_to_quoted(reference, existing_atoms_only: true) do
+    case Code.string_to_quoted(reference, static_atoms_encoder: fn name, _meta -> {:ok, name} end) do
       {:ok, {:/, _, [call, arity]}} when is_integer(arity) -> parse_call(call, arity, reference)
       {:ok, quoted} -> parse_call(quoted, nil, reference)
       {:error, _} -> {:error, "No module or function #{reference} is loaded."}
@@ -276,8 +278,10 @@ defmodule Phantom.Tools.Dev do
   end
 
   defp parse_call({{:., _, [module, function]}, _, []}, arity, reference)
-       when is_atom(function) do
-    with {:ok, module} <- module(module, reference), do: {:ok, module, function, arity}
+       when is_atom(function) or is_binary(function) do
+    with {:ok, module} <- module(module, reference),
+         {:ok, function} <- function(function, reference),
+         do: {:ok, module, function, arity}
   end
 
   defp parse_call(module, nil, reference) do
@@ -293,10 +297,23 @@ defmodule Phantom.Tools.Dev do
     ArgumentError -> {:error, "No module #{reference} is loaded."}
   end
 
-  defp module(module, reference) when is_atom(module), do: loaded(module, reference)
+  defp module(name, reference) when is_binary(name) do
+    name |> String.to_existing_atom() |> loaded(reference)
+  rescue
+    ArgumentError -> {:error, "No module #{reference} is loaded."}
+  end
 
   defp module(_quoted, reference),
     do: {:error, "#{reference} isn't a module or function reference."}
+
+  # An operator is already an atom.
+  defp function(name, _reference) when is_atom(name), do: {:ok, name}
+
+  defp function(name, reference) do
+    {:ok, String.to_existing_atom(name)}
+  rescue
+    ArgumentError -> {:error, "No module or function #{reference} is loaded."}
+  end
 
   defp loaded(module, reference) do
     case Code.ensure_loaded(module) do

@@ -104,7 +104,7 @@ defmodule Phantom.Tools.Runtime.PhoenixCollect do
       node: node(),
       endpoint: inspect(endpoint),
       url: endpoint.url(),
-      server: endpoint.config(:server, false),
+      server: endpoint.config(:server, Application.get_env(:phoenix, :serve_endpoints, false)),
       http: listener(endpoint.config(:http)),
       https: listener(endpoint.config(:https)),
       check_origin: endpoint.config(:check_origin),
