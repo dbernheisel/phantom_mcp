@@ -12,6 +12,12 @@ defmodule Phantom.DashboardTest.Busy do
     pid
   end
 
+  # For Agent.update/4, which runs it in the process on any node.
+  def label(state, label) do
+    Process.set_label(label)
+    state
+  end
+
   # A process on the same node that monitors it, as one that waits for a reply does.
   def watch(pid, times \\ 1) do
     watcher = Node.spawn(node(pid), __MODULE__, :monitor, [pid, times, self()])

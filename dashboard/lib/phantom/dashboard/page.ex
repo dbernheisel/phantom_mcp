@@ -25,9 +25,10 @@ defmodule Phantom.Dashboard.Page do
       else: read_all(socket, read)
   end
 
-  # What the page is about: the node picked, on Processes the one opened, and on Session
-  # trace the ID to find.
-  defp shown(assigns), do: {assigns.selected, assigns[:process], assigns[:find]}
+  # What the page is about: the node picked, on Processes the one opened or the LiveView
+  # whose processes it lists, and on Session trace the ID to find.
+  defp shown(assigns),
+    do: {assigns.selected, assigns[:process], assigns[:find], assigns[:live_view]}
 
   defp defaults(%{assigns: %{selected: _node}}, _opens_on), do: %{}
 

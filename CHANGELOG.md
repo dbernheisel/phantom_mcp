@@ -55,6 +55,8 @@
   an MCP session, such as `Phantom.Tools.Runtime.memory/2` for
   `runtime_memory`, with the same caps and deadlines. They don't authorize the
   caller. See `Phantom.Tools.Runtime`.
+- New: `Phantom.Tools.Runtime.processes/2` takes a `"label"`, to read only the processes
+  with that label, such as those of one LiveView.
 - New: the Runtime Dashboard, read-only LiveView pages for people, in a package
   of its own, `phantom_mcp_dashboard`. Your router must enforce who may open
   it. See the [Runtime Dashboard](guides/runtime_dashboard.md) guide.

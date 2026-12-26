@@ -269,7 +269,9 @@ defmodule Phantom.Tools.Runtime do
   Arguments: `"order_by"` (`"memory"`, `"reductions"` or
   `"message_queue_len"`), `"group_by"` (`"initial_call"`, `"registered_name"`
   or `"application"`), `"registered_name"`, `"initial_call"`,
-  `"application"`, `"limit"`, `"window_ms"` and `"nodes"`.
+  `"application"`, `"label"`, `"limit"`, `"window_ms"` and `"nodes"`. A
+  `"label"` is as the rows have it, such as
+  `"{Phoenix.LiveView, MyAppWeb.OrderLive, *}"` for one LiveView's processes.
 
       iex> {:ok, result} = Phantom.Tools.Runtime.processes(%{"limit" => 1})
       iex> [%{pid: "#PID<" <> _}] = result.rows
@@ -285,6 +287,7 @@ defmodule Phantom.Tools.Runtime do
       registered_name: args["registered_name"],
       initial_call: args["initial_call"],
       application: args["application"],
+      label: args["label"],
       group_by: args["group_by"] && field(args["group_by"]),
       order_by: order_by,
       limit: limit(args, opts),

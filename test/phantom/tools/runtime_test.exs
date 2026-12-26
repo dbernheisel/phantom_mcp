@@ -507,6 +507,18 @@ defmodule Phantom.Tools.RuntimeTest do
                |> structured()
     end
 
+    test "read from code, keeps only the processes with a label", %{test: test} do
+      for {label, name} <- [
+            {{Phoenix.LiveView, ShopWeb.HomeLive, "lv:phx-1"}, :"#{test} shop"},
+            {{Phoenix.LiveView, WorkshopWeb.HomeLive, "lv:phx-2"}, :"#{test} workshop"}
+          ],
+          do: labeled(label, name)
+
+      args = %{"label" => "{Phoenix.LiveView, ShopWeb.HomeLive, *}", "limit" => 1}
+      assert {:ok, %{rows: [row], total: 1}} = Phantom.Tools.Runtime.processes(args)
+      assert row.registered_name == inspect(:"#{test} shop")
+    end
+
     test "groups by initial call with counts and sums", %{session: session} do
       assert %{rows: [%{key: key, count: count, memory: memory} | _]} =
                session

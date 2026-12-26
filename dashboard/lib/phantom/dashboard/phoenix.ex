@@ -1,7 +1,8 @@
 defmodule Phantom.Dashboard.Phoenix do
   @moduledoc """
   The dashboard's Phoenix page: a node's channels and LiveViews, with how many
-  processes run each, and its endpoints. It never reads a LiveView's state.
+  processes run each, and its endpoints. It never reads a LiveView's state. In
+  the dashboard, a LiveView's name links to its processes.
 
   Show it in a LiveView of your own with only an `id`. That LiveView decides
   who may see it:
@@ -17,6 +18,9 @@ defmodule Phantom.Dashboard.Phoenix do
 
   alias Phantom.Dashboard.Page
   alias Phantom.Tools.Runtime
+
+  @impl true
+  def mount(socket), do: {:ok, assign(socket, base_path: nil)}
 
   @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
@@ -92,7 +96,7 @@ defmodule Phantom.Dashboard.Phoenix do
             </thead>
             <tbody>
               <tr :for={row <- running.rows}>
-                <td class="wrap"><code>{row[:module] || row.view}</code></td>
+                <td class="wrap"><.name row={row} base_path={@base_path} /></td>
                 <td :if={@selected == "all"}>{row.node}</td>
                 <td class="num">{row[:topics] && format_number(row.topics)}</td>
                 <td class="num">{format_number(row.count)}</td>
@@ -104,6 +108,19 @@ defmodule Phantom.Dashboard.Phoenix do
     </div>
     """
   end
+
+  # Without the dashboard around it, the page has nowhere to link to.
+  defp name(%{base_path: "" <> _, row: %{view: _, count: count}} = assigns) when count > 0 do
+    ~H"""
+    <.link patch={
+      page_path(@base_path, %{path: "processes"}, @row.node, nil, {:live_view, @row.view})
+    }>
+      <code>{@row.view}</code>
+    </.link>
+    """
+  end
+
+  defp name(assigns), do: ~H"<code>{@row[:module] || @row.view}</code>"
 
   defp endpoints([endpoint]), do: "endpoint #{endpoint}"
   defp endpoints(endpoints), do: "endpoints #{Enum.join(endpoints, ", ")}"
