@@ -407,6 +407,10 @@ code {
   content: " ↓";
 }
 
+.page th[aria-sort="ascending"]::after {
+  content: " ↑";
+}
+
 .page .indent {
   display: inline-block;
   width: 20px;

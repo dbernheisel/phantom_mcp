@@ -13,6 +13,8 @@
   throws or exits emits it too.
 - Fix: a tool or prompt called in an HTTP batch is answered when another request
   follows it. The next request made Phantom forget it, and its response never came.
+- New: `Phantom.Tools.Runtime.processes/2` takes `"direction"`, and with `"asc"` ranks the
+  smallest first. The `runtime_processes` tool doesn't have it.
 - New: `Phantom.Tools.Runtime.db_repos/2` reads which Ecto repos `db_stats/2` can
   ask on each node.
 - New: `runtime_oban`'s `queues` says how much of its limit each queue uses and

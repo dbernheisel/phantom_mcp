@@ -453,6 +453,11 @@ too. A box for several isn't: the list has each of them. A linked port opens on
 Your browser's Back returns to the process you came from. **All processes** keeps the node
 and the order you picked.
 
+The list opens with the most messages waiting first. Pick **Messages waiting**, **Memory**,
+**Heap (words)** or **Reductions** to sort by it, the smallest first, and pick it again for
+the largest first. An arrow marks the column and its direction. Every process is sorted
+before the list is cut to 100, and **Refresh** and another node keep the sort.
+
 On the Phoenix page, pick a LiveView to list only the processes that run it, on
 that row's node. You can sort them, draw their map and pick another node, and
 **All processes** lists every process again. A channel has no link.
@@ -461,9 +466,9 @@ The page never shows a process's state or messages. Of a label it shows atoms
 and module names, with `*` for any other value.
 
 Processes and Supervisors each have a **Map** beside the table. On Processes,
-it draws the 5 busiest and who monitors them. On Supervisors, it draws the tree,
-with a number in place of the children where a supervisor has more than 10. The
-dashboard serves the script that draws them, [Pele](https://pele.run),
+it draws the 5 with the most of the column you sorted by, in either direction, and who
+monitors them. On Supervisors, it draws the tree, with a number in place of the children
+where a supervisor has more than 10. The dashboard serves the script that draws them, [Pele](https://pele.run),
 itself, and loads it with the first map or diagram you open.
 
 ## One port

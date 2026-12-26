@@ -364,7 +364,7 @@ defmodule Phantom.Dashboard.ProcessLinksTest do
       view |> element("header button", "All processes") |> render_click()
       assert_patch(view, "/runtime/processes?#{URI.encode_query(node: other)}")
       render_async(view, @timeout)
-      assert has_element?(view, "th[aria-sort=descending]", "Memory")
+      assert has_element?(view, "th[aria-sort=ascending]", "Memory")
     end
 
     test "to a port keeps the order picked for when the reader comes back" do
@@ -385,8 +385,8 @@ defmodule Phantom.Dashboard.ProcessLinksTest do
       render_async(view, @timeout)
       view |> element("header button", "All processes") |> render_click()
       render_async(view, @timeout)
-      assert has_element?(view, "th[aria-sort=descending]", "Memory")
-      assert has_element?(view, "header .meta", "most memory first")
+      assert has_element?(view, "th[aria-sort=ascending]", "Memory")
+      assert has_element?(view, "header .meta", "least memory first")
     end
 
     test "leaves the order picked last, when the dashboard still has an earlier one" do
@@ -395,12 +395,12 @@ defmodule Phantom.Dashboard.ProcessLinksTest do
       view |> element("th button", "Memory") |> render_click()
 
       # As when a node is picked before the dashboard has read which order was picked.
-      send(view.pid, {:runtime_process_order, "reductions"})
+      send(view.pid, {:runtime_process_order, {"reductions", :desc}})
       view |> element("#processes-nodes") |> render_change(%{"node" => to_string(other)})
       render_async(view, @timeout)
 
       assert has_element?(view, "#processes-nodes option[selected]", to_string(other))
-      assert has_element?(view, "th[aria-sort=descending]", "Memory")
+      assert has_element?(view, "th[aria-sort=ascending]", "Memory")
     end
 
     test "works by keyboard and says where it goes" do

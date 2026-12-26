@@ -1120,7 +1120,7 @@ defmodule Phantom.Tools.Runtime.Collect do
     sorted =
       case opts.order_by do
         nil -> rows
-        field -> Enum.sort_by(rows, &(Map.get(&1, field) || 0), :desc)
+        field -> Enum.sort_by(rows, &(Map.get(&1, field) || 0), opts[:direction] || :desc)
       end
 
     %{rows: Enum.take(sorted, opts.limit), total: length(rows), notes: notes}

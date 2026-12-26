@@ -95,15 +95,56 @@ defmodule Phantom.Dashboard.ProcessesTest do
       refute has_element?(view, ".notes", "Showing")
     end
 
-    test "sorts by memory or reductions" do
+    test "sorts by each column it can, ascending and then descending" do
+      view = open("/runtime/processes")
+
+      for {title, fewest, most} <- [
+            {"Memory", "least memory first", "most memory first"},
+            {"Heap (words)", "least heap first", "most heap first"},
+            {"Reductions", "fewest reductions first", "most reductions first"},
+            {"Messages waiting", "fewest messages waiting first", "most messages waiting first"}
+          ] do
+        click(view, "th button", title)
+        assert has_element?(view, "th[aria-sort=ascending]", title)
+        assert has_element?(view, "header .meta", fewest)
+
+        click(view, "th button", title)
+        assert has_element?(view, "th[aria-sort=descending]", title)
+        assert has_element?(view, "header .meta", most)
+        refute has_element?(view, "th[aria-sort] ~ th[aria-sort]")
+      end
+    end
+
+    test "sorts the default column ascending first when it's picked" do
+      view = open("/runtime/processes")
+      assert has_element?(view, "th[aria-sort=descending]", "Messages waiting")
+      click(view, "th button", "Messages waiting")
+      assert has_element?(view, "th[aria-sort=ascending]", "Messages waiting")
+    end
+
+    test "sorts before it cuts to 100" do
+      busy(:dashboard_past_the_cut, 1_200)
+      view = open("/runtime/processes")
+      assert has_element?(view, "tbody tr", ":dashboard_past_the_cut")
+
+      click(view, "th button", "Messages waiting")
+      assert has_element?(view, "header .meta", ~r/Top 100 of [\d,]+, fewest messages/)
+      refute has_element?(view, "tbody tr", ":dashboard_past_the_cut")
+    end
+
+    test "keeps the sort on Refresh and on another node" do
+      other = peer(:dashboard_sort_kept)
       view = open("/runtime/processes")
       click(view, "th button", "Memory")
-      assert has_element?(view, "th[aria-sort=descending]", "Memory")
-      refute has_element?(view, "th[aria-sort=descending]", "Messages waiting")
-      assert has_element?(view, "header .meta", "most memory first")
 
-      click(view, "th button", "Reductions")
-      assert has_element?(view, "header .meta", "most reductions first")
+      click(view, "header button", "Refresh")
+      assert has_element?(view, "th[aria-sort=ascending]", "Memory")
+
+      view |> element("#processes-nodes") |> render_change(%{"node" => to_string(other)})
+      render_async(view, @timeout)
+      assert has_element?(view, "#processes-nodes option[selected]", to_string(other))
+      assert has_element?(view, "th[aria-sort=ascending]", "Memory")
+      assert has_element?(view, "header .meta", "least memory first")
     end
 
     test "sorts by heap size, and draws the largest heaps" do
@@ -113,7 +154,7 @@ defmodule Phantom.Dashboard.ProcessesTest do
       {:total_heap_size, words} = Process.info(pid, :total_heap_size)
 
       view = open("/runtime/processes")
-      click(view, "th button", "Heap (words)")
+      for _ascending_then_descending <- 1..2, do: click(view, "th button", "Heap (words)")
       assert has_element?(view, "th[aria-sort=descending]", "Heap (words)")
       assert has_element?(view, "header .meta", "most heap first")
       assert has_element?(view, "tbody tr:nth-child(1)", ":dashboard_large_heap")
@@ -193,6 +234,26 @@ defmodule Phantom.Dashboard.ProcessesTest do
       assert has_element?(view, "h1", "ShopWeb.HomeLive")
       assert source(view) =~ "dashboard_shop_there"
       refute source(view) =~ "dashboard_not_live"
+    end
+
+    test "are sorted over all nodes together, both ways" do
+      other = peer(:dashboard_live_sorted)
+      running(ShopWeb.HomeLive, :dashboard_waiting_9, 9)
+      running(ShopWeb.HomeLive, :dashboard_waiting_10, 10, other)
+      running(ShopWeb.HomeLive, :dashboard_waiting_100, 100)
+      view = open("/runtime/processes?live_view=ShopWeb.HomeLive&node=all")
+      assert waiting(view) == ["100", "10", "9"]
+
+      click(view, "th button", "Messages waiting")
+      assert waiting(view) == ["9", "10", "100"]
+    end
+
+    defp waiting(view) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("tbody td:nth-child(5)")
+      |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
     end
 
     test "lead back to all of them" do
@@ -539,7 +600,7 @@ defmodule Phantom.Dashboard.ProcessesTest do
       refute has_element?(view, "[phx-hook]")
     end
 
-    test "draws the largest when the table is sorted by memory" do
+    test "draws the largest when the table is sorted by memory, least first" do
       view = open("/runtime/processes")
       click(view, "th button", "Memory")
       click(view, ".seg button", "Map")
