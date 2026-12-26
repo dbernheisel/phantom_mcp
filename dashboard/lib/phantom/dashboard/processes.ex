@@ -51,9 +51,11 @@ defmodule Phantom.Dashboard.Processes do
   end
 
   @impl true
-  # The dashboard keeps the order for when the reader comes back from another page.
-  def update(%{kept_order: "" <> order_by} = assigns, socket),
-    do: {:ok, assigns |> Map.put(:order_by, order_by) |> Page.update(socket, &read/1)}
+  # The dashboard keeps the order for when the reader comes back from another page. While
+  # this one is open, its own is the latest.
+  def update(%{kept_order: "" <> order_by} = assigns, socket)
+      when not is_map_key(socket.assigns, :selected),
+      do: {:ok, assigns |> Map.put(:order_by, order_by) |> Page.update(socket, &read/1)}
 
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
