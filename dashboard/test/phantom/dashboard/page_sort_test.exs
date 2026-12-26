@@ -682,7 +682,8 @@ defmodule Phantom.Dashboard.PageSortTest do
       seed_metrics(node, @metrics)
       view = open_metrics(node)
       assert marked(view) == []
-      assert has_element?(view, "p", "In the order your application lists them.")
+      # Before the table and outside its ID, it would take the header's focus when it goes.
+      assert has_element?(view, "#page-window > p", "In the order your application lists them.")
       assert names(view, "window") == ~w[b a c d e]
 
       for {title, ascending, without} <- [
