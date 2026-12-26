@@ -273,7 +273,9 @@ defmodule Phantom.Tools.Runtime do
   Arguments: `"order_by"` (`"memory"`, `"total_heap_size"`, `"reductions"` or
   `"message_queue_len"`), `"group_by"` (`"initial_call"`, `"registered_name"`
   or `"application"`), `"registered_name"`, `"initial_call"`,
-  `"application"`, `"live_view"`, `"limit"`, `"window_ms"` and `"nodes"`.
+  `"application"`, `"live_view"`, `"limit"`, `"window_ms"` and `"nodes"`. From
+  code only, also `"direction"`: `"desc"`, the default, or `"asc"`, which ranks the
+  smallest first.
 
       iex> {:ok, result} = Phantom.Tools.Runtime.processes(%{"limit" => 1})
       iex> [%{pid: "#PID<" <> _}] = result.rows
@@ -284,6 +286,7 @@ defmodule Phantom.Tools.Runtime do
     opts = merge(opts, args)
     {window, notes} = window(args, opts)
     order_by = order_by(args["order_by"] || "memory", window)
+    direction = direction(args["direction"])
 
     collect_opts = %{
       registered_name: args["registered_name"],
@@ -292,6 +295,7 @@ defmodule Phantom.Tools.Runtime do
       label: live_view_label(args["live_view"]),
       group_by: args["group_by"] && field(args["group_by"]),
       order_by: order_by,
+      direction: direction,
       limit: limit(args, opts),
       window_ms: window,
       max_collect: opts[:max_collect]
@@ -299,7 +303,7 @@ defmodule Phantom.Tools.Runtime do
 
     args
     |> on_nodes(opts, :processes, [collect_opts], window)
-    |> sort(order_by)
+    |> sort(order_by, direction)
     |> result(opts, notes)
   end
 
@@ -1352,6 +1356,9 @@ defmodule Phantom.Tools.Runtime do
   defp order_by(name, 0), do: field(name)
   defp order_by(name, _window), do: Collect.delta_key(field(name))
 
+  defp direction("asc"), do: :asc
+  defp direction(_desc), do: :desc
+
   @phoenix_collectors Map.new(
                         ~w[endpoints unreachable_routes live_views channels pubsub]a,
                         &{to_string(&1), &1}
@@ -1457,10 +1464,11 @@ defmodule Phantom.Tools.Runtime do
 
   defp format_error({kind, reason}), do: Exception.format_banner(kind, reason)
 
-  defp sort(result, nil), do: result
+  defp sort(result, field, direction \\ :desc)
+  defp sort(result, nil, _direction), do: result
 
-  defp sort(result, field),
-    do: %{result | rows: Enum.sort_by(result.rows, &(Map.get(&1, field) || 0), :desc)}
+  defp sort(result, field, direction),
+    do: %{result | rows: Enum.sort_by(result.rows, &(Map.get(&1, field) || 0), direction)}
 
   # A row's lists, such as an exhausted pool's holders and waiters or a node's
   # applications or disks, can outgrow the byte cap, which would drop the row.

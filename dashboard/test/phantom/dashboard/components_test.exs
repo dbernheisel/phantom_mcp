@@ -1,6 +1,7 @@
 defmodule Phantom.Dashboard.ComponentsTest do
   use ExUnit.Case, async: true
 
+  import Phoenix.Component, only: [sigil_H: 2]
   import Phoenix.LiveViewTest
 
   alias Phantom.Dashboard.Components
@@ -61,6 +62,77 @@ defmodule Phantom.Dashboard.ComponentsTest do
       assert sidebar |> LazyHTML.query("option[disabled]") |> LazyHTML.attribute("value") == [
                "os"
              ]
+    end
+  end
+
+  describe "sort_header" do
+    defp sort_header(sort) do
+      assigns = %{sort: sort}
+
+      ~H"""
+      <table>
+        <tr>
+          <Components.sort_header by="memory" sort={@sort} myself={nil} class="num">
+            Memory
+          </Components.sort_header>
+        </tr>
+      </table>
+      """
+      |> rendered_to_string()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("th.num")
+    end
+
+    test "says which way its column is sorted, and nothing while another is" do
+      for {sort, said} <- [
+            {{"memory", :asc}, ["ascending"]},
+            {{"memory", :desc}, ["descending"]},
+            {{"reductions", :desc}, []}
+          ] do
+        assert sort |> sort_header() |> LazyHTML.attribute("aria-sort") == said
+      end
+    end
+
+    test "sorts with a button, which Enter presses too" do
+      button = {"memory", :asc} |> sort_header() |> LazyHTML.query("button[type=button]")
+      assert LazyHTML.text(button) =~ "Memory"
+      assert LazyHTML.attribute(button, "phx-click") == ["sort"]
+      assert LazyHTML.attribute(button, "phx-value-by") == ["memory"]
+    end
+  end
+
+  describe "sort_rows" do
+    defp sorted(values, direction, format) do
+      values
+      |> Enum.map(&%{value: &1})
+      |> Components.sort_rows({"value", direction}, & &1.value)
+      |> Enum.map(&(&1.value && format.(&1.value)))
+    end
+
+    test "sorts durations, sizes and counts by value, not by their text" do
+      assert sorted([10_000, 9_000], :asc, &Components.format_microseconds/1) == ["9 ms", "10 ms"]
+
+      assert sorted([9_000, 10_000], :desc, &Components.format_microseconds/1) == [
+               "10 ms",
+               "9 ms"
+             ]
+
+      sizes = [1_258_291, 921_600]
+      assert sorted(sizes, :asc, &Components.format_bytes/1) == ["900.0 KB", "1.2 MB"]
+      assert sorted([1_000, 999], :asc, &Components.format_number/1) == ["999", "1,000"]
+    end
+
+    test "sorts dates by time" do
+      # As terms, the 31st of January is after the 1st of February.
+      dates = [~U[2026-02-01 00:00:00Z], ~U[2026-01-31 00:00:00Z]]
+
+      assert sorted(dates, :asc, &DateTime.to_date/1) == [~D[2026-01-31], ~D[2026-02-01]]
+      assert dates |> Enum.reverse() |> sorted(:desc, & &1) == dates
+    end
+
+    test "keeps rows without a value last, either way" do
+      assert sorted([nil, 2, 1], :asc, & &1) == [1, 2, nil]
+      assert sorted([nil, 1, 2], :desc, & &1) == [2, 1, nil]
     end
   end
 end

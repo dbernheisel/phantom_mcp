@@ -68,6 +68,9 @@
 - New: a LiveView on the Phoenix page links to the Processes page, which then lists only
   the processes that run it.
 - New: Processes shows each process's heap size, and sorts by it.
+- New: Processes sorts by messages waiting, memory, heap size and reductions in both
+  directions, before it cuts the list to 100. The first pick of a column sorts it ascending,
+  and the next one descending. It still opens with the most messages waiting first.
 - New: maps on Processes and Supervisors, drawn by Pele, which the dashboard
   serves itself and loads with the first map.
 - New: the Phoenix, DB pool, DB stats and Oban pages. A page whose library the

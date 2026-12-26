@@ -29,10 +29,10 @@ defmodule Phantom.Dashboard.Processes do
   alias Phantom.Tools.Runtime
 
   @orders [
-    {"message_queue_len", "Messages waiting", "messages waiting"},
-    {"memory", "Memory", "memory"},
-    {"total_heap_size", "Heap (words)", "heap"},
-    {"reductions", "Reductions", "reductions"}
+    {"message_queue_len", "Messages waiting", "messages waiting", "fewest"},
+    {"memory", "Memory", "memory", "least"},
+    {"total_heap_size", "Heap (words)", "heap", "least"},
+    {"reductions", "Reductions", "reductions", "fewest"}
   ]
   @order_names Enum.map(@orders, &elem(&1, 0))
 
@@ -43,7 +43,7 @@ defmodule Phantom.Dashboard.Processes do
        process: nil,
        live_view: nil,
        view: "table",
-       order_by: hd(@order_names),
+       sort: {hd(@order_names), :desc},
        map_script: nil,
        base_path: nil,
        kept_order: nil
@@ -53,16 +53,17 @@ defmodule Phantom.Dashboard.Processes do
   @impl true
   # The dashboard keeps the order for when the reader comes back from another page. While
   # this one is open, its own is the latest.
-  def update(%{kept_order: "" <> order_by} = assigns, socket)
+  def update(%{kept_order: {_by, _direction} = sort} = assigns, socket)
       when not is_map_key(socket.assigns, :selected),
-      do: {:ok, assigns |> Map.put(:order_by, order_by) |> Page.update(socket, &read/1)}
+      do: {:ok, assigns |> Map.put(:sort, sort) |> Page.update(socket, &read/1)}
 
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
   @impl true
-  def handle_event("sort", %{"by" => order_by}, socket) when order_by in @order_names do
-    if socket.assigns.kept_order, do: send(self(), {:runtime_process_order, order_by})
-    {:noreply, socket |> assign(order_by: order_by) |> read()}
+  def handle_event("sort", %{"by" => by}, socket) when by in @order_names do
+    sort = toggle_sort(socket.assigns.sort, by)
+    if socket.assigns.kept_order, do: send(self(), {:runtime_process_order, sort})
+    {:noreply, socket |> assign(sort: sort) |> read()}
   end
 
   def handle_event("show", %{"view" => view}, socket) when view in ~w[table map],
@@ -77,9 +78,12 @@ defmodule Phantom.Dashboard.Processes do
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp read(%{assigns: %{process: nil, view: "table"} = assigns} = socket),
-    do: Page.read(socket, :processes, &read_processes/2, listed(assigns))
+  defp read(%{assigns: %{process: nil, view: "table", sort: sort} = assigns} = socket) do
+    args = assigns |> listed() |> Map.put("direction", to_string(elem(sort, 1)))
+    Page.read(socket, :processes, &read_processes(&1, &2, sort), args)
+  end
 
+  # The busiest, whichever way the table is sorted.
   defp read(%{assigns: %{process: nil, view: "map"} = assigns} = socket),
     do: Page.read(socket, :busiest, &ProcessReader.busiest/2, listed(assigns), keep: false)
 
@@ -90,15 +94,15 @@ defmodule Phantom.Dashboard.Processes do
     Page.read(socket, :detail, &ProcessReader.on_each_node/2, args, keep: keep?)
   end
 
-  defp listed(%{order_by: order_by, live_view: nil}), do: %{"order_by" => order_by}
+  defp listed(%{sort: {by, _direction}, live_view: nil}), do: %{"order_by" => by}
 
-  defp listed(%{order_by: order_by, live_view: live_view}),
-    do: %{"order_by" => order_by, "live_view" => live_view}
+  defp listed(%{sort: {by, _direction}, live_view: live_view}),
+    do: %{"order_by" => by, "live_view" => live_view}
 
-  # With its order, for the rows to keep until they're read in another.
-  defp read_processes(args, opts) do
+  # With its sort, for the rows to keep until they're read in another.
+  defp read_processes(args, opts, sort) do
     with {:ok, result} <- args |> Runtime.processes(opts) |> Page.without_count_note(),
-         do: {:ok, Map.put(result, :order_by, args["order_by"])}
+         do: {:ok, Map.put(result, :sort, sort)}
   end
 
   @impl true
@@ -133,7 +137,7 @@ defmodule Phantom.Dashboard.Processes do
     >
       <:meta :let={result}>
         <span :if={result.rows != []}>
-          {top(result, "process", "processes")}, most {order_noun(result.order_by)} first
+          {top(result, "process", "processes")}, {first(result.sort)} first
         </span>
       </:meta>
       <:controls>
@@ -149,15 +153,15 @@ defmodule Phantom.Dashboard.Processes do
               <th>Label</th>
               <th>Application</th>
               <th :if={@selected == "all"}>Node</th>
-              <th
-                :for={{by, title, _noun} <- orders()}
+              <.sort_header
+                :for={{by, title, _noun, _fewest} <- orders()}
+                by={by}
+                sort={result.sort}
+                myself={@myself}
                 class="num"
-                aria-sort={by == result.order_by && "descending"}
               >
-                <button type="button" phx-click="sort" phx-value-by={by} phx-target={@myself}>
-                  {title}
-                </button>
-              </th>
+                {title}
+              </.sort_header>
             </tr>
           </thead>
           <tbody>
@@ -219,8 +223,10 @@ defmodule Phantom.Dashboard.Processes do
 
   defp orders, do: @orders
 
-  for {order_by, _title, noun} <- @orders do
-    defp order_noun(unquote(order_by)), do: unquote(noun)
+  for {by, _title, noun, fewest} <- @orders do
+    defp order_noun(unquote(by)), do: unquote(noun)
+    defp first({unquote(by), :asc}), do: unquote("#{fewest} #{noun}")
+    defp first({unquote(by), :desc}), do: unquote("most #{noun}")
   end
 
   defp ref(row), do: row.registered_name || ProcessReader.local_pid(row.pid)
@@ -241,7 +247,7 @@ defmodule Phantom.Dashboard.Processes do
     >
       <:meta :let={result}>
         <span :if={result.rows != []}>
-          The {length(result.rows)} with the most {order_noun(@order_by)}, and who monitors them
+          The {length(result.rows)} with the most {order_noun(elem(@sort, 0))}, and who monitors them
         </span>
       </:meta>
       <:controls>
@@ -256,7 +262,7 @@ defmodule Phantom.Dashboard.Processes do
         :if={result.rows != []}
         id={@id}
         rows={result.rows}
-        order_by={@order_by}
+        order_by={elem(@sort, 0)}
         grouped_by={:node}
         script={@map_script}
         base_path={nil}

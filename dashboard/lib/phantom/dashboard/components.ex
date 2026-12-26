@@ -317,6 +317,67 @@ defmodule Phantom.Dashboard.Components do
   end
 
   @doc """
+  The header of a column that sorts its table. A click, or Enter, sends `sort` with the
+  column as `by`, for `toggle_sort/2`.
+  """
+  attr :by, :string, required: true, doc: "the column's name"
+
+  attr :sort, :any,
+    required: true,
+    doc: "how the rows shown are sorted, `{by, :asc | :desc}`: at first, the page's own order"
+
+  attr :myself, :any, required: true
+  attr :class, :any, default: nil
+  slot :inner_block, required: true
+
+  def sort_header(assigns) do
+    ~H"""
+    <th class={@class} aria-sort={aria_sort(@sort, @by)}>
+      <button type="button" phx-click="sort" phx-value-by={@by} phx-target={@myself}>
+        {render_slot(@inner_block)}
+      </button>
+    </th>
+    """
+  end
+
+  defp aria_sort({by, :asc}, by), do: "ascending"
+  defp aria_sort({by, :desc}, by), do: "descending"
+  defp aria_sort(_another_column, _by), do: nil
+
+  @doc """
+  The sort after a column's header is picked: ascending, or descending when it was ascending.
+
+      iex> Phantom.Dashboard.Components.toggle_sort({"size", :desc}, "memory")
+      {"memory", :asc}
+
+      iex> Phantom.Dashboard.Components.toggle_sort({"memory", :asc}, "memory")
+      {"memory", :desc}
+
+      iex> Phantom.Dashboard.Components.toggle_sort({"memory", :desc}, "memory")
+      {"memory", :asc}
+  """
+  def toggle_sort({by, :asc}, by), do: {by, :desc}
+  def toggle_sort(_sort, by), do: {by, :asc}
+
+  @doc """
+  Sorts rows by what `value` has of each, such as its bytes and not their text. Rows
+  without a value are last either way. It's for a page that has every row: one that cuts
+  them has its reader sort first.
+
+      iex> rows = [%{bytes: 1_258_291}, %{bytes: nil}, %{bytes: 921_600}]
+      iex> Phantom.Dashboard.Components.sort_rows(rows, {"size", :asc}, & &1.bytes)
+      [%{bytes: 921_600}, %{bytes: 1_258_291}, %{bytes: nil}]
+  """
+  def sort_rows(rows, {_by, direction}, value) do
+    {without, with_value} = Enum.split_with(rows, &is_nil(value.(&1)))
+    Enum.sort_by(with_value, &comparable(value.(&1)), direction) ++ without
+  end
+
+  # As terms, DateTimes compare by their fields and not by time.
+  defp comparable(%DateTime{} = at), do: DateTime.to_unix(at, :microsecond)
+  defp comparable(value), do: value
+
+  @doc """
   How many rows are shown, of how many.
 
       iex> Phantom.Dashboard.Components.top(%{rows: [1, 2], total: 14_210}, "process", "processes")

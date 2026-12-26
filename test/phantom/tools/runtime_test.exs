@@ -556,7 +556,26 @@ defmodule Phantom.Tools.RuntimeTest do
                |> structured()
     end
 
-    test "answers a node on 0.10.0-rc.1, which sends no label", %{test: test} do
+    test "ranks the other way from code, before the cut", ctx do
+      for {name, waiting} <- [few: 9, more: 10, most: 100] do
+        pid = labeled(name, :"#{ctx.test} #{name}")
+        for n <- 1..waiting, do: send(pid, {:msg, n})
+      end
+
+      args = %{"registered_name" => "#{ctx.test}", "order_by" => "message_queue_len"}
+
+      waiting = fn args ->
+        {:ok, %{rows: rows}} = Phantom.Tools.Runtime.processes(args)
+        Enum.map(rows, & &1.message_queue_len)
+      end
+
+      assert waiting.(args) == [100, 10, 9]
+      assert waiting.(Map.put(args, "direction", "desc")) == [100, 10, 9]
+      assert waiting.(Map.put(args, "direction", "asc")) == [9, 10, 100]
+      assert waiting.(Map.merge(args, %{"direction" => "asc", "limit" => 2})) == [9, 10]
+    end
+
+    test "answers a node on 0.10.0-rc.1, which sends no label or direction", %{test: test} do
       labeled(:rc_1, :"#{test}")
 
       opts = %{
