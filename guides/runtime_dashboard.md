@@ -99,7 +99,6 @@ shows.
 | ETS | The ETS tables that take the most memory, with their owners, never what's in them |
 | Ports | Ports and sockets, with their addresses and how many bytes wait to be sent |
 | Errors | The errors logged, grouped by who failed, where and why |
-| Telemetry | How often requests, LiveView callbacks, channel messages, queries, jobs and HTTP calls ran over 5 seconds, how many failed and how long they took |
 | Call latency | How long one GenServer's messages wait and take to handle, how busy it is, and who's blocked on it, when you ask |
 | Metrics | Your application's own `Telemetry.Metrics`, measured for 10 seconds |
 | Trace | The calls to a module's functions, who sends messages to a process, or what a process starts, links to and how it exits, when you ask |
@@ -124,8 +123,7 @@ add when picked:
   end
   ```
 
-- **Metrics** needs the module that lists yours. See
-  [Telemetry and metrics](#telemetry-and-metrics).
+- **Metrics** needs the module that lists yours. See [Metrics](#metrics).
 - **DB pool** needs `DBConnection`, which `ecto_sql` brings.
 - **DB stats** needs `ecto_psql_extras`, `ecto_mysql_extras` or
   `ecto_sqlite3_extras`, whichever is for your database.
@@ -453,11 +451,11 @@ with a number in place of the children where a supervisor has more than 10. The
 dashboard serves the script that draws them, [Pele](https://pele.run),
 itself, and loads it with the first map or diagram you open.
 
-## Telemetry and metrics
+## Metrics
 
-Telemetry and Metrics listen while they load, so each takes as long as it
-listens for: 5 and 10 seconds, or less with `:max_window_ms` in `:runtime_opts`.
-A node listens for one reader of each at a time, and tells a second one so.
+Metrics listens while it loads, so it takes as long as it listens for: 10
+seconds, or less with `:max_window_ms` in `:runtime_opts`. A node listens for
+one reader at a time, and tells a second one so.
 
 Metrics takes the list that you give LiveDashboard or a reporter. Name its
 module, whose `metrics/0` it calls, or `{module, function}`:
@@ -658,7 +656,7 @@ The pages are `Phantom.Dashboard.WorthALook`, `Phantom.Dashboard.Calls`,
 `Phantom.Dashboard.SessionTrace`, `Phantom.Dashboard.Overview`, `Phantom.Dashboard.System`, `Phantom.Dashboard.OS`,
 `Phantom.Dashboard.Processes`, `Phantom.Dashboard.Supervisors`,
 `Phantom.Dashboard.ETS`, `Phantom.Dashboard.Ports`, `Phantom.Dashboard.Errors`,
-`Phantom.Dashboard.Telemetry`, `Phantom.Dashboard.CallLatency`,
+`Phantom.Dashboard.CallLatency`,
 `Phantom.Dashboard.Metrics`, `Phantom.Dashboard.Trace`,
 `Phantom.Dashboard.Phoenix`, `Phantom.Dashboard.DBPool`,
 `Phantom.Dashboard.DBStats` and `Phantom.Dashboard.Oban`. Each takes

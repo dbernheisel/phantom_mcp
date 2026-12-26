@@ -31,7 +31,6 @@ defmodule Phantom.Dashboard.Live do
   alias Phantom.Dashboard.Supervisors
   alias Phantom.Dashboard.System
   alias Phantom.Dashboard.Tasks
-  alias Phantom.Dashboard.Telemetry
   alias Phantom.Dashboard.Trace
   alias Phantom.Dashboard.WorthALook
 
@@ -73,7 +72,6 @@ defmodule Phantom.Dashboard.Live do
     %{path: "ets", title: "ETS", group: "Processes", component: ETS},
     %{path: "ports", title: "Ports", group: "Processes", component: Ports},
     %{path: "errors", title: "Errors", group: "Activity", component: Errors},
-    %{path: "telemetry", title: "Telemetry", group: "Activity", component: Telemetry},
     %{path: "call-latency", title: "Call latency", group: "Activity", component: CallLatency},
     %{path: "metrics", title: "Metrics", group: "Activity", component: Metrics},
     %{path: "trace", title: "Trace", group: "Activity", component: Trace},
