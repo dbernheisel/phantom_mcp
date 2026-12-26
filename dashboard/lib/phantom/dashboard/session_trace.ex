@@ -77,11 +77,16 @@ defmodule Phantom.Dashboard.SessionTrace do
     do: {:noreply, socket |> assign(sort: toggle_sort(sort(assigns), by)) |> turn([])}
 
   # From the last call shown, so that a page starts where the one before ended, whatever
-  # came in since.
+  # came in since. While another sort loads, the ones shown say nothing of it, so it starts over.
   def handle_event("show_next", _params, %{assigns: assigns} = socket) do
+    sort = sort(assigns)
+
     case assigns.trace.result do
-      %{cursor: cursor} when cursor != nil ->
+      %{cursor: cursor, sorts: %{calls: ^sort}} when cursor != nil ->
         {:noreply, turn(socket, Enum.uniq([cursor | cursors(assigns)]))}
+
+      %{cursor: cursor} when cursor != nil ->
+        {:noreply, turn(socket, [])}
 
       _nothing_shown ->
         {:noreply, socket}

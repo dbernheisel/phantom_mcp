@@ -1032,6 +1032,35 @@ defmodule Phantom.Dashboard.HistorySortTest do
       refute has_element?(view, "#session-trace button", "Show later calls")
     end
 
+    test "starts a sort over when the next calls are picked while it loads", %{now: now} do
+      {_peer, other} = Peer.start(:dashboard_sort_slow)
+      seeds = seed_calls(now)
+      view = open_trace("/hurried/session-trace")
+
+      # Each read waits a second for it.
+      os_pid = Peer.stick(other)
+      on_exit(fn -> Peer.kill(os_pid, other) end)
+
+      header = element(view, "#session-trace-calls th button", exactly("Took"))
+
+      for {direction, said, button} <- [
+            {:asc, "ascending", "Show earlier calls"},
+            {:desc, "descending", "Show the next calls"}
+          ] do
+        # The page still shows the calls of the sort before.
+        render_click(header)
+        click(view, "#session-trace button", button)
+        assert marked(view, "session-trace-calls") == [{"Took", said}]
+        assert cells(view, @called) == first(seeds, & &1.took, direction, 20)
+        assert has_element?(view, "#session-trace header", "Calls 1–20 of 50")
+      end
+
+      click(view, "#session-trace button", "Show the next calls")
+
+      assert cells(view, @called) ==
+               seeds |> first(& &1.took, :desc, 40) |> Enum.drop(20)
+    end
+
     test "draws the calls that the table shows in the order they were received", %{now: now} do
       seeds = seed_calls(now)
       view = open_trace()

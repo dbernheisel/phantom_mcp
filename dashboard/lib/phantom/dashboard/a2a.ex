@@ -250,9 +250,9 @@ defmodule Phantom.Dashboard.A2A do
     </div>
     <.show_more id={@id} list="webhooks" shown={length(@rows)} total={@total} myself={@myself} />
     <p class="fine">
-      Only a webhook's host is shown, since the rest of its URL can hold a secret. Lost: the ones
-      given up on and the ones dropped, because 100 updates of the same task were already waiting
-      for that webhook.
+      Only a webhook's host is shown, since the rest of its URL can hold a secret. Lost: gave up
+      and dropped, together. Dropped: 100 updates of the same task were already waiting for that
+      webhook.
     </p>
     """
   end
