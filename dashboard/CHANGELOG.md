@@ -36,7 +36,10 @@
   `auth_failures: true` beside `capture: true`. A token or another header is never stored.
 - New: the Session trace page, with the requests of one session, or with one trace ID, in
   order over all nodes, as a table or a diagram. Calls and Tasks link to it. It
-  shows only the end of a session's ID, and says which trace IDs Phantom made itself.
+  shows only the end of a session's ID, and says which trace IDs Phantom made itself. It reads
+  the history only, and finds a `2026-07-28` client's calls by the `mcp-session-id` it sends.
+- New: an entry of `Phantom.Dashboard.History` has `:mcp_session_id`, the header that a client on
+  `2026-07-28` sent, or `nil`. When it's there, it's the `:session_id` too.
 - New: `Phantom.Dashboard.History.list(kind: :request)` has the other requests of a client,
   such as `tools/list`, without their params, and `list(kind: :auth_failure)` the ones that
   were turned away. A `Phantom.Dashboard.History.Store` gets both in `record/2`, marked with

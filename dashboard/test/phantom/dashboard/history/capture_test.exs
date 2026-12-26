@@ -376,6 +376,33 @@ defmodule Phantom.Dashboard.History.CaptureTest do
     end
   end
 
+  describe "a call's session" do
+    test "is the mcp-session-id that a 2026-07-28 client sent", %{id: id} do
+      header = "header #{id}"
+
+      for n <- 1..2,
+          do: modern("#{n} #{id}", "tools/call", tool("echo"), mcp_session_id: header)
+
+      modern("list #{id}", "tools/list", %{}, mcp_session_id: header)
+      eventually(fn -> length(History.list(session_id: header)) == 2 end)
+      eventually(fn -> length(History.list(session_id: header, kind: :request)) == 1 end)
+      assert Enum.all?(History.list(), &(&1.mcp_session_id == header))
+    end
+
+    test "is one of its own when that client sent none", %{id: id} do
+      for n <- 1..2, do: modern("#{n} #{id}", "tools/call", tool("echo"))
+      eventually(fn -> length(History.list()) == 2 end)
+      assert [%{mcp_session_id: nil} = one, %{mcp_session_id: nil} = two] = History.list()
+      assert is_binary(one.session_id) and one.session_id != two.session_id
+    end
+
+    test "is the header's for a question too", %{id: id} do
+      modern(id, "tools/call", tool("ask_briefly"), mcp_session_id: "header")
+
+      assert %{session_id: "header", mcp_session_id: "header"} = elicitation(:resolved)
+    end
+  end
+
   describe "a call's client" do
     test "is kept for both protocols, and lists by name and version", %{id: id} do
       session_id = initialize(id)
@@ -616,6 +643,7 @@ defmodule Phantom.Dashboard.History.CaptureTest do
         name: decoded,
         params: Map.delete(params, "_meta"),
         session_id: decoded,
+        mcp_session_id: decoded,
         request_id: id,
         client_info: %{name: decoded, version: decoded},
         task: %{id: decoded, status: :working}

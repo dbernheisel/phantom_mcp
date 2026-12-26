@@ -398,8 +398,11 @@ received. **Show earlier calls** has the 20 before those:
 - **A session's ID**, or its last 8 characters, as Calls and Tasks show it. Whoever
   has a whole one can act as that client, so the page shows only its end. When several
   sessions' IDs end the same, it asks for a whole one.
-- **A trace ID**. A client on protocol `2026-07-28` gets a new session ID for each request, so
-  only a trace ID ties its calls together, when it sends one.
+- **A trace ID**, for the requests that have it.
+
+The session's ID is the `mcp-session-id` header. Protocol `2026-07-28` no longer has it, but when
+a client sends it all the same, its requests are found by it. Phantom only records that one.
+Without it, only a trace ID ties those requests together.
 
 A client can choose a session ID that looks like a trace's. An ID that's both is taken as the
 session's, with a button for the trace. What you enter isn't in the page's address, so a reload
@@ -423,9 +426,8 @@ calls, such as `tools/list`, are stored without their params.
 **Diagram** draws the ones shown, from the client to each node, with a red cross for a failed
 one.
 
-The requests are from the [call history](#call-history). A session that Phantom knows now also
-has the node its stream is open on, and a link to trace its process live. That opens
-[Trace](#call-latency-and-trace) with the process filled in, and starts nothing by itself.
+The requests are from the [call history](#call-history), so a session without any there isn't
+found, even while its client is connected.
 
 The page opens on all nodes, since any of them can take a session's requests. Their order is by
 each node's own clock, so two that are milliseconds apart on different nodes can be swapped.

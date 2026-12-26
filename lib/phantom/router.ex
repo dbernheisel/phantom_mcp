@@ -42,7 +42,8 @@ defmodule Phantom.Router do
     or its response can't be encoded as JSON, with the same meta and:
     `~w[kind reason stacktrace request session]a`
   - `[:phantom, :task, :sent]`, when a task's state is pushed to a client that
-    subscribed to it, with meta: `~w[task_id status session_id trace_id trace_origin]a`
+    subscribed to it, with meta: 
+    `~w[task_id status session_id mcp_session_id trace_id trace_origin]a`
   - `[:phantom, :elicitation, :requested]` and
     `[:phantom, :elicitation, :resolved]`. See [below](#module-elicitations).
 
@@ -84,7 +85,11 @@ defmodule Phantom.Router do
     `[:phantom, :dispatch, :exception]`.
   - `:error_code` — the code of a JSON-RPC error, or `nil`.
   - `:request_id`, `:session_id` and `:protocol_version`. Under MCP `2026-07-28`
-    each request has a session of its own, so group those by `:trace_id`.
+    each request has a session of its own, so group those by `:trace_id`, or by
+    `:mcp_session_id` when the client sends one.
+  - `:mcp_session_id` — the `mcp-session-id` header of a client on `2026-07-28`, which
+    no longer has it, or `nil`. Phantom does nothing else with it, and nothing verifies
+    it. On the older protocols that ID is the `:session_id`.
   - `:client_info` — `%{name: name, version: version}` of the client's application,
     as it reports itself, which nothing verifies, or `nil` when it gave no name.
   - `:response_size` — the bytes of the JSON-RPC response, without what frames it
@@ -128,8 +133,8 @@ defmodule Phantom.Router do
   - `:url_host` — only the host, since a URL can hold a token
   - `:timeout_ms` and `:expires_at` — when the handler stops waiting
   - `:call` — the `:request_id` and `:name` of the call that asked
-  - `:session_id`, `:client_info`, `:protocol_version`, `:trace_id` and
-    `:trace_origin`, as above
+  - `:session_id`, `:mcp_session_id`, `:client_info`, `:protocol_version`, `:trace_id`
+    and `:trace_origin`, as above
 
   `[:phantom, :elicitation, :resolved]` has the measurement `duration` and the
   meta `:elicitation_id` and `:outcome`, which is `:accepted`, `:declined`,

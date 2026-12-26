@@ -182,6 +182,7 @@ defmodule Phantom.Telemetry do
       params: params(request),
       request_id: request.id,
       session_id: session.id,
+      mcp_session_id: copy(session.mcp_session_id),
       client_info: client_info(request, session),
       protocol_version: protocol_version(request, session)
     })
@@ -366,7 +367,8 @@ defmodule Phantom.Telemetry do
       Map.merge(call_trace(session.requests[subscription_id]), %{
         task_id: task.id,
         status: task.status,
-        session_id: session.id
+        session_id: session.id,
+        mcp_session_id: copy(session.mcp_session_id)
       })
     )
   end
@@ -393,6 +395,7 @@ defmodule Phantom.Telemetry do
         expires_at: expires_at(wait),
         call: request && %{request_id: request.id, name: name(request)},
         session_id: session.id,
+        mcp_session_id: copy(session.mcp_session_id),
         client_info: client_info(request, session),
         protocol_version: protocol_version(request, session)
       })

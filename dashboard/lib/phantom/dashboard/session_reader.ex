@@ -156,8 +156,7 @@ defmodule Phantom.Dashboard.SessionReader do
 
   defp live_session({id, meta}), do: %{session_id: id, client: client(meta)}
 
-  @doc "Who a live session's client is, from what Phantom keeps of it."
-  def client(meta) do
+  defp client(meta) do
     {name, version} = name_and_version(meta[:client_info])
     identify(name, version, meta[:protocol_version])
   end

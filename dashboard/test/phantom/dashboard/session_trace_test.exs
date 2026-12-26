@@ -138,12 +138,6 @@ defmodule Phantom.Dashboard.SessionTraceTest do
     String.split(source, "\n", trim: true)
   end
 
-  defp open_stream(id) do
-    pid = Sessions.open_stream(id)
-    on_exit(fn -> Process.exit(pid, :kill) end)
-    pid
-  end
-
   describe "a session's calls" do
     test "are listed in the order they were received, each with its trace and span ID" do
       # Received first, and answered last.
@@ -606,57 +600,55 @@ defmodule Phantom.Dashboard.SessionTraceTest do
   end
 
   describe "the session" do
-    test "has its client, age, calls and stream above them" do
-      id = Sessions.start(Sessions.id(41 * 60 + 30, "18ec759d"))
+    test "has its client, age and calls above them" do
+      id = Sessions.id(41 * 60 + 30, "18ec759d")
       record(0, session_id: id)
 
       assert facts(open_id(id)) == [
                "Client acme-support 2.3.0",
                "Protocol 2025-11-25",
                "Age 41 min",
-               "Calls 1",
-               "Stream None"
+               "Calls 1"
              ]
-
-      open_stream(id)
-      assert "Stream Open on #{node()}" in facts(open_id(id))
     end
 
     test "has no age when Phantom didn't make its ID, though it can look like one" do
       for id <- ~w[a-client-made-this-one -fffffff-ffff-7000-8000-000000000001
                    019b4c1e-7a10-7000-8000-not-hex00002] do
-        id |> Sessions.start() |> then(&record(0, session_id: &1))
+        record(0, session_id: id)
         facts = facts(open_id(id))
         assert "Client acme-support 2.3.0" in facts
         refute Enum.any?(facts, &String.starts_with?(&1, "Age"))
       end
     end
 
-    test "links to a live trace of its process, which that page doesn't start itself" do
+    test "isn't found without calls in the history, though Phantom knows it" do
       id = Sessions.start(Sessions.id(60, "18ec759d"))
-      record(0, session_id: id)
-      refute has_element?(open_id(id), "#session-trace a", "Watch this session's process live")
-
-      pid = open_stream(id)
-      view = id |> open_id() |> click("#session-trace a", "Watch this session's process live")
-
-      assert_patch(
-        view,
-        "/runtime/trace?" <> URI.encode_query(node: to_string(node()), process: inspect(pid))
-      )
-
-      assert has_element?(view, "#trace-start option[selected][value=messages_to]")
-      assert has_element?(view, "#trace-start input[value='#{inspect(pid)}']")
-      refute has_element?(view, "#trace-start button[disabled]")
-      refute has_element?(view, "#trace h2")
-    end
-
-    test "is known without calls" do
-      id = Sessions.start(Sessions.id(60, "18ec759d"))
+      pid = Sessions.open_stream(id)
+      on_exit(fn -> Process.exit(pid, :kill) end)
       start_supervised!(Recorder)
       view = open_id(id)
-      assert "Client acme-support 2.3.0" in facts(view)
-      assert has_element?(view, "#session-trace", "The history has no calls of this session.")
+      assert facts(view) == []
+      assert has_element?(view, "#session-trace", "No calls with this ID.")
+    end
+
+    test "is that of the mcp-session-id a 2026-07-28 client sends" do
+      Phantom.Cache.register(MCPRouter)
+      start_supervised!(Recorder)
+
+      for {id, sent} <- [{"1", @session}, {"2", @session}, {"3", nil}] do
+        MCP.modern(id, "tools/call", MCP.tool("echo"), mcp_session_id: sent)
+        assert_receive {:conn, _conn}, @timeout
+      end
+
+      :sys.get_state(Recorder)
+
+      for id <- [@session, "18ec759d"] do
+        view = open_id(id)
+        assert ["tools/call", "tools/call"] = names(rows(view))
+        assert "Protocol 2026-07-28" in facts(view)
+        refute render(view) =~ @session
+      end
     end
   end
 
@@ -934,32 +926,6 @@ defmodule Phantom.Dashboard.SessionTraceTest do
                "#session-trace",
                "No calls with this ID on the nodes that answered."
              )
-    end
-
-    test "finds the process of a session whose stream another node has", %{other: other} do
-      start_history(other)
-      id = Sessions.start(Sessions.id(60, "18ec759d"))
-      pid = :erpc.call(other, Sessions, :open_stream, [id])
-      on_exit(fn -> Process.exit(pid, :kill) end)
-      record(0, session_id: id)
-      wait_until(fn -> Phantom.Tracker.list_sessions() != [] end)
-
-      view = open_id(id)
-      assert "Stream Open on #{other}" in facts(view)
-      local = :erpc.call(other, Kernel, :inspect, [pid])
-
-      assert has_element?(
-               view,
-               "#session-trace a[href='/runtime/trace?#{URI.encode_query(node: "#{other}", process: local)}']"
-             )
-    end
-
-    defp wait_until(fun, tries \\ 200) do
-      cond do
-        fun.() -> :ok
-        tries == 0 -> flunk("it never happened")
-        true -> receive after: (10 -> wait_until(fun, tries - 1))
-      end
     end
   end
 
