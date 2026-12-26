@@ -534,12 +534,18 @@ defmodule Phantom.Tools.Runtime.Collect do
   # The name of a port that runs a command is all of it, and its arguments can
   # hold a secret. A path that's a file has none, whatever is in it.
   defp program(name) do
-    name = to_string(name)
+    name = from_bytes(name)
 
     case name |> String.trim_leading() |> String.split(~r/[\s<>|&;()`]+/, parts: 2) do
       [program] -> program
       [program, _arguments] -> if executable?(name), do: name, else: program <> " …"
     end
+  end
+
+  # The name is a list of the bytes the port was opened with, not of characters.
+  defp from_bytes(name) do
+    bytes = :erlang.list_to_binary(name)
+    if String.valid?(bytes), do: bytes, else: List.to_string(name)
   end
 
   defp executable?(name),

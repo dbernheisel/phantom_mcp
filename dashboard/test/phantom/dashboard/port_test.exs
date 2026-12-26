@@ -10,6 +10,8 @@ defmodule Phantom.Dashboard.PortTest do
   alias Phantom.DashboardTest.Peer
   alias Phantom.DashboardTest.TLS
 
+  doctest PortReader
+
   @endpoint Phantom.DashboardTest.Endpoint
   @timeout to_timeout(second: 5)
   @loopback {127, 0, 0, 1}

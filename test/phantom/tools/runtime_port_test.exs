@@ -285,15 +285,22 @@ defmodule Phantom.Tools.RuntimePortTest do
 
     @tag :tmp_dir
     test "has all of a path with a space in it, and never an argument", %{tmp_dir: tmp_dir} do
-      path = Path.join([tmp_dir, "My App", "cat"])
-      File.mkdir_p!(Path.dirname(path))
-      File.ln_s!(System.find_executable("cat"), path)
-      port = Port.open({:spawn_executable, path}, [:binary, args: ["-", @secret]])
-      assert read(inspect(port)).name == path
+      [path | _] =
+        paths = for dir <- ["My App", "Voilà 日本"], do: Path.join([tmp_dir, dir, "cat"])
+
+      for path <- paths do
+        File.mkdir_p!(Path.dirname(path))
+        File.ln_s!(System.find_executable("cat"), path)
+        opts = [:binary, :stderr_to_stdout, args: ["-", @secret]]
+        port = Port.open({:spawn_executable, path}, opts)
+        assert read(inspect(port)).name == path
+        assert path in Enum.map(elem(Runtime.ports(%{"limit" => 500}), 1).rows, & &1.name)
+      end
 
       for {command, name} <- [
             {" cat - #{@secret}", "cat …"},
             {"cat<&0 #{@secret}", "cat …"},
+            {"#{tmp_dir}/Voilà/cat #{@secret}", "#{tmp_dir}/Voilà/cat …"},
             {"\"#{path}\" - #{@secret}", "\"#{Path.join(tmp_dir, "My")} …"}
           ] do
         port = Port.open({:spawn, command}, [:binary, :stderr_to_stdout])
