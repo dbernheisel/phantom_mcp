@@ -257,13 +257,13 @@ defmodule Phantom.Tools.RuntimePortTest do
     end
 
     test "names the program without its arguments, also in the list" do
-      port = Port.open({:spawn, "sleep 30 #{@secret}"}, [:binary, :stderr_to_stdout])
+      port = Port.open({:spawn, "cat - #{@secret}"}, [:binary, :stderr_to_stdout])
       ref = inspect(port)
       row = read(ref)
-      assert row.name == "sleep …"
+      assert row.name == "cat …"
 
       {:ok, %{rows: rows}} = Runtime.ports(%{}, max_rows: 10_000, max_bytes: 10_000_000)
-      assert %{name: "sleep …"} = Enum.find(rows, &(&1.port == ref))
+      assert %{name: "cat …"} = Enum.find(rows, &(&1.port == ref))
       refute JSON.encode!([row | rows]) =~ @secret
     end
 

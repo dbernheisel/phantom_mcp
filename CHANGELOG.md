@@ -69,6 +69,14 @@
   saying so. Every socket has its `state`, `type` and `module`, and
   `:max_collect` counts ports and sockets together. See the
   [Runtime Tools](guides/runtime_tools.md) guide.
+- New: `runtime_port`, a runtime tool that reads one port or socket in detail: its
+  traffic, socket options, memory, OS process, links and monitors, and for a TLS
+  connection its protocol, cipher and the subject of the peer's certificate. A stuck
+  process gets a second to answer, and the row says when it didn't. `runtime_ports`
+  has each socket's `socket` and each port's `registered_name`, to ask for one by. See
+  the [Runtime Tools](guides/runtime_tools.md) guide.
+- Security: `runtime_ports` shows only the program of a port that runs a command, with
+  `…` for its arguments. They can hold a secret, and showed in the port's `name`.
 - New: `runtime_process` shows a process's label, group leader, stack size,
   garbage collection, error handler and the processes it suspends, and
   `runtime_processes` shows labels. `runtime_supervisors` lists the processes

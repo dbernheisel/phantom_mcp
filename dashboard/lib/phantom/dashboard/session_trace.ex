@@ -96,7 +96,7 @@ defmodule Phantom.Dashboard.SessionTrace do
   end
 
   # The calls of another ID don't stay while this one's are read.
-  defp same?(%{selected: node, find: find, read: read}), do: match?({^node, _, ^find, _}, read)
+  defp same?(%{selected: node, find: find, read: read}), do: match?({^node, _, ^find, _, _}, read)
 
   ## The ID that's looked for
 

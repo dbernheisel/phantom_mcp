@@ -92,7 +92,8 @@ defmodule Phantom.Dashboard.Components do
   @doc """
   Where a page is, for the node picked. Without one, for the node that serves
   it. On Processes, it can have the process opened too, or as `linked` the LiveView
-  whose processes to list, `{:live_view, name}`. On Session trace, `linked` is the
+  whose processes to list, `{:live_view, name}`. On Ports, `linked` is the port opened,
+  `{:port, ref}`. On Session trace, `linked` is the
   session or trace to show, as `SessionTrace.linked/1` has it.
   """
   def page_path(base_path, page, node, process \\ nil, linked \\ nil)
@@ -252,6 +253,64 @@ defmodule Phantom.Dashboard.Components do
   def queue_level(waiting) when waiting >= 1_000, do: :hot
   def queue_level(waiting) when waiting >= 100, do: :warn
   def queue_level(_waiting), do: nil
+
+  @doc """
+  What a node's column says when one process or port couldn't be read there.
+
+      iex> Enum.map(["timeout", "** (UndefinedFunctionError)"], &Phantom.Dashboard.Components.unread/1)
+      ["Didn't answer", "Couldn't be read"]
+  """
+  def unread(error) when error in ["timeout", "noconnection", "not connected"],
+    do: "Didn't answer"
+
+  def unread(_error), do: "Couldn't be read"
+
+  @doc "A process, which links to its page when the dashboard is around it, at `base_path`."
+  attr :pid, :string, required: true, doc: "as its own node writes it"
+  attr :name, :string, required: true
+  attr :node, :string, required: true
+  attr :base_path, :string, required: true
+
+  def process_link(%{base_path: nil} = assigns), do: ~H"<code>{@name}</code>"
+
+  # A port or a process on another node isn't one that this node's page can open.
+  def process_link(%{pid: "#PID<0." <> _} = assigns) do
+    ~H"""
+    <.link patch={page_path(@base_path, %{path: "processes"}, @node, @pid)}><code>{@name}</code></.link>
+    """
+  end
+
+  def process_link(assigns), do: ~H"<code>{@name}</code>"
+
+  @doc """
+  What a port is, from its runtime type.
+
+      iex> Phantom.Dashboard.Components.port_type(%{type: "stream", local_address: "127.0.0.1:80"})
+      "tcp"
+  """
+  # A Unix domain socket has a path for an address.
+  def port_type(%{local_address: "/" <> _}), do: "unix"
+  def port_type(%{type: "stream"}), do: "tcp"
+  def port_type(%{type: "dgram"}), do: "udp"
+  def port_type(%{type: type}), do: type
+
+  @doc """
+  A port's state in a word. The runtime's drivers name the same states differently, several
+  at a time.
+
+      iex> Enum.map([nil, ["listen", "open"], ["bound", "listening"]], &Phantom.Dashboard.Components.port_state/1)
+      [nil, "listening", "listening"]
+  """
+  def port_state(nil), do: nil
+
+  def port_state(states) do
+    cond do
+      "connected" in states -> "connected"
+      "listen" in states or "listening" in states -> "listening"
+      "bound" in states -> "bound"
+      true -> Enum.join(states, ", ")
+    end
+  end
 
   @doc """
   How many rows are shown, of how many.
