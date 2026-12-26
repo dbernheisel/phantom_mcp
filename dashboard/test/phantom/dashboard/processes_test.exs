@@ -161,7 +161,7 @@ defmodule Phantom.Dashboard.ProcessesTest do
 
     test "are the only ones listed, without those of a name that ends the same" do
       running(ShopWeb.HomeLive, :dashboard_shop)
-      running(WorkshopWeb.HomeLive, :dashboard_workshop)
+      running(MyApp.ShopWeb.HomeLive, :dashboard_other_shop)
       busy(:dashboard_not_live, 2_000)
       view = open("/runtime/processes?live_view=ShopWeb.HomeLive")
 

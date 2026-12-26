@@ -510,7 +510,7 @@ defmodule Phantom.Tools.RuntimeTest do
     test "keeps only the processes that run a LiveView", %{session: session, test: test} do
       for {live_view, name} <- [
             {ShopWeb.HomeLive, :"#{test} shop"},
-            {WorkshopWeb.HomeLive, :"#{test} workshop"}
+            {MyApp.ShopWeb.HomeLive, :"#{test} other"}
           ],
           do: labeled({Phoenix.LiveView, live_view, "lv:phx-1"}, name)
 
