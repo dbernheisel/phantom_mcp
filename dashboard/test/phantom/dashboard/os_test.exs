@@ -77,6 +77,7 @@ defmodule Phantom.Dashboard.OSTest do
       nodes: ["a@host"],
       selected: "a@host",
       runtime_opts: [],
+      sort: {"used", :desc},
       os: AsyncResult.ok(result)
     })
     |> LazyHTML.from_fragment()

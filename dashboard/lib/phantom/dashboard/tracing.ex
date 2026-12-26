@@ -73,6 +73,7 @@ defmodule Phantom.Dashboard.Tracing do
     window_ms = window_ms(opts)
     args = Map.put(args, "window_ms", window_ms)
     timeout = (opts[:timeout] || @timeout) + window_ms
+    opts = Page.whole_opts(opts)
     started_at = DateTime.utc_now()
 
     assign_async(
@@ -80,6 +81,7 @@ defmodule Phantom.Dashboard.Tracing do
       :trace,
       fn ->
         {answers, errors} = on_nodes([selected], Runtime, function, [args, opts], timeout)
+        answers = for {node, answer} <- answers, do: {node, Page.whole(answer)}
 
         {:ok,
          %{

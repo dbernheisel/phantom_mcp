@@ -350,6 +350,10 @@ defmodule Phantom.Dashboard.Components do
   attr :sort, :any, required: true
   attr :myself, :any, required: true
   attr :event, :string, default: "sort"
+  attr :rows, :list, default: nil, doc: "the table's, as one row has nothing to sort"
+
+  def sort_headers(%{rows: [_only]} = assigns),
+    do: ~H"<th :for={{_by, title, class} <- @columns} class={class}>{title}</th>"
 
   def sort_headers(assigns) do
     ~H"""
@@ -382,22 +386,67 @@ defmodule Phantom.Dashboard.Components do
   def toggle_sort(_sort, by), do: {by, :asc}
 
   @doc """
+  The `sort` picked, or the table's `default` when none is, or when the column picked isn't
+  one of the table's now, such as **Node** with one node.
+
+      iex> columns = [{"queue", "Queue", nil}, {"available", "Available", "num"}]
+      iex> for sort <- [{"queue", :asc}, {"node", :asc}, nil],
+      ...>     do: Phantom.Dashboard.Components.shown_sort(sort, columns, {"available", :desc})
+      [{"queue", :asc}, {"available", :desc}, {"available", :desc}]
+  """
+  def shown_sort({by, _direction} = sort, columns, default),
+    do: if(List.keymember?(columns, by, 0), do: sort, else: default)
+
+  def shown_sort(nil, _columns, default), do: default
+
+  @doc """
   Sorts rows by what `value` has of each, such as its bytes and not their text. Rows
-  without a value are last either way. It's for a page that has every row: one that cuts
-  them has its reader sort first.
+  without a value, or with an empty one, are last either way, and without a sort they stay
+  as they are. It's for a page that has every row: one that cuts them has its reader sort
+  first.
 
       iex> rows = [%{bytes: 1_258_291}, %{bytes: nil}, %{bytes: 921_600}]
       iex> Phantom.Dashboard.Components.sort_rows(rows, {"size", :asc}, & &1.bytes)
       [%{bytes: 921_600}, %{bytes: 1_258_291}, %{bytes: nil}]
   """
+  def sort_rows(rows, nil, _value), do: rows
+
   def sort_rows(rows, {_by, direction}, value) do
-    {without, with_value} = Enum.split_with(rows, &is_nil(value.(&1)))
+    {without, with_value} = Enum.split_with(rows, &(value.(&1) in [nil, "", []]))
     Enum.sort_by(with_value, &comparable(value.(&1)), direction) ++ without
   end
 
   # As terms, DateTimes compare by their fields and not by time.
   defp comparable(%DateTime{} = at), do: DateTime.to_unix(at, :microsecond)
   defp comparable(value), do: value
+
+  @doc "How many of a table's rows are shown, when that's not all of them."
+  attr :shown, :integer, required: true, doc: "the most there can be"
+  attr :rows, :list, required: true, doc: "all of them"
+
+  def cut_rows(assigns) do
+    ~H"""
+    <p :if={length(@rows) > @shown} class="mute">
+      Showing {format_number(@shown)} of {format_number(length(@rows))}.
+    </p>
+    """
+  end
+
+  @doc """
+  A version to sort by, with its numbers as numbers.
+
+      iex> Enum.sort_by(["1.10.0", "1.9.0"], &Phantom.Dashboard.Components.numbers_apart/1)
+      ["1.9.0", "1.10.0"]
+  """
+  # It can be any text, such as one that a client gives.
+  def numbers_apart(version) do
+    for [part] <- Regex.scan(~r/\d+|\D+/, version) do
+      case Integer.parse(part) do
+        {number, ""} -> number
+        _text -> part
+      end
+    end
+  end
 
   @doc """
   How many rows are shown, of how many.

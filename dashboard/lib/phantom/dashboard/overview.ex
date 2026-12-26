@@ -20,8 +20,16 @@ defmodule Phantom.Dashboard.Overview do
 
   @measured_ms to_timeout(second: 5)
 
+  @allocators [
+    {"name", "Allocator", nil},
+    {"used_bytes", "In use", "num"},
+    {"allocated_bytes", "Allocated", "num"},
+    {"max_allocated_bytes", "Highest since start", "num"}
+  ]
+
   @impl true
-  def mount(socket), do: {:ok, assign(socket, allocators: false, change: nil)}
+  def mount(socket),
+    do: {:ok, assign(socket, allocators: false, change: nil, sort: {"allocated_bytes", :desc})}
 
   @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
@@ -31,6 +39,11 @@ defmodule Phantom.Dashboard.Overview do
     socket = assign(socket, allocators: params["allocators"] == "true")
     {:noreply, read_memory(socket)}
   end
+
+  # One sort for the table of each node.
+  def handle_event("sort", %{"by" => by}, socket)
+      when by in ~w[name used_bytes allocated_bytes max_allocated_bytes],
+      do: {:noreply, assign(socket, sort: toggle_sort(socket.assigns.sort, by))}
 
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
@@ -59,6 +72,8 @@ defmodule Phantom.Dashboard.Overview do
 
   @impl true
   def render(assigns) do
+    assigns = assign(assigns, :columns, @allocators)
+
     ~H"""
     <div>
       <.page
@@ -108,14 +123,16 @@ defmodule Phantom.Dashboard.Overview do
             <table>
               <thead>
                 <tr>
-                  <th>Allocator</th>
-                  <th class="num">In use</th>
-                  <th class="num">Allocated</th>
-                  <th class="num">Highest since start</th>
+                  <.sort_headers
+                    rows={row.allocators}
+                    sort={@sort}
+                    columns={@columns}
+                    myself={@myself}
+                  />
                 </tr>
               </thead>
               <tbody>
-                <tr :for={allocator <- row.allocators}>
+                <tr :for={allocator <- sort_rows(row.allocators, @sort, &value(&1, @sort))}>
                   <td><code>{allocator.name}</code></td>
                   <td class="num">{format_bytes(allocator.used_bytes)}</td>
                   <td class="num">{format_bytes(allocator.allocated_bytes)}</td>
@@ -129,6 +146,8 @@ defmodule Phantom.Dashboard.Overview do
     </div>
     """
   end
+
+  defp value(allocator, {by, _direction}), do: allocator[String.to_existing_atom(by)]
 
   # The versions the nodes run, which differ during an upgrade.
   defp versions(rows) do

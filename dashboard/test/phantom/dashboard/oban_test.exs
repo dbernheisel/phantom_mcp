@@ -17,8 +17,6 @@ defmodule Phantom.Dashboard.ObanTest do
 
   @endpoint Phantom.DashboardTest.Endpoint
   @timeout to_timeout(second: 5)
-  # Bytes. A row has about 320.
-  @two_rows 800
 
   defp open(path \\ "/runtime/oban") do
     {:ok, view, _html} = live(build_conn(), path)
@@ -97,7 +95,7 @@ defmodule Phantom.Dashboard.ObanTest do
       insert_jobs("mailers", "retryable", 3)
 
       view = open()
-      assert has_element?(view, "header .meta", "2 queues, most available jobs first")
+      assert has_element?(view, "header .meta", "2 queues")
       assert has_element?(view, "tbody tr:first-child", ~r/default\s+12\s+4\s+0/)
       assert has_element?(view, "tbody tr:last-child", ~r/mailers\s+0\s+0\s+3/)
       assert has_element?(view, "td .warn", "3")
@@ -200,17 +198,17 @@ defmodule Phantom.Dashboard.ObanTest do
       ObanNode.start(other, Path.join(tmp_dir, "other.db"), [{"x", 20}, {"y", 3}, {"z", 1}])
 
       view = open("/runtime/oban?node=all")
-      assert has_element?(view, "header .meta", "7 queues, most available jobs first")
+      assert has_element?(view, "header .meta", "7 queues")
       assert queues(view) == ~w[x a b c y z mailers]
 
       view = open_all(max_rows: 3)
-      assert has_element?(view, "header .meta", "Top 3 of 7, most available jobs first")
+      assert has_element?(view, "header .meta", "Top 3 of 7")
       assert queues(view) == ~w[x a b]
 
-      # Room for two of each node's. It leaves out c, so y, which is shorter, too.
-      view = open_all(max_bytes: @two_rows)
-      assert has_element?(view, "header .meta", "Top 3 of 7, most available jobs first")
-      assert queues(view) == ~w[x a b]
+      # A cap for a model's context, which would leave some out before the page sorts them.
+      view = open_all(max_bytes: 800)
+      assert has_element?(view, "header .meta", "7 queues")
+      assert queues(view) == ~w[x a b c y z mailers]
     end
 
     test "doesn't show jobs it couldn't count as none" do

@@ -16,13 +16,42 @@ defmodule Phantom.Dashboard.CallLatency do
 
   import Phantom.Dashboard.Components
 
+  alias Phantom.Dashboard.Page
   alias Phantom.Dashboard.Tracing
+
+  @messages [
+    {"request", "Message", nil},
+    {"count", "Count", "num"},
+    {"wait_p50_us", "Wait p50", "num"},
+    {"wait_p95_us", "Wait p95", "num"},
+    {"handle_p50_us", "Handling p50", "num"},
+    {"handle_p95_us", "Handling p95", "num"},
+    {"handle_max_us", "Handling max", "num"}
+  ]
+  @callers [
+    {"caller", "Caller", nil},
+    {"calls", "Calls", "num"},
+    {"blocked_total_us", "Blocked in all", "num"},
+    {"blocked_max_us", "Longest", "num"}
+  ]
+  @default_sorts %{messages: nil, callers: {"blocked_total_us", :desc}}
+
+  @impl true
+  def mount(socket), do: {:ok, assign(socket, sorts: @default_sorts)}
 
   @impl true
   def update(assigns, socket),
     do: {:ok, Tracing.update(assigns, socket, %{"target" => ""})}
 
   @impl true
+  def handle_event("sort", %{"by" => by}, socket)
+      when by in ~w[request count wait_p50_us wait_p95_us handle_p50_us handle_p95_us handle_max_us],
+      do: {:noreply, Page.toggle_sort(socket, :messages, by)}
+
+  def handle_event("sort_callers", %{"by" => by}, socket)
+      when by in ~w[caller calls blocked_total_us blocked_max_us],
+      do: {:noreply, Page.toggle_sort(socket, :callers, by)}
+
   def handle_event(event, params, socket),
     do: {:noreply, Tracing.handle_event(event, params, socket, &prepare/1)}
 
@@ -66,6 +95,9 @@ defmodule Phantom.Dashboard.CallLatency do
             summary={hd(section(result, "summary"))}
             messages={section(result, "calls") ++ section(result, "messages")}
             callers={section(result, "callers")}
+            sorts={@sorts}
+            shown={Page.max_rows(@runtime_opts)}
+            myself={@myself}
           />
         </Tracing.outcome>
         <p class="mute">Refresh checks whether a trace is running. Only the button starts one.</p>
@@ -80,7 +112,16 @@ defmodule Phantom.Dashboard.CallLatency do
   defp waiting(nil), do: "–"
   defp waiting(count), do: format_number(count)
 
+  # A caller's name is there when it has one.
+  defp value(row, {"caller", _direction}), do: row[:name] || row.caller
+  defp value(row, {by, _direction}), do: row[String.to_existing_atom(by)]
+
+  defp sorted(rows, sort, shown),
+    do: rows |> sort_rows(sort, &value(&1, sort)) |> Enum.take(shown)
+
   defp measured(assigns) do
+    assigns = assign(assigns, message_columns: @messages, caller_columns: @callers)
+
     ~H"""
     <section>
       <h2>
@@ -104,21 +145,24 @@ defmodule Phantom.Dashboard.CallLatency do
       <p :if={@messages == []}>It handled no messages that arrived in that time.</p>
       <%= if @messages != [] do %>
         <h2>Messages</h2>
+        <p :if={@sorts.messages == nil and match?([_, _ | _], @messages)} class="mute">
+          Calls first, and those that took the most time in all first.
+        </p>
+        <.cut_rows rows={@messages} shown={@shown} />
         <div class="scroll">
           <table aria-label="Messages">
             <thead>
               <tr>
-                <th>Message</th>
-                <th class="num">Count</th>
-                <th class="num">Wait p50</th>
-                <th class="num">Wait p95</th>
-                <th class="num">Handling p50</th>
-                <th class="num">Handling p95</th>
-                <th class="num">Handling max</th>
+                <.sort_headers
+                  rows={@messages}
+                  sort={@sorts.messages}
+                  columns={@message_columns}
+                  myself={@myself}
+                />
               </tr>
             </thead>
             <tbody>
-              <tr :for={message <- @messages}>
+              <tr :for={message <- sorted(@messages, @sorts.messages, @shown)}>
                 <td class="wrap"><code>{message.request}</code></td>
                 <td class="num">{format_number(message.count)}</td>
                 <td
@@ -141,19 +185,23 @@ defmodule Phantom.Dashboard.CallLatency do
         </div>
       <% end %>
       <%= if @callers != [] do %>
-        <h2>Callers, by how long they were blocked</h2>
+        <h2>Callers, and how long they were blocked</h2>
+        <.cut_rows rows={@callers} shown={@shown} />
         <div class="scroll">
           <table aria-label="Callers">
             <thead>
               <tr>
-                <th>Caller</th>
-                <th class="num">Calls</th>
-                <th class="num">Blocked in all</th>
-                <th class="num">Longest</th>
+                <.sort_headers
+                  rows={@callers}
+                  sort={@sorts.callers}
+                  event="sort_callers"
+                  columns={@caller_columns}
+                  myself={@myself}
+                />
               </tr>
             </thead>
             <tbody>
-              <tr :for={caller <- @callers}>
+              <tr :for={caller <- sorted(@callers, @sorts.callers, @shown)}>
                 <td class="wrap"><code>{caller[:name] || caller.caller}</code></td>
                 <td class="num">{format_number(caller.calls)}</td>
                 <td class="num">{format_microseconds(caller.blocked_total_us)}</td>

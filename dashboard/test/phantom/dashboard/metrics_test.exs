@@ -59,7 +59,7 @@ defmodule Phantom.Dashboard.MetricsTest do
     assert has_element?(view, "h2", "History")
 
     assert [["dashboard_test.checkout.memory", "", "2", "–", "3.0 MB", "–", "–", from_to]] =
-             rows(view, "h2 + .scroll table")
+             rows(view, "h2 + div table")
 
     assert from_to =~ ~r/^2025-12-23 14:26:40 to 2025-12-23 14:27:40$/
   end

@@ -154,6 +154,49 @@ defmodule Phantom.Dashboard.Page do
     {:ok, %{result | notes: result.notes -- [note]}}
   end
 
+  # More rows than a page's table has in most applications.
+  @whole_rows 5_000
+  @whole_bytes 5_000_000
+
+  @doc """
+  Calls one of `Phantom.Tools.Runtime`'s functions for every row, for a page that sorts them
+  itself before it shows the first `max_rows/1`. The result says so when there are too many.
+  """
+  def read_whole(runtime_function, args, opts),
+    do: args |> runtime_function.(whole_opts(opts)) |> whole()
+
+  @doc "The options to call one of `Phantom.Tools.Runtime`'s functions with for every row."
+  def whole_opts(opts) do
+    caps = [max_rows: max(@whole_rows, max_rows(opts)), max_bytes: @whole_bytes]
+    Keyword.merge(opts, caps)
+  end
+
+  @doc "What such a call answered, which says so when there are more."
+  def whole({:ok, _result} = answer) do
+    {:ok, result} = without_count_note(answer)
+    {:ok, %{result | notes: result.notes ++ unread(length(result.rows), result.total)}}
+  end
+
+  def whole(error), do: error
+
+  defp unread(read, total) when read < total do
+    [
+      "Only the first #{Components.format_number(read)} of #{Components.format_number(total)} " <>
+        "rows were read. A sort leaves out the rest."
+    ]
+  end
+
+  defp unread(_read, _total), do: []
+
+  @doc """
+  The options to read rows with that have a list each, for a page that sorts the lists: the
+  runtime cuts them to fit 50 KB for all nodes together, unless the host set its `:max_bytes`.
+  """
+  def whole_lists(opts), do: Keyword.put_new(opts, :max_bytes, @whole_bytes)
+
+  @doc "How many of its rows a page shows: the host's `:max_rows`, or 100."
+  def max_rows(runtime_opts), do: runtime_opts[:max_rows] || 100
+
   @doc "How long to measure for: `wanted_ms`, or the host's `:max_window_ms` when that's less."
   def window_ms(runtime_opts, wanted_ms),
     do: min(wanted_ms, runtime_opts[:max_window_ms] || wanted_ms)

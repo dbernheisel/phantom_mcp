@@ -31,10 +31,13 @@ defmodule Phantom.Dashboard.Supervisors do
   # web server alone has more children, which would hide the application's.
   @caps [max_rows: 1_000, max_bytes: 500_000]
 
+  @columns [{"name", "Process", nil}, {"kind", "Kind", nil}, {"children", "Children", "num"}]
+
   @impl true
   def mount(socket) do
     app = Application.get_application(socket.endpoint) || :phantom_mcp_dashboard
-    {:ok, assign(socket, application: to_string(app), view: "table", map_script: nil)}
+    app = to_string(app)
+    {:ok, assign(socket, application: app, view: "table", map_script: nil, sort: nil)}
   end
 
   @impl true
@@ -46,6 +49,9 @@ defmodule Phantom.Dashboard.Supervisors do
 
   def handle_event("show", %{"view" => view}, socket) when view in ~w[table map],
     do: {:noreply, assign(socket, view: view)}
+
+  def handle_event("sort", %{"by" => by}, socket) when by in ~w[name kind children],
+    do: {:noreply, assign(socket, sort: toggle_sort(socket.assigns.sort, by))}
 
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
@@ -151,6 +157,8 @@ defmodule Phantom.Dashboard.Supervisors do
           node={shown(result, @selected)}
           application={@application}
           script={@view == "map" && @map_script}
+          sort={@sort}
+          myself={@myself}
         />
       </.page>
     </div>
@@ -164,19 +172,24 @@ defmodule Phantom.Dashboard.Supervisors do
   end
 
   defp tree(%{script: script} = assigns) when script in [nil, false] do
+    %{read: %{tree: tree}, sort: sort} = assigns
+    assigns = assign(assigns, columns: @columns, siblings: SupervisorTree.most_siblings(tree))
+    assigns = assign(assigns, :rows, tree |> SupervisorTree.sort(sort) |> SupervisorTree.rows())
+
     ~H"""
     <.cut read={@read} />
+    <p :if={@sort == nil and match?([_, _ | _], @siblings)} class="mute">
+      The children are in their supervisor's own order.
+    </p>
     <div class="scroll">
       <table>
         <thead>
           <tr>
-            <th>Process</th>
-            <th>Kind</th>
-            <th class="num">Children</th>
+            <.sort_headers rows={@siblings} sort={@sort} columns={@columns} myself={@myself} />
           </tr>
         </thead>
         <tbody>
-          <tr :for={row <- SupervisorTree.rows(@read.tree)}>
+          <tr :for={row <- @rows}>
             <td class="wrap">
               <span :for={_level <- 1..row.level//1} class="indent"></span>
               <span :if={row.error} class="bad">Couldn't list the children: {row.error}</span>

@@ -27,13 +27,20 @@ defmodule Phantom.Dashboard.System do
   alias Phantom.Tools.Runtime
 
   @impl true
+  def mount(socket), do: {:ok, assign(socket, sort: {"name", :asc})}
+
+  @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
   @impl true
+  def handle_event("sort", %{"by" => by}, socket)
+      when by in ~w[name version description started],
+      do: {:noreply, assign(socket, sort: toggle_sort(socket.assigns.sort, by))}
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp read(socket), do: Page.read(socket, :system, &Runtime.system/2)
+  defp read(socket), do: Page.read(socket, :system, &Runtime.system(&1, Page.whole_lists(&2)))
 
   @impl true
   def render(assigns) do
@@ -60,14 +67,21 @@ defmodule Phantom.Dashboard.System do
             <table>
               <thead>
                 <tr>
-                  <th>Application</th>
-                  <th>Version</th>
-                  <th>Description</th>
-                  <th>Started</th>
+                  <.sort_headers
+                    rows={row.applications}
+                    sort={@sort}
+                    myself={@myself}
+                    columns={[
+                      {"name", "Application", nil},
+                      {"version", "Version", nil},
+                      {"description", "Description", nil},
+                      {"started", "Started", nil}
+                    ]}
+                  />
                 </tr>
               </thead>
               <tbody>
-                <tr :for={app <- row.applications}>
+                <tr :for={app <- sort_rows(row.applications, @sort, &value(&1, @sort))}>
                   <td><code>{app.name}</code></td>
                   <td>{app.version}</td>
                   <td class="wrap">{app.description}</td>
@@ -90,6 +104,11 @@ defmodule Phantom.Dashboard.System do
     </div>
     """
   end
+
+  defp value(app, {"name", _direction}), do: app.name
+  defp value(app, {"version", _direction}), do: numbers_apart(app.version)
+  defp value(app, {"description", _direction}), do: app.description
+  defp value(app, {"started", _direction}), do: app.started
 
   defp summary([row]), do: applications(row)
   defp summary(rows), do: count(length(rows), "node", "nodes")

@@ -6,7 +6,7 @@ defmodule Phantom.Dashboard.SessionReader do
   # its last request. The history has calls but not sessions, so those and their streams
   # are Phantom's own lists. Each node has a copy, so one that restarted lacks some.
 
-  import Phantom.Dashboard.Components, only: [sort_rows: 3]
+  import Phantom.Dashboard.Components, only: [numbers_apart: 1, sort_rows: 3]
   import Phantom.Dashboard.HistoryReader, only: [check_sorts: 2, cut: 1, given: 1]
 
   alias Phantom.Dashboard.HistoryReader
@@ -62,16 +62,6 @@ defmodule Phantom.Dashboard.SessionReader do
   defp value({"calls", _direction}), do: & &1.calls
   defp value({"failed", _direction}), do: & &1.error_rate
   defp value({"last_at", _direction}), do: & &1.last_at
-
-  # So that 1.9.0 is before 1.10.0. A client can give any text.
-  defp numbers_apart(version) do
-    for [part] <- Regex.scan(~r/\d+|\D+/, version) do
-      case Integer.parse(part) do
-        {number, ""} -> number
-        _text -> part
-      end
-    end
-  end
 
   # A read can have fewer rows than the one before.
   defp page(all, page) do

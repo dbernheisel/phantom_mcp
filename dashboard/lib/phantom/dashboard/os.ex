@@ -32,15 +32,23 @@ defmodule Phantom.Dashboard.OS do
   end
 
   @impl true
+  def mount(socket), do: {:ok, assign(socket, sort: {"used", :desc})}
+
+  @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
   @impl true
+  def handle_event("sort", %{"by" => by}, socket) when by in ~w[disk size used],
+    do: {:noreply, assign(socket, sort: toggle_sort(socket.assigns.sort, by))}
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
   defp read(socket),
     do:
-      Page.read(socket, :os, &Runtime.os/2, %{"window_ms" => cpu_ms(socket.assigns.runtime_opts)})
+      Page.read(socket, :os, &Runtime.os(&1, Page.whole_lists(&2)), %{
+        "window_ms" => cpu_ms(socket.assigns.runtime_opts)
+      })
 
   defp cpu_ms(runtime_opts), do: Page.window_ms(runtime_opts, @cpu_ms)
 
@@ -75,13 +83,16 @@ defmodule Phantom.Dashboard.OS do
             <table>
               <thead>
                 <tr>
-                  <th>Disk</th>
-                  <th>Size</th>
-                  <th class="num">Used</th>
+                  <.sort_headers
+                    rows={row.disks}
+                    sort={@sort}
+                    myself={@myself}
+                    columns={[{"disk", "Disk", nil}, {"size", "Size", nil}, {"used", "Used", "num"}]}
+                  />
                 </tr>
               </thead>
               <tbody>
-                <tr :for={disk <- row.disks}>
+                <tr :for={disk <- sort_rows(row.disks, @sort, &value(&1, @sort))}>
                   <td class="wrap"><code>{disk.mounted_on}</code></td>
                   <td>{format_bytes(disk.total_bytes)}</td>
                   <td class="num">{percent(disk.used_percent)}</td>
@@ -94,6 +105,10 @@ defmodule Phantom.Dashboard.OS do
     </div>
     """
   end
+
+  defp value(disk, {"disk", _direction}), do: disk.mounted_on
+  defp value(disk, {"size", _direction}), do: disk.total_bytes
+  defp value(disk, {"used", _direction}), do: disk.used_percent
 
   # A node that didn't answer may run it.
   defp summary(%{rows: [], errors: [_ | _]}), do: nil

@@ -107,6 +107,8 @@ defmodule Phantom.Dashboard.PhoenixTest do
           picker_target: nil,
           myself: nil,
           base_path: "/runtime",
+          runtime_opts: [],
+          sort: {"count", :desc},
           running: AsyncResult.ok(running)
         })
       )

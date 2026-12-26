@@ -10,7 +10,7 @@ defmodule Phantom.Dashboard.Phoenix do
       <.live_component module={Phantom.Dashboard.Phoenix} id="phoenix" />
 
   Give it `runtime_opts` to read with options of `Phantom.Tools.Runtime`, such
-  as `runtime_opts={[max_rows: 500]}` to list more than 100 of each.
+  as `runtime_opts={[max_rows: 500]}` to list more than 100.
   """
   use Phoenix.LiveComponent
 
@@ -19,13 +19,18 @@ defmodule Phantom.Dashboard.Phoenix do
   alias Phantom.Dashboard.Page
   alias Phantom.Tools.Runtime
 
+  @default_sort {"count", :desc}
+
   @impl true
-  def mount(socket), do: {:ok, assign(socket, base_path: nil)}
+  def mount(socket), do: {:ok, assign(socket, base_path: nil, sort: @default_sort)}
 
   @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
   @impl true
+  def handle_event("sort", %{"by" => by}, socket) when by in ~w[name node topics count],
+    do: {:noreply, assign(socket, sort: toggle_sort(socket.assigns.sort, by))}
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
@@ -39,14 +44,12 @@ defmodule Phantom.Dashboard.Phoenix do
 
     [endpoints | running] =
       ~w[endpoints channels live_views]
-      |> Task.async_stream(&Runtime.phoenix(Map.put(args, "show", &1), opts),
+      |> Task.async_stream(
+        fn show -> Page.read_whole(&Runtime.phoenix/2, Map.put(args, "show", show), opts) end,
         max_concurrency: 3,
         timeout: :infinity
       )
-      |> Enum.map(fn {:ok, result} ->
-        {:ok, result} = Page.without_count_note(result)
-        result
-      end)
+      |> Enum.map(fn {:ok, {:ok, result}} -> result end)
 
     results = [endpoints | running]
     rows = running |> Enum.flat_map(& &1.rows) |> Enum.sort_by(& &1.count, :desc)
@@ -77,37 +80,62 @@ defmodule Phantom.Dashboard.Phoenix do
       >
         <:meta :let={running}>
           <span :if={running.endpoints != []}>{endpoints(running.endpoints)}</span>
-          <span :if={length(running.rows) < running.total}>
-            {length(running.rows)} of {format_number(running.total)} channels and LiveViews
+          <span :if={Page.max_rows(@runtime_opts) < running.total}>
+            {Page.max_rows(@runtime_opts)} of {format_number(running.total)} channels and LiveViews
           </span>
         </:meta>
         <p :if={running.rows == [] and running.errors == [] and running.notes == []}>
           No channels or LiveViews are running.
         </p>
-        <div :if={running.rows != []} class="scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Channel / LiveView</th>
-                <th :if={@selected == "all"}>Node</th>
-                <th class="num">Topics</th>
-                <th class="num">Processes</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr :for={row <- running.rows}>
-                <td class="wrap"><.name row={row} base_path={@base_path} /></td>
-                <td :if={@selected == "all"}>{row.node}</td>
-                <td class="num">{row[:topics] && format_number(row.topics)}</td>
-                <td class="num">{format_number(row.count)}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <.running
+          :if={running.rows != []}
+          running={running.rows}
+          shown={Page.max_rows(@runtime_opts)}
+          sort={@sort}
+          node?={@selected == "all"}
+          base_path={@base_path}
+          myself={@myself}
+        />
       </.page>
     </div>
     """
   end
+
+  defp running(assigns) do
+    columns =
+      [{"name", "Channel / LiveView", nil}] ++
+        if(assigns.node?, do: [{"node", "Node", nil}], else: []) ++
+        [{"topics", "Topics", "num"}, {"count", "Processes", "num"}]
+
+    sort = shown_sort(assigns.sort, columns, @default_sort)
+    rows = assigns.running |> sort_rows(sort, &value(&1, sort)) |> Enum.take(assigns.shown)
+    assigns = assign(assigns, columns: columns, sort: sort, rows: rows)
+
+    ~H"""
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <.sort_headers rows={@running} sort={@sort} columns={@columns} myself={@myself} />
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={row <- @rows}>
+            <td class="wrap"><.name row={row} base_path={@base_path} /></td>
+            <td :if={@node?}>{row.node}</td>
+            <td class="num">{row[:topics] && format_number(row.topics)}</td>
+            <td class="num">{format_number(row.count)}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    """
+  end
+
+  defp value(row, {"name", _direction}), do: row[:module] || row.view
+  defp value(row, {"node", _direction}), do: row.node
+  defp value(row, {"topics", _direction}), do: row[:topics]
+  defp value(row, {"count", _direction}), do: row.count
 
   # Without the dashboard around it, the page has nowhere to link to.
   defp name(%{base_path: "" <> _, row: %{view: _, count: count}} = assigns) when count > 0 do
