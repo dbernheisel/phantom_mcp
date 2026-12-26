@@ -262,6 +262,17 @@ defmodule Phantom.Tools.Runtime.PortCollect do
 
   defp text({_encoding, value}), do: text(value)
   defp text(value) when is_binary(value), do: if(String.valid?(value), do: value)
-  defp text(value) when is_list(value), do: value |> List.to_string() |> text()
+
+  defp text(value) when is_list(value) do
+    case value |> Enum.map(&letter/1) |> :unicode.characters_to_binary() do
+      text when is_binary(text) -> text
+      _unreadable -> nil
+    end
+  end
+
   defp text(_value), do: nil
+
+  # ASN.1's wide strings have a letter past Latin-1 as its four bytes.
+  defp letter({a, b, c, d}), do: :binary.decode_unsigned(<<a, b, c, d>>)
+  defp letter(letter), do: letter
 end

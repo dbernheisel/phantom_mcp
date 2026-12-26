@@ -46,7 +46,7 @@ defmodule Phantom.Tools.RuntimePortTest do
     %{server_config: server, client_config: client} =
       :public_key.pkix_test_data(%{server_chain: chain, client_chain: chain})
 
-    server = if opts[:nameless], do: without_subject(server), else: server
+    server = if name = opts[:subject], do: with_subject(server, name), else: server
 
     asks = Keyword.get(opts, :asks_client, true)
     asked = [verify: if(asks, do: :verify_peer, else: :verify_none), fail_if_no_peer_cert: asks]
@@ -78,10 +78,10 @@ defmodule Phantom.Tools.RuntimePortTest do
   end
 
   # The client that gets it doesn't check who signed it.
-  defp without_subject(config) do
+  defp with_subject(config, name) do
     {type, der} = config[:key]
     {:OTPCertificate, certificate, _, _} = :public_key.pkix_decode_cert(config[:cert], :otp)
-    certificate = put_elem(certificate, 6, {:rdnSequence, []})
+    certificate = put_elem(certificate, 6, {:rdnSequence, name})
     key = :public_key.der_decode(type, der)
     Keyword.put(config, :cert, :public_key.pkix_sign(certificate, key))
   end
@@ -228,8 +228,21 @@ defmodule Phantom.Tools.RuntimePortTest do
     end
 
     test "has an empty subject when the peer's certificate names nobody" do
-      %{client: client} = tls(nameless: true)
+      %{client: client} = tls(subject: [])
       assert %{protocol: "tlsv1.3", peer_subject: ""} = read(inspect(client)).tls
+    end
+
+    # As Erlang has them: a letter past Latin-1 is a tuple, and half a pair is none.
+    for {what, value, subject} <- [
+          {"a letter outside Latin", {:bmpString, [{0, 0, 0x65, 0xE5}, ?a]}, "CN=日a"},
+          {"wider letters", {:universalString, [{0, 0, 0x65, 0xE5}]}, "CN=日"},
+          {"a name it can't read", {:bmpString, [{0, 0, 0xD8, 0x3D}]}, ""}
+        ] do
+      test "has its group when the peer's certificate has #{what}" do
+        name = [[{:AttributeTypeAndValue, {2, 5, 4, 3}, unquote(Macro.escape(value))}]]
+        %{client: client} = tls(subject: name)
+        assert %{protocol: "tlsv1.3", peer_subject: unquote(subject)} = read(inspect(client)).tls
+      end
     end
 
     test "never shows what is sent, a key, or more of the certificate than its subject" do
@@ -294,7 +307,11 @@ defmodule Phantom.Tools.RuntimePortTest do
         opts = [:binary, :stderr_to_stdout, args: ["-", @secret]]
         port = Port.open({:spawn_executable, path}, opts)
         assert read(inspect(port)).name == path
-        assert path in Enum.map(elem(Runtime.ports(%{"limit" => 500}), 1).rows, & &1.name)
+
+        {:ok, %{rows: rows}} =
+          Runtime.ports(%{"limit" => 500}, max_rows: 500, max_bytes: 1_000_000)
+
+        assert path in Enum.map(rows, & &1.name)
       end
 
       for {command, name} <- [
@@ -305,6 +322,18 @@ defmodule Phantom.Tools.RuntimePortTest do
           ] do
         port = Port.open({:spawn, command}, [:binary, :stderr_to_stdout])
         assert read(inspect(port)).name == name
+      end
+    end
+
+    # macOS refuses such a path.
+    if match?({:unix, :linux}, :os.type()) do
+      @tag :tmp_dir
+      test "has all of a path that isn't UTF-8", %{tmp_dir: tmp_dir} do
+        path = Path.join([tmp_dir, <<"Jos", 0xE9>>, "My App", "cat"])
+        File.mkdir_p!(Path.dirname(path))
+        File.ln_s!(System.find_executable("cat"), path)
+        port = Port.open({:spawn_executable, path}, [:binary, :stderr_to_stdout])
+        assert read(inspect(port)).name == Path.join([tmp_dir, "José", "My App", "cat"])
       end
     end
 
