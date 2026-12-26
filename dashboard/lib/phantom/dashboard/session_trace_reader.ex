@@ -1,18 +1,13 @@
 defmodule Phantom.Dashboard.SessionTraceReader do
   @moduledoc false
-  # Reads the calls of one session, or of one trace, for the Session trace page.
-  #
-  # The history has the calls. Whether the session is live, and which process has its
-  # stream, are in Phantom's own lists, as on Sessions.
+  # Reads the calls of one session, or of one trace, from the history, for the Session trace
+  # page.
 
   alias Phantom.Dashboard.CallReader
   alias Phantom.Dashboard.History
   alias Phantom.Dashboard.HistoryReader
-  alias Phantom.Dashboard.ProcessReader
   alias Phantom.Dashboard.SessionIds
   alias Phantom.Dashboard.SessionReader
-  alias Phantom.SessionMeta
-  alias Phantom.Tracker
 
   @page 20
 
@@ -91,8 +86,7 @@ defmodule Phantom.Dashboard.SessionTraceReader do
     %{
       client: last.client || Enum.find_value(known, & &1.client),
       protocol: last.protocol || Enum.find_value(known, & &1.protocol),
-      started_at: SessionReader.started_at(id),
-      stream: Enum.find_value(known, & &1.stream)
+      started_at: SessionReader.started_at(id)
     }
   end
 
@@ -112,7 +106,7 @@ defmodule Phantom.Dashboard.SessionTraceReader do
     calls = Enum.filter(all, &call?(scope, &1, id))
     keyed = Enum.map(calls, &{key(&1), &1})
     earlier = Enum.filter(keyed, fn {key, _call} -> before == nil or key < before end)
-    sessions = sessions(scope, id, calls)
+    sessions = sessions(scope, calls)
 
     %{
       calls:
@@ -166,38 +160,18 @@ defmodule Phantom.Dashboard.SessionTraceReader do
 
   defp traces(_scope, _calls), do: []
 
-  defp sessions(scope, _id, _calls) when scope in [:trace, :trace_ending], do: []
+  defp sessions(scope, _calls) when scope in [:trace, :trace_ending], do: []
 
-  defp sessions(scope, id, calls),
-    do: called(calls) ++ live(&session?(scope, &1, id)) ++ streaming(&session?(scope, &1, id))
-
-  defp called(calls) do
+  defp sessions(_scope, calls) do
     calls
     |> Enum.uniq_by(& &1.session_id)
     |> Enum.map(fn last ->
-      known(last.session_id, %{
+      %{
+        id: last.session_id,
         client: HistoryReader.client(last[:client_name], last[:client_version]),
         protocol: HistoryReader.cut(last[:protocol_version]),
         last_at: last.at
-      })
+      }
     end)
   end
-
-  defp live(session?) do
-    for {id, meta} <- SessionMeta.list(), session?.(id) do
-      %{name: name, version: version, protocol: protocol} = SessionReader.client(meta)
-      known(id, %{client: HistoryReader.client(name, version), protocol: protocol})
-    end
-  end
-
-  # Every node has the list of all of them.
-  defp streaming(session?) do
-    for {id, %{pid: pid}} <- Tracker.list_sessions(), session?.(id) do
-      process = pid |> inspect() |> ProcessReader.local_pid()
-      known(id, %{stream: %{node: to_string(node(pid)), process: process}})
-    end
-  end
-
-  defp known(id, facts),
-    do: Map.merge(%{id: id, client: nil, protocol: nil, last_at: 0, stream: nil}, facts)
 end

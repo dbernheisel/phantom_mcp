@@ -138,12 +138,12 @@ defmodule Phantom.Dashboard.HistoryReader do
   def given(text), do: if(String.trim(text) != "", do: text)
 
   @doc """
-  The end of the ID of a call's session, or `:none` for a client that keeps none: each
-  of its requests has an ID of its own.
+  The end of the ID of a call's session, or `:none` for a client that keeps none and sent no
+  `mcp-session-id`: each of its requests has an ID of its own.
   """
   def end_of_session(entry) do
     cond do
-      Request.modern?(entry[:protocol_version]) -> :none
+      Request.modern?(entry[:protocol_version]) and !entry[:mcp_session_id] -> :none
       id = entry[:session_id] -> end_of_id(id)
       true -> nil
     end

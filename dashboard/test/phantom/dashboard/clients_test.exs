@@ -114,12 +114,38 @@ defmodule Phantom.Dashboard.ClientsTest do
              ]
     end
 
-    test "have only the live sessions that Sessions lists for the node picked" do
+    test "have only the live sessions of the node picked" do
       id = Sessions.id(60, "00000001")
       Sessions.start(id, %{"name" => "claude-ai", "version" => "0.1.0"})
       Sessions.start(Sessions.id(60, "00000002"), %{"name" => "claude-ai", "version" => "0.1.0"})
       record(session_id: id)
       assert ["claude-ai 0.1.0 2025-11-25 1 1 0% 1 min ago"] = rows(open())
+    end
+
+    test "aren't given longer sessions by the page" do
+      id = Sessions.start(Sessions.id(60, "00000001"))
+      before = :ets.lookup(Phantom.SessionMeta, id)
+      open("/runtime/clients?node=all")
+      assert :ets.lookup(Phantom.SessionMeta, id) == before
+    end
+
+    test "are what a live session's client says of itself, whatever that is" do
+      for {ending, client} <- [
+            {"00000001", nil},
+            {"00000002", %{"name" => %{"not" => "text"}}},
+            {"00000003", "not a map"},
+            {"00000004", %{"name" => " ", "version" => "1.0"}},
+            {"00000005", %{"name" => "just-a-name", "version" => ["1"]}}
+          ],
+          do: ending |> then(&Sessions.id(60, &1)) |> Sessions.start(client)
+
+      record([])
+
+      assert rows(open("/runtime/clients?node=all")) == [
+               "claude-ai 0.1.0 2025-11-25 0 1 0% 1 min ago",
+               "Gave no name – 2025-11-25 4 0 – –",
+               "just-a-name – 2025-11-25 1 0 – –"
+             ]
     end
 
     test "leave a call that asked a question out of how many failed" do
@@ -248,6 +274,31 @@ defmodule Phantom.Dashboard.ClientsTest do
       assert ["claude-ai 0.1.0 2025-11-25 0 4 25% 5 s ago"] = rows(view)
       assert texts(view, "#clients-protocols li") == ["2025-11-25 4"]
       assert length(texts(view, "#clients-history li")) == 2
+    end
+
+    test "counts a live session on the one with its stream, or that took its last call",
+         %{other: other} do
+      {:ok, _apps} = :erpc.call(other, Application, :ensure_all_started, [:phantom_mcp_dashboard])
+      client = %{"name" => "claude-ai", "version" => "0.1.0"}
+      [streaming, called, here] = for n <- 1..3, do: Sessions.id(600, "0000000#{n}")
+
+      for id <- [streaming, called, here] do
+        Sessions.start(id, client)
+        :erpc.call(other, Sessions, :start, [id, client])
+      end
+
+      :erpc.call(other, Sessions, :open_stream, [streaming])
+      record(session_id: streaming)
+      record(session_id: called, seconds_ago: 200)
+      last = call(session_id: called, seconds_ago: 150)
+      :ok = :erpc.call(other, History, :record, [last])
+      record(session_id: here)
+
+      assert ["claude-ai 0.1.0 2025-11-25 3 4 0% 1 min ago"] =
+               rows(open("/runtime/clients?node=all"))
+
+      assert ["claude-ai 0.1.0 2025-11-25 2 1 0% 2 min ago"] =
+               rows(open("/runtime/clients?node=#{other}"))
     end
 
     test "names one that doesn't answer, beside what the others have", %{other: other} do

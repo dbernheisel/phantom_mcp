@@ -266,6 +266,7 @@ defmodule Phantom.Plug do
         tracked: true,
         transport_pid: conn.owner,
         pid: self(),
+        mcp_session_id: unused_session_id(conn),
         protocol_version: mcp_header(conn, "mcp-protocol-version"),
         router: router,
         endpoint: conn.private[:phoenix_endpoint]
@@ -909,6 +910,17 @@ defmodule Phantom.Plug do
   defp matching_header_value?(decoded, _value, expected, _type), do: decoded == expected
 
   # Field values exclude the optional whitespace around them (RFC 9110 §5.5).
+  # A `2026-07-28` server ignores this header, so it's only kept for telemetry.
+  # https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#earlier-streamable-http-revisions
+  defp unused_session_id(%{private: %{phantom: %{modern: true}}} = conn) do
+    case mcp_header(conn, "mcp-session-id") do
+      "" -> nil
+      id -> id
+    end
+  end
+
+  defp unused_session_id(_conn), do: nil
+
   defp mcp_header(conn, name) do
     case get_req_header(conn, name) do
       [value | _] -> String.replace(value, ~r/\A[ \t]+|[ \t]+\z/, "")

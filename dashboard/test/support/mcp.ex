@@ -16,7 +16,10 @@ defmodule Phantom.DashboardTest.MCP do
     send_message(%{"id" => id, "method" => method, "params" => params}, opts)
   end
 
-  @doc "A request of MCP 2026-07-28. `opts` has the rest of its `:meta`."
+  @doc """
+  A request of MCP 2026-07-28. `opts` has the rest of its `:meta`, and an `:mcp_session_id`
+  to send as the header that this version no longer has.
+  """
   def modern(id, method, params, opts \\ []) do
     meta =
       Map.merge(
@@ -36,7 +39,8 @@ defmodule Phantom.DashboardTest.MCP do
       {"mcp-name", params["name"] || params["uri"] || ""}
     ]
 
-    post(id, method, Map.put(params, "_meta", meta), headers: headers)
+    sent = for sent <- List.wrap(opts[:mcp_session_id]), do: {"mcp-session-id", sent}
+    post(id, method, Map.put(params, "_meta", meta), headers: headers ++ sent)
   end
 
   def send_message(message, opts \\ []) do

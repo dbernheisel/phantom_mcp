@@ -5,7 +5,7 @@ defmodule Phantom.Dashboard.SessionTrace do
   masked request and how it was answered. It draws them as a diagram too.
 
   The calls are from `Phantom.Dashboard.History`, which records nothing until you turn on
-  `:capture`. Whether the session's stream is open is what Phantom knows now.
+  `:capture`.
 
   Show it in a LiveView of your own with only an `id`. That LiveView decides
   who may see it:
@@ -42,9 +42,7 @@ defmodule Phantom.Dashboard.SessionTrace do
        before: [],
        opened: MapSet.new(),
        view: "table",
-       map_script: nil,
-       sessions_path: nil,
-       base_path: nil
+       map_script: nil
      )}
   end
 
@@ -212,8 +210,6 @@ defmodule Phantom.Dashboard.SessionTrace do
               view={@view}
               script={@map_script}
               opened={@opened}
-              sessions_path={@sessions_path}
-              base_path={@base_path}
               others?={length(@nodes) > 1}
               target={@picker_target}
               myself={@myself}
@@ -261,10 +257,7 @@ defmodule Phantom.Dashboard.SessionTrace do
 
   defp found(%{trace: %{find: nil}} = assigns) do
     ~H"""
-    <p>
-      Enter a trace ID, a session ID or a session ID's last 8 characters, or pick a session under
-      <.sessions path={@sessions_path} />.
-    </p>
+    <p>Enter a trace ID, a session ID or a session ID's last 8 characters.</p>
     """
   end
 
@@ -301,10 +294,6 @@ defmodule Phantom.Dashboard.SessionTrace do
         <p>
           {@trace.several} {if @trace.scope == :ending, do: "sessions", else: "traces"} have an ID that ends in this. Enter a whole ID to see one of them.
         </p>
-      <% @trace.total == 0 -> %>
-        <p>
-          The history has no calls of this session{on_nodes_read(@trace)}. A call shows here after it finishes.
-        </p>
       <% @trace.calls == [] -> %>
         <p>The history has dropped these calls.</p>
       <% @view == "map" and @script != nil -> %>
@@ -339,7 +328,6 @@ defmodule Phantom.Dashboard.SessionTrace do
         Show later calls
       </button>
     </p>
-    <.live_trace session={@trace.session} base_path={@base_path} />
     <p :if={!@all_nodes? and @others?} class="fine">
       These are only the calls that {@trace.picked} took. Pick all nodes to see any others.
     </p>
@@ -356,9 +344,6 @@ defmodule Phantom.Dashboard.SessionTrace do
   defp another(:session), do: "Show the session with this ID"
   defp another(:trace), do: "Show the trace with this ID"
   defp another(:ending), do: "Show the session whose ID ends in this"
-
-  defp sessions(%{path: nil} = assigns), do: ~H"Sessions"
-  defp sessions(assigns), do: ~H"<.link patch={@path}>Sessions</.link>"
 
   defp session(assigns) do
     ~H"""
@@ -379,33 +364,9 @@ defmodule Phantom.Dashboard.SessionTrace do
         <dt>Calls</dt>
         <dd>{format_number(@trace.total)}</dd>
       </div>
-      <div>
-        <dt>Stream</dt>
-        <dd>
-          <%= if @trace.session.stream do %>
-            Open on <code>{@trace.session.stream.node}</code>
-          <% else %>
-            None
-          <% end %>
-        </dd>
-      </div>
     </dl>
     """
   end
-
-  # Only the one that has the session's stream is its own.
-  defp live_trace(%{session: %{stream: %{}}, base_path: "" <> _} = assigns) do
-    ~H"""
-    <p class="fine">
-      <.link patch={
-        page_path(@base_path, %{path: "trace"}, @session.stream.node, @session.stream.process)
-      }>Watch this session's process live</.link>
-      opens Trace, which counts the messages that reach it for a few seconds, by kind and without their contents.
-    </p>
-    """
-  end
-
-  defp live_trace(assigns), do: ~H""
 
   ## The table
 

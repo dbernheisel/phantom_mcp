@@ -92,9 +92,11 @@ defmodule Phantom.Dashboard.History do
     * `:protocol_version`, and `:client_name` and `:client_version`, which nothing
       verifies.
     * `:task_id` and `:task_status` - of the task it answered with.
+    * `:mcp_session_id` - the `mcp-session-id` header that a client on MCP `2026-07-28`
+      sent all the same, or `nil`. It's then the `:session_id` too. Without it, each request
+      of that client has a `:session_id` of its own, so group its calls by `:trace_id`.
     * `:trace_id`, `:span_id`, `:parent_span_id` and `:trace_origin`. Your tracing tool
-      doesn't know a trace whose origin is `:generated`. Under MCP `2026-07-28` each
-      request has a session of its own, so group its calls by `:trace_id`.
+      doesn't know a trace whose origin is `:generated`.
     * `:error_class` and `:stacktrace` - only for an exception. A frame has a `:module`,
       `:function`, `:arity`, `:file` and `:line`.
 

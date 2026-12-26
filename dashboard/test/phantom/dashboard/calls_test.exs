@@ -454,6 +454,21 @@ defmodule Phantom.Dashboard.CallsTest do
       refute render(view) =~ "18ec759d"
     end
 
+    test "of a client that sent an mcp-session-id all the same links to its end" do
+      id = "019b4c1e-7a10-7000-8000-000018ec759d"
+
+      view =
+        open_failure(protocol_version: "2026-07-28", session_id: id, mcp_session_id: id)
+
+      assert has_element?(
+               view,
+               ".more dd a[href='/runtime/session-trace?session=18ec759d']",
+               "…18ec759d"
+             )
+
+      refute render(view) =~ id
+    end
+
     test "leaves out what the history doesn't have" do
       :ok = History.record(%{at: @at, method: "tools/call", name: "x", outcome: :exception})
       view = open()

@@ -18,9 +18,10 @@
 - New: the Calls page, from the history: each tool, prompt and resource called, with
   how often it fails, how, and its p50, p95 and p99, and the latest failures with
   their masked request and stack trace.
-- New: the Sessions page, with the live sessions under the node that has their stream or
-  took their last call, and the Clients page, with who connects by name, version and
-  protocol version, how many live sessions and calls each has, and how often those fail.
+- New: the Clients page, with who connects by name, version and protocol version, how many
+  live sessions and calls each has, and how often those fail.
+- Removed: the Sessions page, which listed live sessions. Only clients on protocol versions
+  older than `2026-07-28` keep one. Clients still has how many each client has.
 - New: the Registry page, with the tools, prompts and resources each MCP router has now,
   on which nodes, whether the running application added them, how often each was called
   and when last, and the names called that no router has.
@@ -34,8 +35,11 @@
   origins that were refused. It's off, and nothing is recorded for it, until you configure
   `auth_failures: true` beside `capture: true`. A token or another header is never stored.
 - New: the Session trace page, with the requests of one session, or with one trace ID, in
-  order over all nodes, as a table or a diagram. Sessions, Calls and Tasks link to it. It
-  shows only the end of a session's ID, and says which trace IDs Phantom made itself.
+  order over all nodes, as a table or a diagram. Calls and Tasks link to it. It
+  shows only the end of a session's ID, and says which trace IDs Phantom made itself. It reads
+  the history only, and finds a `2026-07-28` client's calls by the `mcp-session-id` it sends.
+- New: an entry of `Phantom.Dashboard.History` has `:mcp_session_id`, the header that a client on
+  `2026-07-28` sent, or `nil`. When it's there, it's the `:session_id` too.
 - New: `Phantom.Dashboard.History.list(kind: :request)` has the other requests of a client,
   such as `tools/list`, without their params, and `list(kind: :auth_failure)` the ones that
   were turned away. A `Phantom.Dashboard.History.Store` gets both in `record/2`, marked with

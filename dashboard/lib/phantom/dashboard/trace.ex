@@ -27,11 +27,8 @@ defmodule Phantom.Dashboard.Trace do
   ]
 
   @impl true
-  def update(assigns, socket), do: {:ok, Tracing.update(assigns, socket, opens_with(assigns))}
-
-  # What it opens with. Its button still starts it.
-  defp opens_with(%{process: "" <> process}), do: %{"mode" => "messages_to", "target" => process}
-  defp opens_with(_assigns), do: %{"mode" => "calls", "target" => ""}
+  def update(assigns, socket),
+    do: {:ok, Tracing.update(assigns, socket, %{"mode" => "calls", "target" => ""})}
 
   @impl true
   def handle_event(event, params, socket),

@@ -7,7 +7,8 @@ defmodule Phantom.Dashboard.Clients do
   A client names itself, so a name isn't proof of who called.
 
   The calls are from `Phantom.Dashboard.History`, which records nothing until you turn on
-  `:capture`. The live sessions are the ones that `Phantom.Dashboard.Sessions` lists.
+  `:capture`. The live sessions are the ones Phantom knows now. With one node picked, they're
+  those with their stream on it, and those without a stream that made calls there.
 
   Show it in a LiveView of your own with only an `id`. That LiveView decides
   who may see it:

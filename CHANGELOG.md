@@ -33,6 +33,9 @@
   refuses for its host, its origin or its size, or that `c:Phantom.Router.connect/2` answers
   with `:unauthorized` or `:forbidden`. It has the reason, the status and the origin that was
   refused, and never a token or another header. See `m:Phantom.Plug#module-rejected-requests`.
+- New: the telemetry of a request, a task's state and an elicitation has `:mcp_session_id`, the
+  `mcp-session-id` header of a client on `2026-07-28`. That version no longer has the header, so
+  Phantom only records it: it isn't the `:session_id`, and it's never sent back.
 - Fix: a `Phantom.App` renders on Phoenix 1.6, and `runtime_phoenix` finds its routers there.
   Every app raised, with or without a layout.
 - New: Phoenix is declared as an optional dependency, from version 1.6. An application without it

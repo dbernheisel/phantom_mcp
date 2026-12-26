@@ -974,6 +974,46 @@ defmodule Phantom.TelemetryTest do
     end
   end
 
+  describe "the mcp-session-id header" do
+    test "of a 2026-07-28 client is told apart from the session that Phantom makes",
+         %{ref: ref, id: id} do
+      header = "header #{id}"
+      ids = ["a #{id}", "b #{id}"]
+      for id <- ids, do: modern(id, "tools/call", tool("ok"), session_id: header)
+
+      assert [%{mcp_session_id: ^header} = a, %{mcp_session_id: ^header} = b] =
+               Enum.map(ids, &ended(ref, &1))
+
+      # It names no session: one client could give another's.
+      assert Enum.uniq([header, a.session_id, b.session_id]) ==
+               [header, a.session_id, b.session_id]
+
+      assert Phantom.SessionMeta.get(header) == nil
+      assert_receive {:conn, conn}, @wait
+      assert get_resp_header(conn, "mcp-session-id") == []
+    end
+
+    test "is nil when that client sends none, or an empty one", %{ref: ref, id: id} do
+      modern("none #{id}", "tools/call", tool("ok"))
+      assert %{mcp_session_id: nil} = ended(ref, "none #{id}")
+      modern("empty #{id}", "tools/call", tool("ok"), session_id: "")
+      assert %{mcp_session_id: nil} = ended(ref, "empty #{id}")
+    end
+
+    test "is nil on the older protocol, whose session has that ID", %{ref: ref, id: id} do
+      session_id = initialize(id)
+      post(id, "tools/call", tool("ok"), session_id: session_id)
+      assert %{session_id: ^session_id, mcp_session_id: nil} = ended(ref, id)
+    end
+
+    test "is in the events of a call that raises and of an elicitation", %{ref: ref, id: id} do
+      modern("boom #{id}", "tools/call", tool("boom"), session_id: "header")
+      assert %{outcome: :exception, mcp_session_id: "header"} = ended(ref, "boom #{id}")
+      modern("ask #{id}", "tools/call", tool("ask_briefly"), session_id: "header")
+      assert %{mcp_session_id: "header"} = requested(ref, "ask #{id}")
+    end
+  end
+
   describe "an elicitation under the older protocol" do
     test "emits when it's requested and resolved", %{ref: ref, id: id} do
       session_id = initialize(id)
