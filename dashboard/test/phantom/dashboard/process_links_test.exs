@@ -209,6 +209,32 @@ defmodule Phantom.Dashboard.ProcessLinksTest do
       assert has_element?(view, ".matrix thead", to_string(other))
     end
 
+    test "links to one on another node that has the same pid there as its supervisor here" do
+      [here, there] = [peer(:dashboard_twin_here), peer(:dashboard_twin_there)]
+
+      # Pids are given in order, so these have every number that the supervisor's can be.
+      for _ <- 1..500, do: Node.spawn(here, Process, :sleep, [:infinity])
+      options = [[], [strategy: :one_for_one]]
+      {:ok, holder} = :erpc.call(here, Agent, :start, [Supervisor, :start_link, options])
+      {:ok, supervisor} = Agent.get(holder, Function, :identity, [])
+      twins = for _ <- 1..2_000, do: Node.spawn(there, Process, :sleep, [:infinity])
+      own = fn pid -> String.replace(inspect(pid), ~r/<\d+/, "<0") end
+      twin = Enum.find(twins, &(own.(&1) == own.(supervisor)))
+
+      # By name, it's read on its own node, which writes its pid as this one writes its own.
+      true = :erpc.call(there, Process, :register, [twin, :dashboard_twin])
+      start = {Agent, :start_link, [Process, :monitor, [{:dashboard_twin, there}]]}
+      {:ok, pid} = Supervisor.start_child(supervisor, %{id: :child, start: start})
+      view = open_process(own.(pid), here)
+
+      assert [{above, _text}] = links(view, @around, "Supervised by")
+      assert above == path(own.(supervisor), here)
+      assert [{path, _text}] = links(view, @around, "Monitors")
+      assert path == path(":dashboard_twin", there)
+      assert path in drawn_links(view)
+      refute has_element?(view, "#{@around} th", "Linked to")
+    end
+
     test "names the node of one that couldn't be read, without a link" do
       {peer, other} = Peer.start_bare(:dashboard_bare_around)
       on_exit(fn -> Peer.stop(peer, other) end)

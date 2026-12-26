@@ -277,7 +277,8 @@ defmodule Phantom.Dashboard.ProcessReader do
   # One of those around `row`, unless it has exited since.
   defp related(ref, relations, row, supervisor, found) do
     case found[target(ref, row.node)] do
-      {:ok, %{pid: pid}} when supervisor != nil and pid == supervisor.pid ->
+      {:ok, process}
+      when supervisor != nil and process.pid == supervisor.pid and process.node == supervisor.node ->
         []
 
       {:ok, process} ->
