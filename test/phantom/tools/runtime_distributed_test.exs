@@ -11,6 +11,8 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
                           :runtime_system,
                           :runtime_processes,
                           :runtime_supervisors,
+                          :runtime_ports,
+                          :runtime_port,
                           :runtime_errors,
                           :runtime_telemetry,
                           :runtime_db_stats,
@@ -103,6 +105,45 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
              Router
              |> build_session()
              |> call_tool(:runtime_supervisors, %{application: to_string(app)})
+  end
+
+  test "runtime_port reads a port on its own node, however its ID is written" do
+    node1 = String.to_atom(@node1)
+    listener = :erpc.call(node1, Kernel, :inspect, [listen_on(node1, [])])
+
+    {:"$inet", :gen_tcp_socket, {_server, socket}} = listen_on(node1, inet_backend: :socket)
+    socket = to_string(:erpc.call(node1, :socket, :to_list, [socket]))
+
+    session = build_session(Router)
+
+    assert %{structuredContent: %{rows: rows}} =
+             call_tool(session, :runtime_ports, %{nodes: [@node1], name: "tcp_inet"})
+
+    from_here = Enum.map(rows, & &1.port)
+    refute listener in from_here
+
+    ref = Enum.find(from_here, &(String.replace(&1, ~r/<\d+/, "<0") == listener))
+    assert ref
+
+    for args <- [
+          %{port: ref},
+          %{port: ref, nodes: [@node1]},
+          %{port: listener, nodes: [@node1]},
+          %{port: socket, nodes: [@node1]}
+        ] do
+      assert %{structuredContent: %{rows: [%{node: @node1, options: %{active: true}}]}} =
+               call_tool(session, :runtime_port, args)
+    end
+
+    assert %{isError: true} = call_tool(session, :runtime_port, %{port: socket})
+  end
+
+  defp listen_on(node, opts) do
+    args = [0, opts ++ [ip: {127, 0, 0, 1}]]
+    {:ok, holder} = :erpc.call(node, Agent, :start, [:gen_tcp, :listen, args])
+    on_exit(fn -> :erpc.call(node, Agent, :stop, [holder]) end)
+    {:ok, socket} = Agent.get(holder, Function, :identity, [])
+    socket
   end
 
   test "runtime_errors listens on each named node" do

@@ -467,16 +467,20 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   ## Ports
 
-  defp port_row(port) when is_port(port) do
+  @doc false
+  # In a list, which is empty once it's closed.
+  def port_row(port) when is_port(port) do
     with [_ | _] = info <- Port.info(port),
          {:queue_size, queue_size} <- Port.info(port, :queue_size) do
-      name = to_string(info[:name])
+      name = program(info[:name])
 
       row =
         %{
           node: node(),
           port: port,
+          socket: nil,
           name: name,
+          registered_name: registered_name(info[:registered_name] || []),
           owner: info[:connected],
           os_pid: if(is_integer(info[:os_pid]), do: info[:os_pid]),
           input: info[:input],
@@ -495,7 +499,7 @@ defmodule Phantom.Tools.Runtime.Collect do
   # A socket of the `socket` backend isn't a port. Its metadata comes from the
   # socket itself: :gen_tcp_socket.info/1 would ask the process that wraps it,
   # and wait forever on a stuck one.
-  defp port_row(socket) do
+  def port_row(socket) do
     with {:ok, meta} <- :socket.getopt(socket, {:otp, :meta}),
          %{owner: pid} = info when is_pid(pid) <- :socket.info(socket) do
       module = socket_module(meta, info.type)
@@ -504,7 +508,9 @@ defmodule Phantom.Tools.Runtime.Collect do
         %{
           node: node(),
           port: nil,
+          socket: socket_ref(socket),
           name: to_string(module),
+          registered_name: nil,
           state: Enum.uniq(info.rstates ++ info.wstates),
           type: info.type,
           module: module,
@@ -519,6 +525,18 @@ defmodule Phantom.Tools.Runtime.Collect do
       ]
     else
       _ -> []
+    end
+  end
+
+  @doc false
+  def socket_ref(socket), do: to_string(:socket.to_list(socket))
+
+  # The name of a port that runs a command is all of it, and its arguments can
+  # hold a secret.
+  defp program(name) do
+    case name |> to_string() |> String.split(~r/\s+/, parts: 2) do
+      [program] -> program
+      [program, _arguments] -> program <> " …"
     end
   end
 

@@ -17,6 +17,7 @@ defmodule Phantom.Tools.RuntimeReadingTest do
           processes: %{},
           ets: %{},
           ports: %{},
+          port: %{"port" => "#Port<0.0>"},
           supervisors: %{},
           db_pool: %{},
           db_stats: %{"show" => "integrity_check"},
