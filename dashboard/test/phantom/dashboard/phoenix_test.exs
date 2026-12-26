@@ -63,6 +63,18 @@ defmodule Phantom.Dashboard.PhoenixTest do
     refute has_element?(view, "#processes tbody tr:nth-child(3)")
   end
 
+  test "links to the row's own node while it shows all of them" do
+    {peer, other} = Peer.start(:dashboard_phoenix_link)
+    on_exit(fn -> Peer.stop(peer, other) end)
+    %{pid: pid} = host_page(Overview)
+    view = open("/runtime/phoenix?node=all")
+    path = follow(view, "Phantom.DashboardTest.PageLive")
+
+    assert URI.decode_query(URI.parse(path).query)["node"] == to_string(node())
+    assert has_element?(view, "#processes-nodes option[selected][value='#{node()}']")
+    assert has_element?(view, "#processes tbody td", inspect(pid))
+  end
+
   test "has no link for a channel" do
     {:ok, _, _} = subscribe_and_join(socket(UserSocket), RoomChannel, "room:1")
     view = open("/runtime/phoenix")
