@@ -30,6 +30,7 @@ defmodule Phantom.Dashboard.Processes do
   @orders [
     {"message_queue_len", "Messages waiting", "messages waiting"},
     {"memory", "Memory", "memory"},
+    {"total_heap_size", "Heap (words)", "heap"},
     {"reductions", "Reductions", "reductions"}
   ]
   @order_names Enum.map(@orders, &elem(&1, 0))
@@ -169,6 +170,7 @@ defmodule Phantom.Dashboard.Processes do
                 {format_number(row.message_queue_len)}
               </td>
               <td class="num">{format_bytes(row.memory)}</td>
+              <td class="num">{format_rounded(row.total_heap_size)}</td>
               <td class="num">{format_rounded(row.reductions)}</td>
             </tr>
           </tbody>
@@ -453,6 +455,7 @@ defmodule Phantom.Dashboard.Processes do
   end
 
   defp measure(row, "memory"), do: format_bytes(row.memory)
+  defp measure(row, "total_heap_size"), do: "#{format_rounded(row.total_heap_size)} words of heap"
   defp measure(row, "reductions"), do: "#{format_rounded(row.reductions)} reductions"
 
   defp measure(row, "message_queue_len"),

@@ -61,6 +61,7 @@
   registered name is shown on every node side by side, with its health on each.
 - New: a LiveView on the Phoenix page links to the Processes page, which then lists only
   the processes that run it.
+- New: Processes shows each process's heap size, and sorts by it.
 - New: maps on Processes and Supervisors, drawn by Pele, which the dashboard
   serves itself and loads with the first map.
 - New: the Phoenix, DB pool, DB stats and Oban pages. A page whose library the

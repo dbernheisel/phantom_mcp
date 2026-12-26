@@ -94,7 +94,7 @@ shows.
 | Overview | Memory by kind and its change over 5 seconds, I/O, run queues, and on request the allocators |
 | System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
-| Processes | The processes with the most messages waiting, memory or reductions, and any one in detail, on every node side by side |
+| Processes | The processes with the most messages waiting, memory, heap or reductions, and any one in detail, on every node side by side |
 | Supervisors | One application's supervision tree on each node, with how many of its children run and restart |
 | ETS | The ETS tables that take the most memory, with their owners, never what's in them |
 | Ports | Ports and sockets, with their addresses and how many bytes wait to be sent |

@@ -5,6 +5,7 @@ defmodule Phantom.Dashboard.ProcessesTest do
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
 
+  alias Phantom.Dashboard.Components
   alias Phantom.Dashboard.Processes
   alias Phantom.DashboardTest.Busy
   alias Phantom.DashboardTest.PageLive
@@ -103,6 +104,24 @@ defmodule Phantom.Dashboard.ProcessesTest do
 
       click(view, "th button", "Reductions")
       assert has_element?(view, "header .meta", "most reductions first")
+    end
+
+    test "sorts by heap size, and draws the largest heaps" do
+      pid = busy(:dashboard_large_heap, 0)
+      :sys.resume(pid)
+      :ok = Agent.update(pid, Busy, :grow_heap, [5_000_000])
+      {:total_heap_size, words} = Process.info(pid, :total_heap_size)
+
+      view = open("/runtime/processes")
+      click(view, "th button", "Heap (words)")
+      assert has_element?(view, "th[aria-sort=descending]", "Heap (words)")
+      assert has_element?(view, "header .meta", "most heap first")
+      assert has_element?(view, "tbody tr:nth-child(1)", ":dashboard_large_heap")
+      assert has_element?(view, "tbody tr:nth-child(1) td.num", Components.format_rounded(words))
+
+      click(view, ".seg button", "Map")
+      assert has_element?(view, "header .meta", "The 5 with the most heap")
+      assert source(view) =~ "#{Components.format_rounded(words)} words of heap"
     end
 
     test "masks what a label holds, and says so" do
