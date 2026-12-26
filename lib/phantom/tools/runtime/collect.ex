@@ -70,6 +70,8 @@ defmodule Phantom.Tools.Runtime.Collect do
     %{rows: [row], total: 1, notes: notes}
   end
 
+  @process_measures ~w[memory total_heap_size reductions message_queue_len]a
+
   def processes(opts) do
     low_priority()
     apps = applications_by_master()
@@ -80,12 +82,12 @@ defmodule Phantom.Tools.Runtime.Collect do
         pids,
         &process_row(&1, apps),
         opts.window_ms,
-        ~w[memory reductions message_queue_len]a
+        @process_measures
       )
 
     rows
     |> Enum.filter(&process_match?(&1, opts))
-    |> group(opts.group_by, ~w[memory reductions message_queue_len]a)
+    |> group(opts.group_by, @process_measures)
     |> finish(opts, notes)
   end
 
@@ -352,6 +354,7 @@ defmodule Phantom.Tools.Runtime.Collect do
       :status,
       :group_leader,
       :memory,
+      :total_heap_size,
       :reductions,
       :message_queue_len
     ]
@@ -373,16 +376,19 @@ defmodule Phantom.Tools.Runtime.Collect do
           status: info.status,
           application: apps |> Map.get(info.group_leader) |> then(&(&1 && to_string(&1))),
           memory: info.memory,
+          total_heap_size: info.total_heap_size,
           reductions: info.reductions,
           message_queue_len: info.message_queue_len
         }
     end
   end
 
+  # A node on 0.10.0-rc.1 or earlier sends no `:label`.
   defp process_match?(row, opts) do
     contains?(row.registered_name, opts.registered_name) and
       contains?(row.initial_call, opts.initial_call) and
-      opts.application in [nil, row.application]
+      opts.application in [nil, row.application] and
+      opts[:label] in [nil, row.label]
   end
 
   defp applications_by_master do
@@ -1086,6 +1092,7 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   @doc false
   def delta_key(:memory), do: :memory_delta
+  def delta_key(:total_heap_size), do: :total_heap_size_delta
   def delta_key(:reductions), do: :reductions_delta
   def delta_key(:message_queue_len), do: :message_queue_len_delta
   def delta_key(:size), do: :size_delta

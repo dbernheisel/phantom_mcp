@@ -266,10 +266,10 @@ defmodule Phantom.Tools.Runtime do
   @doc """
   Reads what `runtime_processes` returns: processes, ranked, filtered or grouped.
 
-  Arguments: `"order_by"` (`"memory"`, `"reductions"` or
+  Arguments: `"order_by"` (`"memory"`, `"total_heap_size"`, `"reductions"` or
   `"message_queue_len"`), `"group_by"` (`"initial_call"`, `"registered_name"`
   or `"application"`), `"registered_name"`, `"initial_call"`,
-  `"application"`, `"limit"`, `"window_ms"` and `"nodes"`.
+  `"application"`, `"live_view"`, `"limit"`, `"window_ms"` and `"nodes"`.
 
       iex> {:ok, result} = Phantom.Tools.Runtime.processes(%{"limit" => 1})
       iex> [%{pid: "#PID<" <> _}] = result.rows
@@ -285,6 +285,7 @@ defmodule Phantom.Tools.Runtime do
       registered_name: args["registered_name"],
       initial_call: args["initial_call"],
       application: args["application"],
+      label: live_view_label(args["live_view"]),
       group_by: args["group_by"] && field(args["group_by"]),
       order_by: order_by,
       limit: limit(args, opts),
@@ -297,6 +298,10 @@ defmodule Phantom.Tools.Runtime do
     |> sort(order_by)
     |> result(opts, notes)
   end
+
+  # As the collector masks the label that LiveView gives its processes.
+  defp live_view_label(nil), do: nil
+  defp live_view_label(live_view), do: "{Phoenix.LiveView, #{live_view}, *}"
 
   @doc "One process, by pid or registered name."
   def runtime_process(args, session, opts \\ []), do: args |> process(opts) |> reply(session)
@@ -822,18 +827,20 @@ defmodule Phantom.Tools.Runtime do
         quote do
           tool :runtime_processes,
             description: """
-            Processes ranked by memory, reductions or message queue length, \
+            Processes ranked by memory, heap size, reductions or message queue length, \
             optionally filtered by registered name, initial call or application, or \
-            grouped by one of those with counts and sums. With window_ms, ranks by \
-            the change over that window (*_delta fields), which finds what is busy \
-            or growing now. Each has its process label, with all but atoms and \
-            module names masked as *, such as {:import_job, *}.\
+            grouped by one of those with counts and sums. With live_view, only one \
+            LiveView's processes. With window_ms, ranks by the change over that \
+            window (*_delta fields), which finds what is busy or growing now. Each \
+            has its process label, with all but atoms and module names masked as *, \
+            such as {:import_job, *}.\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
             field :order_by, :string,
-              enum: ~w[memory reductions message_queue_len],
-              description: "What to rank by. Default memory."
+              enum: ~w[memory total_heap_size reductions message_queue_len],
+              description:
+                "What to rank by. Default memory, in bytes. total_heap_size is in words."
 
             field :group_by, :string,
               enum: ~w[initial_call registered_name application],
@@ -847,6 +854,10 @@ defmodule Phantom.Tools.Runtime do
                 "Only processes whose initial call contains this, such as MyApp.Worker."
 
             field :application, :string, description: "Only processes of this application."
+
+            field :live_view, :string,
+              description: "Only processes that run this LiveView, such as MyAppWeb.OrderLive."
+
             unquote(limit)
             unquote(window)
             unquote(nodes)
@@ -1233,7 +1244,7 @@ defmodule Phantom.Tools.Runtime do
   end
 
   @fields Map.new(
-            ~w[memory reductions message_queue_len size queue_size input output
+            ~w[memory total_heap_size reductions message_queue_len size queue_size input output
                initial_call registered_name application last_at count]a,
             &{to_string(&1), &1}
           )

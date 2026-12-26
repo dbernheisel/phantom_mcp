@@ -91,7 +91,8 @@ defmodule Phantom.Dashboard.Components do
 
   @doc """
   Where a page is, for the node picked. Without one, for the node that serves
-  it. On Processes, it can have the process opened too, and on Session trace the
+  it. On Processes, it can have the process opened too, or as `linked` the LiveView
+  whose processes to list, `{:live_view, name}`. On Session trace, `linked` is the
   session or trace to show, as `SessionTrace.linked/1` has it.
   """
   def page_path(base_path, page, node, process \\ nil, linked \\ nil)

@@ -12,6 +12,19 @@ defmodule Phantom.DashboardTest.Busy do
     pid
   end
 
+  # For Agent.update/4, which runs it in the process on any node.
+  def label(state, label) do
+    Process.set_label(label)
+    state
+  end
+
+  # Also for Agent.update/4: a heap of that many words at least.
+  def grow_heap(state, words) do
+    Process.flag(:min_heap_size, words)
+    :erlang.garbage_collect()
+    state
+  end
+
   # A process on the same node that monitors it, as one that waits for a reply does.
   def watch(pid, times \\ 1) do
     watcher = Node.spawn(node(pid), __MODULE__, :monitor, [pid, times, self()])

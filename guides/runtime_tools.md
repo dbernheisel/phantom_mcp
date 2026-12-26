@@ -24,7 +24,7 @@ For people rather than agents, see the [Runtime Dashboard](runtime_dashboard.md)
 | `runtime_system` | OTP, Elixir, Phoenix and app versions, architecture, every loaded application, and the environment variables you name |
 | `runtime_memory` | memory by category, counts against their limits, allocators, I/O, CPU and I/O run queues, uptime |
 | `runtime_os` | the machine's CPU load and use, memory, swap and disks, from Erlang's `os_mon` |
-| `runtime_processes` | processes ranked by memory, reductions or message queue, filtered or grouped |
+| `runtime_processes` | processes ranked by memory, heap size, reductions or message queue, filtered, such as by LiveView, or grouped |
 | `runtime_process` | one process: label, initial call, stacktrace, links, monitors, ancestors, stack size, garbage collection |
 | `runtime_ets` | ETS tables with their size and memory |
 | `runtime_ports` | ports and sockets with their addresses, state, type and I/O counters |

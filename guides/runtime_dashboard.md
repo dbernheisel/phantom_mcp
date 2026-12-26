@@ -94,7 +94,7 @@ shows.
 | Overview | Memory by kind and its change over 5 seconds, I/O, run queues, and on request the allocators |
 | System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
-| Processes | The processes with the most messages waiting, memory or reductions, and any one in detail, on every node side by side |
+| Processes | The processes with the most messages waiting, memory, heap or reductions, and any one in detail, on every node side by side |
 | Supervisors | One application's supervision tree on each node, with how many of its children run and restart |
 | ETS | The ETS tables that take the most memory, with their owners, never what's in them |
 | Ports | Ports and sockets, with their addresses and how many bytes wait to be sent |
@@ -103,7 +103,7 @@ shows.
 | Call latency | How long one GenServer's messages wait and take to handle, how busy it is, and who's blocked on it, when you ask |
 | Metrics | Your application's own `Telemetry.Metrics`, measured for 10 seconds |
 | Trace | The calls to a module's functions, who sends messages to a process, or what a process starts, links to and how it exits, when you ask |
-| Phoenix | Channels and LiveViews with how many processes run each, and the endpoints |
+| Phoenix | Channels and LiveViews with how many processes run each, and the endpoints. A LiveView links to its processes |
 | DB pool | Each database connection pool: its size, the connections checked out, and who waits for one |
 | DB stats | One of the statistics your database keeps at a time, such as cache hits, index use, table sizes or locks |
 | Oban | Each queue with its available, executing and retryable jobs, how much of its limit it uses, and its oldest job's wait, never a job's args. With Oban Met, also its last ten minutes |
@@ -439,6 +439,10 @@ each node, with its health there on top: 100 messages waiting is a warning, and
 1,000 needs you now. Pick a column to see what's around the process on that
 node. A pid means something on its own node only, so a process without a name
 has one column.
+
+On the Phoenix page, pick a LiveView to list only the processes that run it, on
+that row's node. You can sort them, draw their map and pick another node, and
+**All processes** lists every process again. A channel has no link.
 
 The page never shows a process's state or messages. Of a label it shows atoms
 and module names, with `*` for any other value.

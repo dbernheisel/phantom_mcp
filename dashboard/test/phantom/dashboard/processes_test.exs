@@ -5,6 +5,7 @@ defmodule Phantom.Dashboard.ProcessesTest do
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
 
+  alias Phantom.Dashboard.Components
   alias Phantom.Dashboard.Processes
   alias Phantom.DashboardTest.Busy
   alias Phantom.DashboardTest.PageLive
@@ -105,6 +106,24 @@ defmodule Phantom.Dashboard.ProcessesTest do
       assert has_element?(view, "header .meta", "most reductions first")
     end
 
+    test "sorts by heap size, and draws the largest heaps" do
+      pid = busy(:dashboard_large_heap, 0)
+      :sys.resume(pid)
+      :ok = Agent.update(pid, Busy, :grow_heap, [5_000_000])
+      {:total_heap_size, words} = Process.info(pid, :total_heap_size)
+
+      view = open("/runtime/processes")
+      click(view, "th button", "Heap (words)")
+      assert has_element?(view, "th[aria-sort=descending]", "Heap (words)")
+      assert has_element?(view, "header .meta", "most heap first")
+      assert has_element?(view, "tbody tr:nth-child(1)", ":dashboard_large_heap")
+      assert has_element?(view, "tbody tr:nth-child(1) td.num", Components.format_rounded(words))
+
+      click(view, ".seg button", "Map")
+      assert has_element?(view, "header .meta", "The 5 with the most heap")
+      assert source(view) =~ "#{Components.format_rounded(words)} words of heap"
+    end
+
     test "masks what a label holds, and says so" do
       pid =
         start_supervised!({Agent, fn -> Process.set_label({:import_job, "ada@example.com"}) end})
@@ -127,6 +146,92 @@ defmodule Phantom.Dashboard.ProcessesTest do
       assert has_element?(view, "th", "Node")
       assert has_element?(view, "tbody tr:nth-child(1)", ":dashboard_elsewhere")
       assert has_element?(view, "tbody tr:nth-child(1)", to_string(other))
+    end
+  end
+
+  describe "one LiveView's processes" do
+    # A process with the label that LiveView gives those that run `live_view`.
+    defp running(live_view, name, waiting \\ 0, node \\ node()) do
+      pid = Busy.start(name, node, 0)
+      :sys.resume(pid)
+      :ok = Agent.update(pid, Busy, :label, [{Phoenix.LiveView, live_view, "lv:phx-1"}])
+      Busy.pile_up(pid, waiting)
+      on_exit(fn -> if node == node(), do: Busy.kill(pid) end)
+    end
+
+    test "are the only ones listed, without those of a name that ends the same" do
+      running(ShopWeb.HomeLive, :dashboard_shop)
+      running(MyApp.ShopWeb.HomeLive, :dashboard_other_shop)
+      busy(:dashboard_not_live, 2_000)
+      view = open("/runtime/processes?live_view=ShopWeb.HomeLive")
+
+      assert has_element?(view, "h1", "ShopWeb.HomeLive")
+      assert has_element?(view, "header .meta", ~r/^\s*1 process, most messages waiting first/)
+      assert has_element?(view, "tbody tr:nth-child(1)", ":dashboard_shop")
+      refute has_element?(view, "tbody tr:nth-child(2)")
+    end
+
+    test "stay the only ones when sorted, drawn, and read on another node" do
+      other = peer(:dashboard_live_elsewhere)
+      running(ShopWeb.HomeLive, :dashboard_shop_here, 5)
+      running(ShopWeb.HomeLive, :dashboard_shop_there, 5, other)
+      busy(:dashboard_not_live, 2_000)
+      view = open("/runtime/processes?live_view=ShopWeb.HomeLive")
+
+      click(view, "th button", "Memory")
+      assert has_element?(view, "tbody tr:nth-child(1)", ":dashboard_shop_here")
+      refute has_element?(view, "tbody tr:nth-child(2)")
+
+      view |> element("#processes-nodes") |> render_change(%{"node" => to_string(other)})
+      path = assert_patch(view)
+      assert URI.decode_query(URI.parse(path).query)["live_view"] == "ShopWeb.HomeLive"
+      render_async(view, @timeout)
+      assert has_element?(view, "tbody tr:nth-child(1)", ":dashboard_shop_there")
+      refute has_element?(view, "tbody tr:nth-child(2)")
+
+      click(view, ".seg button", "Map")
+      assert has_element?(view, "h1", "ShopWeb.HomeLive")
+      assert source(view) =~ "dashboard_shop_there"
+      refute source(view) =~ "dashboard_not_live"
+    end
+
+    test "lead back to all of them" do
+      running(ShopWeb.HomeLive, :dashboard_shop_left)
+      busy(:dashboard_not_live, 2_000)
+      view = open("/runtime/processes?live_view=ShopWeb.HomeLive")
+
+      click(view, "header button", "All processes")
+      assert_patch(view, "/runtime/processes")
+      assert has_element?(view, "h1", "Processes")
+      assert has_element?(view, "tbody tr:nth-child(1)", ":dashboard_not_live")
+      refute has_element?(view, "header button", "All processes")
+    end
+
+    test "say so on the map only when none is running" do
+      other = peer(:dashboard_live_nowhere)
+      running(ShopWeb.HomeLive, :dashboard_shop_idle)
+      view = open("/runtime/processes?live_view=ShopWeb.HomeLive")
+      click(view, ".seg button", "Map")
+      assert has_element?(view, "#processes p", "No messages are waiting.")
+      refute has_element?(view, "#processes p", "No process is running this LiveView.")
+
+      for order <- ["Messages waiting", "Memory"] do
+        view = open("/runtime/processes?live_view=ShopWeb.HomeLive&node=#{node()}")
+        click(view, "th button", order)
+        click(view, ".seg button", "Map")
+        view |> element("#processes-nodes") |> render_change(%{"node" => to_string(other)})
+        render_async(view, @timeout)
+        assert has_element?(view, "#processes p", "No process is running this LiveView.")
+        refute has_element?(view, "#processes p", "No messages are waiting.")
+      end
+    end
+
+    test "say so when none is running, for any name in the address" do
+      for name <- ["ShopWeb.GoneLive", "%7B*%7D", ""] do
+        view = open("/runtime/processes?live_view=#{name}")
+        assert has_element?(view, "#processes p", "No process is running this LiveView.")
+        refute has_element?(view, "table")
+      end
     end
   end
 

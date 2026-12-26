@@ -507,6 +507,72 @@ defmodule Phantom.Tools.RuntimeTest do
                |> structured()
     end
 
+    test "keeps only the processes that run a LiveView", %{session: session, test: test} do
+      for {live_view, name} <- [
+            {ShopWeb.HomeLive, :"#{test} shop"},
+            {MyApp.ShopWeb.HomeLive, :"#{test} other"}
+          ],
+          do: labeled({Phoenix.LiveView, live_view, "lv:phx-1"}, name)
+
+      assert %{rows: [row], truncated: false} =
+               session
+               |> call_tool(:runtime_processes, %{live_view: "ShopWeb.HomeLive", limit: 1})
+               |> structured()
+
+      assert row.registered_name == inspect(:"#{test} shop")
+      assert row.label == "{Phoenix.LiveView, ShopWeb.HomeLive, *}"
+    end
+
+    test "ranks by heap size, in words as runtime_process has it", ctx do
+      small = labeled(:small, :"#{ctx.test} small")
+
+      large =
+        labeled(:large, :"#{ctx.test} large", fn ->
+          :erlang.process_flag(:min_heap_size, 500_000) && :erlang.garbage_collect()
+        end)
+
+      args = %{registered_name: "#{ctx.test}", order_by: "total_heap_size"}
+
+      assert %{rows: [first, second]} =
+               ctx.session |> call_tool(:runtime_processes, args) |> structured()
+
+      assert {first.pid, second.pid} == {inspect(large), inspect(small)}
+      assert {:total_heap_size, first.total_heap_size} == Process.info(large, :total_heap_size)
+
+      assert %{rows: [%{total_heap_size: total}]} =
+               ctx.session
+               |> call_tool(:runtime_processes, %{
+                 registered_name: "#{ctx.test}",
+                 group_by: "initial_call",
+                 order_by: "total_heap_size"
+               })
+               |> structured()
+
+      assert total == first.total_heap_size + second.total_heap_size
+
+      assert %{rows: [%{total_heap_size_delta: 0}, _]} =
+               ctx.session
+               |> call_tool(:runtime_processes, Map.put(args, :window_ms, 1))
+               |> structured()
+    end
+
+    test "answers a node on 0.10.0-rc.1, which sends no label", %{test: test} do
+      labeled(:rc_1, :"#{test}")
+
+      opts = %{
+        registered_name: inspect(:"#{test}"),
+        initial_call: nil,
+        application: nil,
+        group_by: nil,
+        order_by: :memory,
+        limit: 1,
+        window_ms: 0,
+        max_collect: 100_000
+      }
+
+      assert %{rows: [_], total: 1} = Phantom.Tools.Runtime.Collect.processes(opts)
+    end
+
     test "groups by initial call with counts and sums", %{session: session} do
       assert %{rows: [%{key: key, count: count, memory: memory} | _]} =
                session

@@ -114,6 +114,7 @@ defmodule Phantom.Dashboard.Live do
        page_title: page.title,
        node: kept["node"],
        process: kept["process"],
+       live_view: kept["live_view"],
        find: found(linked, socket.assigns),
        linked: linked
      )}
@@ -135,8 +136,8 @@ defmodule Phantom.Dashboard.Live do
   end
 
   def handle_event("select_node", %{"node" => node}, socket) do
-    %{page: page, process: process, linked: linked} = socket.assigns
-    {:noreply, open(socket, page, node, process, linked)}
+    %{page: page, process: process, live_view: live_view, linked: linked} = socket.assigns
+    {:noreply, open(socket, page, node, process, linked || of_live_view(live_view))}
   end
 
   def handle_event("find_calls", params, socket) do
@@ -153,6 +154,9 @@ defmodule Phantom.Dashboard.Live do
 
   defp open(socket, page, node, process \\ nil, linked \\ nil),
     do: push_patch(socket, to: page_path(socket.assigns.base_path, page, node, process, linked))
+
+  defp of_live_view(nil), do: nil
+  defp of_live_view(live_view), do: {:live_view, live_view}
 
   # From Worth a look, for the sidebar. A read that was started again can end last.
   @impl true
@@ -186,6 +190,7 @@ defmodule Phantom.Dashboard.Live do
           tasks_path={path_of("tasks", assigns)}
           trace_path={path_of("session-trace", assigns)}
           find={@find}
+          live_view={@live_view}
           base_path={@base_path}
           count_to={self()}
           {kept(@page, @node, @process)}

@@ -30,6 +30,7 @@ defmodule Phantom.Dashboard.Processes do
   @orders [
     {"message_queue_len", "Messages waiting", "messages waiting"},
     {"memory", "Memory", "memory"},
+    {"total_heap_size", "Heap (words)", "heap"},
     {"reductions", "Reductions", "reductions"}
   ]
   @order_names Enum.map(@orders, &elem(&1, 0))
@@ -37,7 +38,13 @@ defmodule Phantom.Dashboard.Processes do
   @impl true
   def mount(socket) do
     {:ok,
-     assign(socket, process: nil, view: "table", order_by: hd(@order_names), map_script: nil)}
+     assign(socket,
+       process: nil,
+       live_view: nil,
+       view: "table",
+       order_by: hd(@order_names),
+       map_script: nil
+     )}
   end
 
   @impl true
@@ -54,25 +61,28 @@ defmodule Phantom.Dashboard.Processes do
     do: {:noreply, Page.update(%{process: process, selected: node}, socket, &read/1)}
 
   def handle_event("close_process", _params, socket),
-    do: {:noreply, Page.update(%{process: nil}, socket, &read/1)}
+    do: {:noreply, Page.update(%{process: nil, live_view: nil}, socket, &read/1)}
 
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
   defp read(%{assigns: %{process: nil, view: "table"} = assigns} = socket),
-    do: Page.read(socket, :processes, &read_processes/2, %{"order_by" => assigns.order_by})
+    do: Page.read(socket, :processes, &read_processes/2, listed(assigns))
 
-  defp read(%{assigns: %{process: nil, view: "map"} = assigns} = socket) do
-    args = %{"order_by" => assigns.order_by}
-    Page.read(socket, :busiest, &ProcessReader.busiest/2, args, keep: false)
-  end
+  defp read(%{assigns: %{process: nil, view: "map"} = assigns} = socket),
+    do: Page.read(socket, :busiest, &ProcessReader.busiest/2, listed(assigns), keep: false)
 
   # Another column of the same process shows what was read until it's read again.
   defp read(%{assigns: %{process: process, read: read}} = socket) do
-    keep? = match?({_node, ^process, _find}, read)
+    keep? = match?({_node, ^process, _find, _live_view}, read)
     args = %{"process" => process}
     Page.read(socket, :detail, &ProcessReader.on_each_node/2, args, keep: keep?)
   end
+
+  defp listed(%{order_by: order_by, live_view: nil}), do: %{"order_by" => order_by}
+
+  defp listed(%{order_by: order_by, live_view: live_view}),
+    do: %{"order_by" => order_by, "live_view" => live_view}
 
   # With its order, for the rows to keep until they're read in another.
   defp read_processes(args, opts) do
@@ -103,7 +113,7 @@ defmodule Phantom.Dashboard.Processes do
     <.page
       :let={result}
       id={@id}
-      title="Processes"
+      title={title(@live_view)}
       nodes={@nodes}
       selected={@selected}
       picker_target={@picker_target}
@@ -115,7 +125,11 @@ defmodule Phantom.Dashboard.Processes do
           {top(result, "process", "processes")}, most {order_noun(result.order_by)} first
         </span>
       </:meta>
-      <:controls><.view_picker :if={@map_script} view={@view} myself={@myself} /></:controls>
+      <:controls>
+        <.all_processes :if={@live_view} target={@picker_target} />
+        <.view_picker :if={@map_script} view={@view} myself={@myself} />
+      </:controls>
+      <.not_running :if={not_running?(@live_view, result)} />
       <div :if={result.rows != []} class="scroll">
         <table>
           <thead>
@@ -156,6 +170,7 @@ defmodule Phantom.Dashboard.Processes do
                 {format_number(row.message_queue_len)}
               </td>
               <td class="num">{format_bytes(row.memory)}</td>
+              <td class="num">{format_rounded(row.total_heap_size)}</td>
               <td class="num">{format_rounded(row.reductions)}</td>
             </tr>
           </tbody>
@@ -163,6 +178,25 @@ defmodule Phantom.Dashboard.Processes do
       </div>
       <.masked />
     </.page>
+    """
+  end
+
+  defp title(nil), do: "Processes"
+  defp title(live_view), do: live_view
+
+  # By the total: the map also has no rows when no messages are waiting.
+  defp not_running?(live_view, result),
+    do: live_view != nil and result.total == 0 and result.errors == []
+
+  defp not_running(assigns) do
+    ~H"""
+    <p>No process is running this LiveView.</p>
+    """
+  end
+
+  defp all_processes(assigns) do
+    ~H"""
+    <button type="button" phx-click="close_process" phx-target={@target}>All processes</button>
     """
   end
 
@@ -187,7 +221,7 @@ defmodule Phantom.Dashboard.Processes do
     <.page
       :let={result}
       id={@id}
-      title="Processes"
+      title={title(@live_view)}
       nodes={@nodes}
       selected={@selected}
       picker_target={@picker_target}
@@ -199,8 +233,12 @@ defmodule Phantom.Dashboard.Processes do
           The {length(result.rows)} with the most {order_noun(@order_by)}, and who monitors them
         </span>
       </:meta>
-      <:controls><.view_picker view={@view} myself={@myself} /></:controls>
-      <p :if={result.rows == [] and result.errors == []}>
+      <:controls>
+        <.all_processes :if={@live_view} target={@picker_target} />
+        <.view_picker view={@view} myself={@myself} />
+      </:controls>
+      <.not_running :if={not_running?(@live_view, result)} />
+      <p :if={result.rows == [] and result.errors == [] and not not_running?(@live_view, result)}>
         No messages are waiting. To draw the largest processes, sort the table by memory.
       </p>
       <.map
@@ -231,9 +269,7 @@ defmodule Phantom.Dashboard.Processes do
       result={@detail}
     >
       <:controls>
-        <button type="button" phx-click="close_process" phx-target={@picker_target}>
-          All processes
-        </button>
+        <.all_processes target={@picker_target} />
       </:controls>
       <div class="scroll">
         <table class="matrix">
@@ -419,6 +455,7 @@ defmodule Phantom.Dashboard.Processes do
   end
 
   defp measure(row, "memory"), do: format_bytes(row.memory)
+  defp measure(row, "total_heap_size"), do: "#{format_rounded(row.total_heap_size)} words of heap"
   defp measure(row, "reductions"), do: "#{format_rounded(row.reductions)} reductions"
 
   defp measure(row, "message_queue_len"),
