@@ -145,6 +145,8 @@ defmodule Phantom.Dashboard.Metrics do
   attr :myself, :any, required: true
   attr :history, :boolean, default: false
 
+  # The ID is around the line above the table too. LiveView moves an element with one when
+  # what's before it goes, and a header in it would lose the focus.
   defp values(assigns) do
     %{all_nodes: all_nodes?, history: history?, rows: rows} = assigns
     without = [{all_nodes?, "node"}, {history?, "first_at"}]
@@ -154,34 +156,36 @@ defmodule Phantom.Dashboard.Metrics do
     assigns = assign(assigns, columns: columns, sort: sort, sorted: sorted)
 
     ~H"""
-    <p :if={@sort == nil and match?([_, _ | _], @rows)} class="mute">
-      In the order your application lists them.
-    </p>
-    <.cut_rows rows={@rows} shown={@shown} />
-    <div :if={@rows != []} id={@id} class="scroll">
-      <table>
-        <thead>
-          <tr>
-            <.sort_headers
-              rows={@rows}
-              sort={@sort}
-              event={@event}
-              columns={@columns}
-              myself={@myself}
-            />
-          </tr>
-        </thead>
-        <tbody>
-          <tr :for={row <- @sorted}>
-            <td class="wrap"><code>{row.name}</code></td>
-            <td class="wrap"><code>{tags(row)}</code></td>
-            <td :if={@all_nodes}>{row.node}</td>
-            <td class="num">{format_number(row.count)}</td>
-            <td :for={key <- [:sum, :last, :avg, :p95]} class="num">{value(row[key], row.unit)}</td>
-            <td :if={@history}>{seconds(row.first_at)} to {seconds(row.last_at)}</td>
-          </tr>
-        </tbody>
-      </table>
+    <div :if={@rows != []} id={@id}>
+      <p :if={@sort == nil and match?([_, _ | _], @rows)} class="mute">
+        In the order your application lists them.
+      </p>
+      <.cut_rows rows={@rows} shown={@shown} />
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <.sort_headers
+                rows={@rows}
+                sort={@sort}
+                event={@event}
+                columns={@columns}
+                myself={@myself}
+              />
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={row <- @sorted}>
+              <td class="wrap"><code>{row.name}</code></td>
+              <td class="wrap"><code>{tags(row)}</code></td>
+              <td :if={@all_nodes}>{row.node}</td>
+              <td class="num">{format_number(row.count)}</td>
+              <td :for={key <- [:sum, :last, :avg, :p95]} class="num">{value(row[key], row.unit)}</td>
+              <td :if={@history}>{seconds(row.first_at)} to {seconds(row.last_at)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
     """
   end
