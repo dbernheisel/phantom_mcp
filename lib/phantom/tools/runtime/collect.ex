@@ -1189,7 +1189,8 @@ defmodule Phantom.Tools.Runtime.Collect do
   end
 
   # By the numbers of an IP address and its port, IPv4 first, and then paths.
-  defp address_value(nil), do: nil
+  # A Unix socket without a path has a blank one.
+  defp address_value(address) when address in [nil, ""], do: nil
 
   defp address_value(address) do
     with [_, ip, port] <- Regex.run(~r/^(.+):(\d+)$/, address),

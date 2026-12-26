@@ -31,6 +31,12 @@ defmodule Phantom.Dashboard.Errors do
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
   @impl true
+  # Not while it reads, as Refresh: without an ErrorBuffer, a second read finds the first
+  # one listening, and has no errors.
+  def handle_event("sort", _params, %{assigns: %{errors: %{loading: loading}}} = socket)
+      when loading != nil,
+      do: {:noreply, socket}
+
   def handle_event("sort", %{"by" => by}, socket) when by in ~w[why where node count last_at],
     do: {:noreply, socket |> assign(sort: toggle_sort(socket.assigns.sort, by)) |> read()}
 

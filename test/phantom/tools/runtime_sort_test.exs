@@ -189,6 +189,28 @@ defmodule Phantom.Tools.RuntimeSortTest do
                Enum.reverse(ascending) ++ [nil]
     end
 
+    test "has the blank address of a Unix socket without a path last in both directions" do
+      path = Path.join(System.tmp_dir!(), "phantom-#{System.unique_integer([:positive])}.sock")
+      on_exit(fn -> File.rm(path) end)
+      {:ok, listener} = :gen_tcp.listen(0, ifaddr: {:local, path})
+      {:ok, client} = :gen_tcp.connect({:local, path}, 0, [])
+      {:ok, server} = :gen_tcp.accept(listener)
+      {:ok, tcp} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
+      {:ok, port} = :inet.port(tcp)
+      {:ok, _client} = :gen_tcp.connect({127, 0, 0, 1}, port, [])
+      rows = sorted(:ports, %{}, "name", "asc", @all)
+      assert %{peer_address: ""} = Enum.find(rows, &(&1.port == inspect(server)))
+      assert %{local_address: ""} = Enum.find(rows, &(&1.port == inspect(client)))
+
+      for by <- [:local_address, :peer_address], direction <- ["asc", "desc"] do
+        addresses = :ports |> sorted(%{}, to_string(by), direction, @all) |> Enum.map(& &1[by])
+        {with_address, without} = Enum.split_while(addresses, &(&1 not in [nil, ""]))
+        assert path in with_address
+        assert "" in without
+        assert Enum.all?(without, &(&1 in [nil, ""]))
+      end
+    end
+
     test "has sockets without a queue last in both directions" do
       {:ok, _socket} = :gen_udp.open(0, inet_backend: :socket, ip: {127, 0, 0, 1})
 

@@ -8,6 +8,7 @@ defmodule Phantom.Dashboard.ErrorsTest do
 
   alias Phantom.Dashboard.Errors
   alias Phantom.DashboardTest.PageLive
+  alias Phantom.DashboardTest.Peer
   alias Phantom.Tools.Runtime.ErrorBuffer
   alias Phoenix.LiveView.AsyncResult
 
@@ -140,6 +141,55 @@ defmodule Phantom.Dashboard.ErrorsTest do
         assert has_element?(view, "th[aria-sort=ascending]", "Error")
         assert hd(cells(view, 1)) =~ ":dashboard_error_first"
       end
+    end
+  end
+
+  test "sorts by node while it shows all of them", %{test: test} do
+    {peer, other} = Peer.start(:dashboard_errors_sorted)
+    on_exit(fn -> Peer.stop(peer, other) end)
+    buffer = Supervisor.child_spec({ErrorBuffer, name: test}, [])
+    {:ok, _pid} = :erpc.call(other, :supervisor, :start_child, [:kernel_safe_sup, buffer])
+    :ok = :erpc.call(other, :logger, :error, [~c"failed"])
+    start_supervised!({ErrorBuffer, name: test})
+    crash(1)
+
+    view = open(buffer: test)
+    view |> element("#page-nodes") |> render_change(%{"node" => "all"})
+    render_async(view, @timeout)
+    nodes = Enum.sort([to_string(node()), to_string(other)])
+
+    click(view, "th button", "Node")
+    assert cells(view, 3) == nodes
+    click(view, "th button", "Node")
+    assert cells(view, 3) == Enum.reverse(nodes)
+  end
+
+  # Without an ErrorBuffer, only one read at a time can listen on a node.
+  test "keeps its rows when a header is clicked twice during one read", %{test: test} do
+    capture_log(fn ->
+      failing = start_supervised!({Task, &keep_failing/0})
+      view = open(buffer: test, max_window_ms: 200)
+      assert has_element?(view, "tbody tr", "KeyError")
+
+      for _twice <- 1..2, do: view |> element("th button", "Error") |> render_click()
+      render_async(view, @timeout)
+      assert has_element?(view, "tbody tr", "KeyError")
+      assert has_element?(view, "th[aria-sort=ascending]", "Error")
+      refute has_element?(view, ".notes", "already listening")
+
+      click(view, "th button", "Error")
+      assert has_element?(view, "tbody tr", "KeyError")
+      assert has_element?(view, "th[aria-sort=descending]", "Error")
+      assert Process.alive?(failing)
+    end)
+  end
+
+  defp keep_failing do
+    Task.start(fn -> fail(KeyError) end)
+
+    receive do
+    after
+      10 -> keep_failing()
     end
   end
 

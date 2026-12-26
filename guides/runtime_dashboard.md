@@ -133,7 +133,8 @@ add when picked:
 
 **Errors** is never dimmed, but needs a `Phantom.Tools.Runtime.ErrorBuffer` in
 your supervision tree, which keeps the latest 500 errors. Without one, the page
-has only the errors logged in the second it listens for, and it listens again when you sort.
+has only the errors logged in the second it listens for. It listens again when you sort, and
+takes no other sort until then.
 
 **Calls**, **Clients**, **Tasks** and **A2A** are never dimmed either, but need
 [`:capture`](#call-history), which is off until you turn it on. **Registry** needs it only for how often each item was called.
