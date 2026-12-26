@@ -9,6 +9,7 @@ defmodule Phantom.Dashboard.RegistryTest do
   alias Phantom.Cache
   alias Phantom.Dashboard.History
   alias Phantom.Dashboard.History.Recorder
+  alias Phantom.Dashboard.RegistryReader
   alias Phantom.DashboardTest.BrokenStore
   alias Phantom.DashboardTest.MCP
   alias Phantom.DashboardTest.MCPRouter
@@ -127,22 +128,21 @@ defmodule Phantom.Dashboard.RegistryTest do
              ]
     end
 
-    test "has a group for each router" do
+    test "says which router has each, with several" do
       Cache.register(OrdersRouter)
+      refute has_element?(open(), "#registry-items th", "Router")
       Cache.register(MCPRouter)
       Cache.add_tool(MCPRouter, runtime_tool("search_orders"))
       record([])
       view = open()
 
       assert has_element?(view, "#registry header", "2 routers")
-
-      assert [mcp, orders] = texts(view, "#registry-items tr.group")
-      assert mcp =~ inspect(MCPRouter)
-      assert orders =~ inspect(OrdersRouter)
+      assert has_element?(view, "#registry-items th", "Router")
 
       # The history doesn't have a call's router.
-      assert ["search_orders The running app 1" <> _, "search_orders The router 1" <> _] =
-               Enum.filter(rows(view), &(&1 =~ "search_orders"))
+      assert [mcp, orders] = Enum.filter(rows(view), &(&1 =~ "search_orders"))
+      assert mcp =~ "search_orders #{inspect(MCPRouter)} The running app 1 "
+      assert orders =~ "search_orders #{inspect(OrdersRouter)} The router 1 "
 
       assert has_element?(view, "#registry", "shows the calls of every router that has it")
       click(view, "#registry .tabs button", "Prompts")
@@ -185,6 +185,185 @@ defmodule Phantom.Dashboard.RegistryTest do
       view |> element("#registry-nodes") |> render_change(%{"node" => node})
       render_async(view, @timeout)
       assert has_element?(view, "#registry-rows", "Showing 1–100 of 101 tools")
+    end
+  end
+
+  describe "sorted" do
+    defp sorted_by(view, table), do: texts(view, "#registry-#{table} th[aria-sort]")
+    defp names(rows), do: Enum.map(rows, &(&1 |> String.split() |> hd()))
+
+    test "opens by name, which its header marks" do
+      Cache.register(OrdersRouter)
+      record([])
+      view = open()
+      assert has_element?(view, "#registry-items th[aria-sort=ascending]", "Tool")
+      assert names(rows(view)) == ["refund_order", "search_orders"]
+    end
+
+    test "sorts by each column before it cuts to 100" do
+      Cache.register(OrdersRouter)
+      Cache.add_tool(OrdersRouter, for(n <- 100..198, do: runtime_tool("a_tool_#{n}")))
+      for _call <- 1..10, do: record(name: "a_tool_100", seconds_ago: 3_600)
+      for _call <- 1..9, do: record(name: "search_orders", seconds_ago: 5)
+      view = open()
+      refute "search_orders" in names(rows(view))
+
+      # By number, as "9" is after "10".
+      click(view, "#registry-items th button", "Calls")
+      assert has_element?(view, "#registry-items th[aria-sort=ascending]", "Calls")
+      assert length(rows(view)) == 100
+      refute "a_tool_100" in names(rows(view))
+      click(view, "#registry-items th button", "Calls")
+      assert has_element?(view, "#registry-items th[aria-sort=descending]", "Calls")
+      assert ["a_tool_100", "search_orders" | _] = names(rows(view))
+
+      # By time, with those never called last either way.
+      click(view, "#registry-items th button", "Last called")
+      assert ["a_tool_100", "search_orders" | _] = names(rows(view))
+      click(view, "#registry-items th button", "Last called")
+      assert ["search_orders", "a_tool_100" | _] = names(rows(view))
+
+      click(view, "#registry-items th button", "Added by")
+      assert ["The router", "The router", "The running app" | _] = added_by(view)
+      click(view, "#registry-items th button", "Added by")
+      assert added_by(view) == List.duplicate("The running app", 99) ++ ["The router"]
+
+      click(view, "#registry-items th button", "Tool")
+      click(view, "#registry-items th button", "Tool")
+      assert ["search_orders", "refund_order", "a_tool_198" | _] = names(rows(view))
+      assert sorted_by(view, "items") == ["Tool"]
+    end
+
+    defp added_by(view), do: texts(view, "#registry-items tbody td:nth-child(2)")
+
+    test "starts at the first page, and stays on Refresh, another kind and all nodes" do
+      Cache.register(OrdersRouter)
+      Cache.add_tool(OrdersRouter, for(n <- 100..198, do: runtime_tool("a_tool_#{n}")))
+      record([])
+      view = open()
+      click(view, "#registry-rows button", "Next")
+      click(view, "#registry-items th button", "Calls")
+      click(view, "#registry-items th button", "Calls")
+      assert has_element?(view, "#registry-rows", "Showing 1–100 of 101 tools")
+      assert ["search_orders" | _] = names(rows(view))
+
+      click(view, "#registry header button", "Refresh")
+      assert ["search_orders" | _] = names(rows(view))
+
+      for node <- ["all", to_string(node())] do
+        view |> element("#registry-nodes") |> render_change(%{"node" => node})
+        render_async(view, @timeout)
+        assert has_element?(view, "#registry-items th[aria-sort=descending]", "Calls")
+        assert ["search_orders" | _] = names(rows(view))
+      end
+
+      click(view, "#registry .tabs button", "Prompts")
+      assert has_element?(view, "#registry-items th[aria-sort=descending]", "Calls")
+    end
+
+    test "opens by router and then name with several, which the Router header marks" do
+      Cache.register(OrdersRouter)
+      Cache.register(MCPRouter)
+      record([])
+      view = open()
+
+      assert sorted_by(view, "items") == ["Router"]
+      assert has_element?(view, "#registry-items th[aria-sort=ascending]", "Router")
+      opened = routers_and_names(view)
+      assert opened == Enum.sort(opened)
+
+      click(view, "#registry-items th button", "Router")
+      assert has_element?(view, "#registry-items th[aria-sort=descending]", "Router")
+      assert [[router, "refund_order"], [router, "search_orders"] | _] = routers_and_names(view)
+      assert router == inspect(OrdersRouter)
+    end
+
+    test "sorts over all routers before it cuts to 100" do
+      Cache.register(OrdersRouter)
+      Cache.register(MCPRouter)
+      Cache.add_tool(MCPRouter, for(n <- 100..198, do: runtime_tool("a_tool_#{n}")))
+      for _call <- 1..2, do: record(name: "search_orders", seconds_ago: 60)
+      record(name: "secret")
+      view = open()
+      refute "search_orders" in names(rows(view))
+
+      for _twice <- 1..2, do: click(view, "#registry-items th button", "Calls")
+      assert ["search_orders", "secret" | _] = names(rows(view))
+
+      # From both, by name.
+      for _twice <- 1..2, do: click(view, "#registry-items th button", "Tool")
+      names = names(rows(view))
+      assert names == Enum.sort(names, :desc)
+      assert "refund_order" in names and "secret" in names
+    end
+
+    test "opens by name when the routers sorted by aren't there any more" do
+      Cache.register(OrdersRouter)
+      Cache.register(MCPRouter)
+      view = open()
+      click(view, "#registry-items th button", "Router")
+
+      forget_routers()
+      Cache.register(OrdersRouter)
+      click(view, "#registry header button", "Refresh")
+      assert has_element?(view, "#registry-items th[aria-sort=ascending]", "Tool")
+      assert names(rows(view)) == ["refund_order", "search_orders"]
+      click(view, "#registry-items th button", "Tool")
+      assert has_element?(view, "#registry-items th[aria-sort=descending]", "Tool")
+    end
+
+    defp routers_and_names(view) do
+      [
+        texts(view, "#registry-items tbody td:nth-child(2)"),
+        texts(view, "#registry-items tbody td:nth-child(1)")
+      ]
+      |> Enum.zip_with(& &1)
+    end
+
+    test "sorts what isn't here too, on its own, before it cuts to 20" do
+      Cache.register(OrdersRouter)
+      for _call <- 1..3, do: record(name: "a most called", seconds_ago: 3_600)
+      for n <- 10..40, do: record(name: "made up #{n}", seconds_ago: n)
+      record(name: nil, seconds_ago: 60)
+      view = open()
+      not_here = fn -> view |> texts("#registry-not-here tbody td:first-child") end
+
+      assert has_element?(view, "#registry-not-here th[aria-sort=descending]", "Last called")
+      assert hd(not_here.()) == "made up 10"
+      refute "a most called" in not_here.()
+
+      for {title, direction, first, said} <- [
+            {"Tool", "ascending", "a most called", "The first 20 by name, of 33."},
+            {"Tool", "descending", "made up 40", "The last 20 by name, of 33."},
+            {"Calls", "ascending", "made up 10", "The 20 called least, of 33."},
+            {"Calls", "descending", "a most called", "The 20 called most, of 33."},
+            {"Last called", "ascending", "a most called", "The 20 called longest ago, of 33."},
+            {"Last called", "descending", "made up 10", "The 20 called last, of 33."}
+          ] do
+        click(view, "#registry-not-here th button", title)
+        assert has_element?(view, "#registry-not-here th[aria-sort=#{direction}]", title)
+        if title != "Calls" or direction == "descending", do: assert(hd(not_here.()) == first)
+        assert has_element?(view, "#registry", said)
+      end
+
+      # The other table keeps its own.
+      assert has_element?(view, "#registry-items th[aria-sort=ascending]", "Tool")
+    end
+  end
+
+  test "the reader sorts by a column it has, and rejects another" do
+    Cache.register(OrdersRouter)
+    record(name: "refund_order")
+    args = %{"nodes" => [to_string(node())]}
+    sorts = %{"sort" => {"calls", :desc}, "not_here_sort" => {"name", :asc}}
+
+    assert {:ok, %{kinds: %{tools: %{items: [%{name: "refund_order"}, _]}}}} =
+             RegistryReader.read(Map.merge(args, sorts), [])
+
+    for sort <- ["sort", "not_here_sort"] do
+      sorts = Map.put(sorts, sort, {"colour", :asc})
+      assert {:error, message} = RegistryReader.read(Map.merge(args, sorts), [])
+      assert message =~ ~s(Can't sort by "colour", only by name, )
     end
   end
 
@@ -295,6 +474,28 @@ defmodule Phantom.Dashboard.RegistryTest do
 
       # Which nodes have it isn't known from one of them.
       refute has_element?(open(), "#registry-items th", "Nodes")
+    end
+
+    test "sorts by how many nodes have it, and one opens by name again", %{other: other} do
+      start_dashboard(other)
+      :ok = :erpc.call(other, Cache, :register, [OrdersRouter])
+      :erpc.call(other, Cache, :add_tool, [OrdersRouter, runtime_tool("track_parcel")])
+      view = open("/runtime/registry?node=all")
+
+      click(view, "#registry-items th button", "Nodes")
+      assert ["track_parcel" <> _, "refund_order" <> _, "search_orders" <> _] = rows(view)
+      click(view, "#registry-items th button", "Nodes")
+      assert has_element?(view, "#registry-items th[aria-sort=descending]", "Nodes")
+      assert ["refund_order" <> _, "search_orders" <> _, "track_parcel" <> _] = rows(view)
+
+      view |> element("#registry-nodes") |> render_change(%{"node" => to_string(other)})
+      render_async(view, @timeout)
+      assert has_element?(view, "#registry-items th[aria-sort=ascending]", "Tool")
+      assert ["refund_order" <> _, "search_orders" <> _, "track_parcel" <> _] = rows(view)
+
+      # The other way from the order shown.
+      click(view, "#registry-items th button", "Tool")
+      assert has_element?(view, "#registry-items th[aria-sort=descending]", "Tool")
     end
 
     test "says which one lacks a tool that more than one has", %{other: other} do

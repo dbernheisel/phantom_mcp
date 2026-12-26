@@ -317,7 +317,7 @@ defmodule Phantom.Dashboard.Components do
   end
 
   @doc """
-  The header of a column that sorts its table. A click, or Enter, sends `sort` with the
+  The header of a column that sorts its table. A click, or Enter, sends `event` with the
   column as `by`, for `toggle_sort/2`.
   """
   attr :by, :string, required: true, doc: "the column's name"
@@ -327,13 +327,14 @@ defmodule Phantom.Dashboard.Components do
     doc: "how the rows shown are sorted, `{by, :asc | :desc}`: at first, the page's own order"
 
   attr :myself, :any, required: true
+  attr :event, :string, default: "sort", doc: "another one for a page's second table"
   attr :class, :any, default: nil
   slot :inner_block, required: true
 
   def sort_header(assigns) do
     ~H"""
     <th class={@class} aria-sort={aria_sort(@sort, @by)}>
-      <button type="button" phx-click="sort" phx-value-by={@by} phx-target={@myself}>
+      <button type="button" phx-click={@event} phx-value-by={@by} phx-target={@myself}>
         {render_slot(@inner_block)}
       </button>
     </th>

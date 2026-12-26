@@ -505,21 +505,6 @@ code {
   border-bottom: 1px solid var(--line);
 }
 
-/* What the rows under it have in common. */
-.page tr.group th {
-  padding-top: 18px;
-  color: var(--ink);
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
-.page tr.group span {
-  margin-left: 10px;
-  color: var(--mute);
-  font-size: 0.8125rem;
-  font-weight: 400;
-}
-
 .page .after-num {
   padding-left: 16px;
 }

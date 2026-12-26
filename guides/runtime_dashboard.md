@@ -107,8 +107,8 @@ shows.
 | DB stats | One of the statistics the database of an Ecto repo keeps at a time, such as cache hits, index use, table sizes or locks |
 | Oban | Each queue with its available, executing and retryable jobs, how much of its limit it uses, and its oldest job's wait, never a job's args. With Oban Met, also its last ten minutes |
 
-A page reads when it opens, when you pick a node and when you pick **Refresh**.
-It never refreshes on its own, and its header says when it was read.
+A page reads when it opens, when you pick a node, when you [sort](#sort-a-table) it and when
+you pick **Refresh**. It never refreshes on its own, and its header says when it was read.
 
 Some pages need something in your application. While the node that serves the
 dashboard doesn't have it, the page is dimmed in the sidebar and says what to
@@ -133,10 +133,33 @@ add when picked:
 
 **Errors** is never dimmed, but needs a `Phantom.Tools.Runtime.ErrorBuffer` in
 your supervision tree, which keeps the latest 500 errors. Without one, the page
-has only the errors logged in the second it listens for.
+has only the errors logged in the second it listens for. It listens again when you sort, and
+takes no other sort until then.
 
 **Calls**, **Clients**, **Tasks** and **A2A** are never dimmed either, but need
 [`:capture`](#call-history), which is off until you turn it on. **Registry** needs it only for how often each item was called.
+
+### Sort a table
+
+On Processes, ETS, Ports, Registry and Errors, pick a column's header to sort by it, from
+the smallest, the earliest or A. Pick it again for the other way. An arrow marks the column
+and its direction, also when the page opens:
+
+| Page | Opens with | Sorts by |
+| --- | --- | --- |
+| Processes | The most messages waiting first | Messages waiting, memory, heap and reductions |
+| ETS | The most memory first | Every column |
+| Ports | The most bytes waiting first | Every column |
+| Registry | By router, and then by name | Every column |
+| Errors | The latest first | Every column |
+
+The page sorts all the rows before it cuts them, so its first 100 are the first of all of
+them. A row without a value in the column, such as a port without a peer, is last in both
+directions. IP addresses sort by their numbers.
+
+**Refresh** and another node keep the sort. **Node** is a column only while all nodes show.
+With one node picked, a page sorted by it has the order it opens with. So does Registry
+sorted by **Router** when there is only one.
 
 ## Worth a look
 
@@ -239,9 +262,12 @@ some of them sees fewer.
   it still has. It doesn't have a call's router, so a name that two routers have shows the
   calls of both.
 
+Pick a column's header to [sort](#sort-a-table) by it, over all routers. **Router** is a
+column when there are several. **Nodes** sorts by how many nodes have an item.
+
 **Called, but not here** has the names that clients called and no router has now, the 20
-called last. Each was removed, or a client has it wrong. A resource that no template
-matches has only its scheme, such as `myapp://`.
+called last. It sorts on its own, before it's cut to 20. Each was removed, or a client has
+it wrong. A resource that no template matches has only its scheme, such as `myapp://`.
 
 Most routers load on their first request, on each node. Until one has, the page says so and
 shows no tables. Once one has, calls to a router that hasn't yet, which a history kept in a
@@ -453,10 +479,8 @@ too. A box for several isn't: the list has each of them. A linked port opens on
 Your browser's Back returns to the process you came from. **All processes** keeps the node
 and the order you picked.
 
-The list opens with the most messages waiting first. Pick **Messages waiting**, **Memory**,
-**Heap (words)** or **Reductions** to sort by it, the smallest first, and pick it again for
-the largest first. An arrow marks the column and its direction. Every process is sorted
-before the list is cut to 100, and **Refresh** and another node keep the sort.
+The list opens with the most messages waiting first. [Sort it](#sort-a-table) by **Messages
+waiting**, **Memory**, **Heap (words)** or **Reductions**.
 
 On the Phoenix page, pick a LiveView to list only the processes that run it, on
 that row's node. You can sort them, draw their map and pick another node, and

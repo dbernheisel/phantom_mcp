@@ -6,6 +6,7 @@ defmodule Phantom.Dashboard.RegistryReader do
   # The tools, prompts and resources are from `Phantom.Cache`, which each node has a list
   # of its own in, and their calls from its history.
 
+  import Phantom.Dashboard.Components, only: [sort_rows: 3]
   import Phantom.Dashboard.HistoryReader, only: [cut: 1, given: 1]
 
   alias Phantom.Cache
@@ -18,13 +19,32 @@ defmodule Phantom.Dashboard.RegistryReader do
   # A client can call any name.
   @not_here_limit 20
 
+  @columns ~w[name router added_by node calls last_at]
+  @not_here_columns ~w[name calls last_at]
+
   @doc """
   The routers of the node picked, or of every one for `"all"`, and of each kind its
-  `items` by router and name, and the calls of names that none of them has: `not_here`.
+  `items` as `sort` has them, and the calls of names that none of them has, `not_here`, as
+  `not_here_sort` does before they're cut. By `router`, they're by name too, and only by
+  name when there's one router: the result's `sort` says so.
   """
-  def read(%{"nodes" => [picked]}, opts) do
+  def read(%{"nodes" => [picked], "sort" => sort, "not_here_sort" => not_here_sort}, opts) do
+    with :ok <- check_column(sort, @columns),
+         :ok <- check_column(not_here_sort, @not_here_columns),
+         do: read(picked, sort, not_here_sort, opts)
+  end
+
+  defp check_column({by, _direction}, columns) do
+    if by in columns,
+      do: :ok,
+      else: {:error, "Can't sort by #{inspect(by)}, only by #{Enum.join(columns, ", ")}."}
+  end
+
+  defp read(picked, sort, not_here_sort, opts) do
     {answers, errors} = HistoryReader.read(picked, __MODULE__, [], opts)
     nodes = nodes_by_router(answers)
+    routers = nodes |> Map.keys() |> Enum.sort()
+    sort = sorted_by(sort, routers)
 
     calls =
       answers
@@ -38,11 +58,17 @@ defmodule Phantom.Dashboard.RegistryReader do
        notes: [],
        errors: errors,
        histories: HistoryReader.histories(answers),
-       routers: nodes |> Map.keys() |> Enum.sort(),
+       routers: routers,
        not_loaded: not_loaded(nodes, answers),
-       kinds: Map.new(@kinds, &{&1, kind(&1, answers, nodes, calls)})
+       sort: sort,
+       not_here_sort: not_here_sort,
+       kinds: Map.new(@kinds, &{&1, kind(&1, answers, nodes, calls, sort, not_here_sort)})
      }}
   end
+
+  @doc "By name when `sort` is by router and there aren't several."
+  def sorted_by({"router", _direction}, routers) when length(routers) < 2, do: {"name", :asc}
+  def sorted_by(sort, _routers), do: sort
 
   defp nodes_by_router(answers) do
     routers = for {node, answer} <- answers, router <- answer.routers, do: {router, node}
@@ -58,7 +84,7 @@ defmodule Phantom.Dashboard.RegistryReader do
     end
   end
 
-  defp kind(kind, answers, nodes, calls) do
+  defp kind(kind, answers, nodes, calls, sort, not_here_sort) do
     items =
       for({node, answer} <- answers, %{kind: ^kind} = item <- answer.items, do: {item, node})
       |> Enum.group_by(fn {item, _node} -> {item.router, item.name} end)
@@ -70,6 +96,7 @@ defmodule Phantom.Dashboard.RegistryReader do
         |> Map.merge(%{on: on, missing_on: nodes[router] -- on})
         |> Map.merge(Map.get(calls, item.id, %{calls: 0, last_at: nil}) |> counted())
       end)
+      |> sort_rows(sort, value(sort))
 
     ids = MapSet.new(items, & &1.id)
 
@@ -77,7 +104,8 @@ defmodule Phantom.Dashboard.RegistryReader do
       calls
       |> Map.values()
       |> Enum.filter(&(&1.kind == kind and &1.id not in ids))
-      |> Enum.sort_by(&{-&1.last_at, &1.name})
+      |> Enum.sort_by(& &1.name)
+      |> sort_rows(not_here_sort, value(not_here_sort))
 
     %{
       items: items,
@@ -88,6 +116,13 @@ defmodule Phantom.Dashboard.RegistryReader do
       not_here_total: length(not_here)
     }
   end
+
+  defp value({"name", _direction}), do: & &1.name
+  defp value({"router", _direction}), do: & &1.router
+  defp value({"added_by", _direction}), do: &if(&1.by_router?, do: 0, else: 1)
+  defp value({"node", _direction}), do: &length(&1.on)
+  defp value({"calls", _direction}), do: & &1.calls
+  defp value({"last_at", _direction}), do: & &1.last_at
 
   defp counted(calls), do: Map.take(calls, [:calls, :last_at])
 

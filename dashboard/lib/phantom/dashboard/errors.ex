@@ -22,14 +22,28 @@ defmodule Phantom.Dashboard.Errors do
   alias Phantom.Dashboard.Page
   alias Phantom.Tools.Runtime
 
+  @default_sort {"last_at", :desc}
+
+  @impl true
+  def mount(socket), do: {:ok, assign(socket, sort: @default_sort)}
+
   @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
   @impl true
+  # Not while it reads, as Refresh: without an ErrorBuffer, a second read finds the first
+  # one listening, and has no errors.
+  def handle_event("sort", _params, %{assigns: %{errors: %{loading: loading}}} = socket)
+      when loading != nil,
+      do: {:noreply, socket}
+
+  def handle_event("sort", %{"by" => by}, socket) when by in ~w[why where node count last_at],
+    do: {:noreply, socket |> assign(sort: toggle_sort(socket.assigns.sort, by)) |> read()}
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp read(socket), do: Page.read(socket, :errors, &Runtime.errors/2)
+  defp read(socket), do: Page.read_sorted(socket, :errors, &Runtime.errors/2, @default_sort)
 
   @impl true
   def render(assigns) do
@@ -58,11 +72,17 @@ defmodule Phantom.Dashboard.Errors do
           <table>
             <thead>
               <tr>
-                <th>Error</th>
-                <th>Where</th>
-                <th :if={@selected == "all"}>Node</th>
-                <th class="num">Count</th>
-                <th>Last seen, UTC</th>
+                <.sort_header by="why" sort={errors.sort} myself={@myself}>Error</.sort_header>
+                <.sort_header by="where" sort={errors.sort} myself={@myself}>Where</.sort_header>
+                <.sort_header :if={@selected == "all"} by="node" sort={errors.sort} myself={@myself}>
+                  Node
+                </.sort_header>
+                <.sort_header by="count" sort={errors.sort} myself={@myself} class="num">
+                  Count
+                </.sort_header>
+                <.sort_header by="last_at" sort={errors.sort} myself={@myself}>
+                  Last seen, UTC
+                </.sort_header>
               </tr>
             </thead>
             <tbody>

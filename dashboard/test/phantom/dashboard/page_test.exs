@@ -7,12 +7,15 @@ defmodule Phantom.Dashboard.PageTest do
   import Phoenix.LiveViewTest
 
   alias Phantom.Dashboard.Components
+  alias Phantom.Dashboard.Page
   alias Phantom.DashboardTest.PageLive
   alias Phantom.DashboardTest.Peer
   alias Phoenix.LiveView.AsyncResult
 
   @endpoint Phantom.DashboardTest.Endpoint
   @timeout to_timeout(second: 5)
+
+  doctest Page
 
   describe "each page" do
     for page <- [
