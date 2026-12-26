@@ -34,6 +34,18 @@ defmodule Phantom.Dashboard.Metrics do
   }
   @sizes %{"byte" => 1, "kilobyte" => 1_000, "megabyte" => 1_000_000}
 
+  @columns [
+    {"name", "Metric", nil},
+    {"tags", "Tags", nil},
+    {"node", "Node", nil},
+    {"count", "Events", "num"},
+    {"sum", "Sum", "num"},
+    {"last", "Last", "num"},
+    {"avg", "Mean", "num"},
+    {"p95", "p95", "num"},
+    {"first_at", "From, UTC", nil}
+  ]
+
   @doc false
   def available?(runtime_opts), do: runtime_opts[:metrics] != nil
 
@@ -44,9 +56,18 @@ defmodule Phantom.Dashboard.Metrics do
   end
 
   @impl true
+  def mount(socket), do: {:ok, assign(socket, sorts: %{window: nil, history: nil})}
+
+  @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
   @impl true
+  def handle_event("sort", %{"by" => "" <> by}, socket),
+    do: {:noreply, Page.toggle_sort(socket, :window, by)}
+
+  def handle_event("sort_history", %{"by" => "" <> by}, socket),
+    do: {:noreply, Page.toggle_sort(socket, :history, by)}
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
@@ -57,7 +78,7 @@ defmodule Phantom.Dashboard.Metrics do
 
   defp read_metrics(args, opts) do
     if available?(opts) do
-      with {:ok, result} <- Runtime.metrics(args, opts),
+      with {:ok, result} <- Page.read_whole(&Runtime.metrics/2, args, opts),
            do: {:ok, Map.put(result, :window_ms, args["window_ms"])}
     else
       {:ok, %{rows: [], total: 0, notes: [], errors: []}}
@@ -85,10 +106,27 @@ defmodule Phantom.Dashboard.Metrics do
           <% end %>
         </:meta>
         <p :if={not available?(@runtime_opts)}>{how_to_add()}</p>
-        <.values rows={from(metrics, "window")} all_nodes={@selected == "all"} />
+        <.values
+          id={"#{@id}-window"}
+          rows={from(metrics, "window")}
+          all_nodes={@selected == "all"}
+          sort={@sorts.window}
+          event="sort"
+          shown={Page.max_rows(@runtime_opts)}
+          myself={@myself}
+        />
         <%= if from(metrics, "history") != [] do %>
           <h2>History</h2>
-          <.values rows={from(metrics, "history")} all_nodes={@selected == "all"} history />
+          <.values
+            id={"#{@id}-history"}
+            rows={from(metrics, "history")}
+            all_nodes={@selected == "all"}
+            sort={@sorts.history}
+            event="sort_history"
+            shown={Page.max_rows(@runtime_opts)}
+            myself={@myself}
+            history
+          />
         <% end %>
         <p :if={Enum.any?(metrics.rows, &(tags(&1) != ""))} class="mute">
           Tags are shown as they are, and can hold sensitive values.
@@ -98,29 +136,43 @@ defmodule Phantom.Dashboard.Metrics do
     """
   end
 
+  attr :id, :string, required: true
   attr :rows, :list, required: true
   attr :all_nodes, :boolean, required: true
+  attr :sort, :any, required: true
+  attr :event, :string, required: true
+  attr :shown, :integer, required: true
+  attr :myself, :any, required: true
   attr :history, :boolean, default: false
 
   defp values(assigns) do
+    %{all_nodes: all_nodes?, history: history?, rows: rows} = assigns
+    without = [{all_nodes?, "node"}, {history?, "first_at"}]
+    columns = Enum.reject(@columns, fn {by, _title, _class} -> {false, by} in without end)
+    sort = shown_sort(assigns.sort, columns, nil)
+    sorted = rows |> sort_rows(sort, &sort_value(&1, sort)) |> Enum.take(assigns.shown)
+    assigns = assign(assigns, columns: columns, sort: sort, sorted: sorted)
+
     ~H"""
-    <div :if={@rows != []} class="scroll">
+    <p :if={@sort == nil and match?([_, _ | _], @rows)} class="mute">
+      In the order your application lists them.
+    </p>
+    <.cut_rows rows={@rows} shown={@shown} />
+    <div :if={@rows != []} id={@id} class="scroll">
       <table>
         <thead>
           <tr>
-            <th>Metric</th>
-            <th>Tags</th>
-            <th :if={@all_nodes}>Node</th>
-            <th class="num">Events</th>
-            <th class="num">Sum</th>
-            <th class="num">Last</th>
-            <th class="num">Mean</th>
-            <th class="num">p95</th>
-            <th :if={@history}>From, UTC</th>
+            <.sort_headers
+              rows={@rows}
+              sort={@sort}
+              event={@event}
+              columns={@columns}
+              myself={@myself}
+            />
           </tr>
         </thead>
         <tbody>
-          <tr :for={row <- @rows}>
+          <tr :for={row <- @sorted}>
             <td class="wrap"><code>{row.name}</code></td>
             <td class="wrap"><code>{tags(row)}</code></td>
             <td :if={@all_nodes}>{row.node}</td>
@@ -138,6 +190,19 @@ defmodule Phantom.Dashboard.Metrics do
 
   defp list_name({module, function}), do: "#{inspect(module)}.#{function}/0"
   defp list_name(module), do: list_name({module, :metrics})
+
+  defp sort_value(row, {"tags", _direction}), do: tags(row)
+
+  defp sort_value(row, {by, _direction}) when by in ~w[sum last avg p95],
+    do: amount(row[String.to_existing_atom(by)], row.unit)
+
+  defp sort_value(row, {by, _direction}), do: row[String.to_existing_atom(by)]
+
+  # Sizes are with sizes, durations with durations, and any others with their unit's.
+  defp amount(nil, _unit), do: nil
+  defp amount(value, unit) when is_map_key(@sizes, unit), do: {:size, value * @sizes[unit]}
+  defp amount(value, unit) when is_map_key(@times, unit), do: {:time, value * @times[unit]}
+  defp amount(value, unit), do: {unit, value}
 
   # LiveDashboard's history has one label for all of a row's tags.
   defp tags(%{tags: tags}), do: Enum.map_join(tags, " ", fn {tag, value} -> "#{tag}=#{value}" end)

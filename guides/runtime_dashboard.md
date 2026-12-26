@@ -141,9 +141,9 @@ takes no other sort until then.
 
 ### Sort a table
 
-On these pages, pick a column's header to sort by it, from the smallest, the earliest or A.
-Pick it again for the other way. An arrow marks the column and its direction, also when the
-page opens. Each table of a page has its own sort:
+Pick a column's header to sort by it, from the smallest, the earliest or A. Pick it again for
+the other way. An arrow marks the column and its direction, also when the page opens. Each
+table of a page has its own sort, and a table of one row has none:
 
 | Page | Opens with | Sorts by |
 | --- | --- | --- |
@@ -153,19 +153,31 @@ page opens. Each table of a page has its own sort:
 | A2A | The agent with the most requests first, the webhooks that lost most first, and the failed pushes tried last first | Every column |
 | Auth failures | The reasons with the most requests first, and the latest requests first | Every column |
 | Session trace | The latest 20, in the order they were received | Every column |
+| Overview | The allocators with the most memory allocated first | Every column |
+| System | By application | Every column |
+| OS | The fullest disk first | Every column |
 | Processes | The most messages waiting first | Messages waiting, memory, heap and reductions |
+| Supervisors | The children in their supervisor's own order | Every column |
 | ETS | The most memory first | Every column |
 | Ports | The most bytes waiting first | Every column |
 | Registry | By router, and then by name | Every column |
 | Errors | The latest first | Every column |
+| Call latency | The calls that took the most time in all first, then the other messages, and the callers blocked for the longest in all first | Every column |
+| Metrics | In the order your application lists them | Every column |
+| Trace | The functions that took the most time first, the senders of the most messages first, or what a process did in its order | Every column |
+| Phoenix | The most processes first | Every column of channels and LiveViews |
+| DB stats | In the order the database returned them | Every column |
+| Oban | The most available jobs first | Every column |
 
 The page sorts all the rows before it cuts them, so the ones it shows are the first of all
 of them. A row without a value in the column, such as a port without a peer, is last in both
 directions. IP addresses and the numbers in a client's version sort as numbers. On Calls,
 one that only asked questions counts as 0% in **Failed**.
 
-No column has the order that A2A's requests open with, so a line above them says it. To get
-it back after you sort them, open the page again. By **State**, tasks go from stuck to
+Some tables open in an order that no column has: A2A's requests, Supervisors, Metrics, Call
+latency's messages, what a process did on Trace, and many statistics on DB stats. A line above
+them says so. To get that order back after you sort them, open the page again, or on DB stats
+pick another statistic. By **State**, tasks go from stuck to
 cancelled, and not from A to Z. By **Received**, Session trace has the latest 20 in both
 directions.
 
@@ -173,6 +185,18 @@ directions.
 except on Auth failures, which always has it. With one node picked, a page without that
 column that was sorted by it has the order it opens with. So does Registry
 sorted by **Router** when there is only one.
+
+- On **Supervisors**, a sort keeps the tree: it sorts the children below each supervisor.
+- On **System**, **OS** and **Overview**, all nodes have one sort, with a table for each.
+- **Metrics** and **DB stats** sort amounts by value and not by their text, so 900 kB comes
+  before 1.2 MB. On Metrics, sizes come before durations, and both before other units.
+- On **Oban**, **Limit used** sorts by the share, and **Available, 10 min** by the most there
+  were in one of those minutes.
+- **DB pool** has no table to sort, and neither has **Worth a look**, which has the worst first.
+
+Metrics, Call latency, Trace, Phoenix, DB stats and Oban read up to 5,000 rows and show the
+first 100 of them. When there are more than 5,000, the page says that a sort leaves out the
+rest. Supervisors sorts the children it read, 1,000 on each node.
 
 ## Worth a look
 
@@ -661,7 +685,9 @@ security policy must allow `data:` in `font-src` and `img-src` to show them.
 ## Options for reading
 
 The pages read with the defaults of `Phantom.Tools.Runtime`, except that
-Supervisors and Worth a look read up to 1,000 rows and 500 KB from each node.
+Supervisors and Worth a look read up to 1,000 rows and 500 KB from each node, and
+those that [sort what they read](#sort-a-table) up to 5,000 rows and 5 MB. Of
+those, `:max_rows` says how many show, and `:max_bytes` applies to System and OS only.
 Change them with `:runtime_opts`, such as to wait less for each node, or to name
 the environment variables that System shows:
 

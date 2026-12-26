@@ -80,6 +80,12 @@
   sorts all of a session's calls, and not only the 20 it shows. Each page still opens in the
   order it had. A2A's webhooks have a **Lost** column, and the questions no longer waiting on
   Tasks an **Ended** one, for the order they open in.
+- New: Overview's allocators, System, OS, Supervisors, Call latency, Metrics, Trace, Phoenix,
+  DB stats and Oban sort by each of their columns in the same way. Supervisors keeps its tree
+  and sorts the children below each supervisor. Phoenix, DB stats, Oban, Metrics, Trace and
+  Call latency read up to 5,000 rows and sort them before they show the first 100. Each page
+  still opens in the order it had, and its header or a line above it says which. A table of
+  one row on these pages has nothing to pick.
 - New: maps on Processes and Supervisors, drawn by Pele, which the dashboard
   serves itself and loads with the first map.
 - New: the Phoenix, DB pool, DB stats and Oban pages. A page whose library the

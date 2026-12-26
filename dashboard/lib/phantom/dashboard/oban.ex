@@ -22,6 +22,26 @@ defmodule Phantom.Dashboard.Oban do
   alias Phantom.Dashboard.Page
   alias Phantom.Tools.Runtime
 
+  @default_sort {"available", :desc}
+
+  # With Oban Met only, from "trend" on.
+  @columns [
+    {"queue", "Queue", nil},
+    {"node", "Node", nil},
+    {"available", "Available", "num"},
+    {"executing", "Executing", "num"},
+    {"retryable", "Retryable", "num"},
+    {"limit_used", "Limit used", "num"},
+    {"oldest", "Oldest wait", "num"},
+    {"trend", "Available, 10 min", nil},
+    {"finished", "Finished/min", "num"},
+    {"failed", "Failed/min", "num"},
+    {"run_p95", "Run p95", "num"},
+    {"wait_p95", "Wait p95", "num"}
+  ]
+  @column_names Enum.map(@columns, &elem(&1, 0))
+  @met_columns ~w[trend finished failed run_p95 wait_p95]
+
   @doc false
   # Whether this node can show the page. Another node may differ.
   def available?, do: Code.ensure_loaded?(Oban)
@@ -35,9 +55,15 @@ defmodule Phantom.Dashboard.Oban do
   end
 
   @impl true
+  def mount(socket), do: {:ok, assign(socket, sort: @default_sort)}
+
+  @impl true
   def update(assigns, socket), do: {:ok, Page.update(assigns, socket, &read/1)}
 
   @impl true
+  def handle_event("sort", %{"by" => by}, socket) when by in @column_names,
+    do: {:noreply, assign(socket, sort: toggle_sort(socket.assigns.sort, by))}
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
@@ -54,51 +80,17 @@ defmodule Phantom.Dashboard.Oban do
 
   defp read(socket), do: Page.read(socket, :queues, &read_all/2, %{"show" => "queues"})
 
+  # All nodes' queues together, and each node's in the runtime's own order.
   defp read_all(args, opts) do
-    with {:ok, result} <- read_queues(args, opts),
-         do: {:ok, %{result | rows: Enum.map(result.rows, &Map.merge(@unsent, &1))}}
+    with {:ok, result} <- Page.read_whole(&Runtime.oban/2, args, opts) do
+      rows =
+        result.rows
+        |> Enum.map(&Map.merge(@unsent, &1))
+        |> Enum.sort_by(&{-(&1.available || 0), &1.queue, &1.node})
+
+      {:ok, %{result | rows: rows}}
+    end
   end
-
-  # The runtime lists all nodes' queues node by node, and its caps would leave
-  # out a later node's longest. So each node is read apart, and `max_rows` is
-  # for all of them together again.
-  defp read_queues(%{"nodes" => ["all"]} = args, opts) do
-    opts = Keyword.put_new(opts, :max_rows, 100)
-
-    results =
-      for {_node, result} <- Page.read_each(Page.every_node("all"), &Runtime.oban/2, args, opts) do
-        {:ok, result} = Page.without_count_note({:ok, result})
-        result
-      end
-
-    cut = results |> Enum.map(&longest_cut/1) |> Enum.max()
-
-    rows =
-      results
-      |> Enum.flat_map(& &1.rows)
-      |> Enum.filter(&(available(&1) >= cut))
-      |> Enum.sort_by(&{-available(&1), &1.queue, &1.node})
-      |> Enum.take(opts[:max_rows])
-
-    {:ok,
-     %{
-       rows: rows,
-       total: Enum.sum_by(results, & &1.total),
-       notes: results |> Enum.flat_map(& &1.notes) |> Enum.uniq(),
-       errors: Enum.flat_map(results, & &1.errors)
-     }}
-  end
-
-  defp read_queues(args, opts), do: args |> Runtime.oban(opts) |> Page.without_count_note()
-
-  # The most jobs that a queue the caps left out can have: as many as the last
-  # one listed. Another node's shorter queues don't belong above it.
-  defp longest_cut(%{rows: [_ | _] = rows, total: total}) when length(rows) < total,
-    do: rows |> List.last() |> available()
-
-  defp longest_cut(_result), do: 0
-
-  defp available(queue), do: queue.available || 0
 
   @impl true
   def render(assigns) do
@@ -116,59 +108,22 @@ defmodule Phantom.Dashboard.Oban do
       >
         <:meta :let={queues}>
           <span :if={queues.rows != []}>
-            {top(queues, "queue", "queues")}, most available jobs first
+            {top(
+              %{queues | rows: Enum.take(queues.rows, Page.max_rows(@runtime_opts))},
+              "queue",
+              "queues"
+            )}
           </span>
         </:meta>
         <p :if={queues.rows == [] and not available?()}>{how_to_add()}</p>
-        <div :if={queues.rows != []} class="scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Queue</th>
-                <th :if={@selected == "all"}>Node</th>
-                <th class="num">Available</th>
-                <th class="num">Executing</th>
-                <th class="num">Retryable</th>
-                <th class="num">Limit used</th>
-                <th class="num">Oldest wait</th>
-                <%= if met?(queues) do %>
-                  <th>Available, 10 min</th>
-                  <th class="num">Finished/min</th>
-                  <th class="num">Failed/min</th>
-                  <th class="num">Run p95</th>
-                  <th class="num">Wait p95</th>
-                <% end %>
-              </tr>
-            </thead>
-            <tbody>
-              <tr :for={queue <- queues.rows}>
-                <td class="wrap"><code>{queue.queue}</code></td>
-                <td :if={@selected == "all"}>{queue.node}</td>
-                <td class="num">{jobs(queue.available)}</td>
-                <td class="num">{jobs(queue.executing)}</td>
-                <td class="num">
-                  <span class={queue.retryable not in [nil, 0] && "warn"}>{jobs(queue.retryable)}</span>
-                </td>
-                <td class="num">
-                  {limit_used(queue)}
-                  <span :if={queue.paused_count > 0} class="warn">{paused(queue)}</span>
-                </td>
-                <td class="num">{age(queue.oldest_available_s)}</td>
-                <%= if met?(queues) do %>
-                  <td><.trend counts={queue.available_by_minute} /></td>
-                  <td class="num">{rate(queue.finished_per_min)}</td>
-                  <td class="num">
-                    <span class={queue.failed_per_min not in [nil, 0.0] && "warn"}>
-                      {rate(queue.failed_per_min)}
-                    </span>
-                  </td>
-                  <td class="num">{duration(queue.run_p95_ms)}</td>
-                  <td class="num">{duration(queue.wait_p95_ms)}</td>
-                <% end %>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <.queues
+          :if={queues.rows != []}
+          queues={queues}
+          shown={Page.max_rows(@runtime_opts)}
+          sort={@sort}
+          node?={@selected == "all"}
+          myself={@myself}
+        />
         <p :if={queues.rows != [] and not met?(queues) and not met_available?()} class="mute">
           Add :oban_met to the deps in mix.exs to see each queue's last ten minutes: how many
           jobs finish and fail, and how long they run and wait.
@@ -177,6 +132,77 @@ defmodule Phantom.Dashboard.Oban do
     </div>
     """
   end
+
+  defp queues(%{queues: queues, node?: node?} = assigns) do
+    met? = met?(queues)
+
+    columns =
+      for {by, _title, _class} = column <- @columns,
+          node? or by != "node",
+          met? or by not in @met_columns,
+          do: column
+
+    sort = shown_sort(assigns.sort, columns, @default_sort)
+    rows = queues.rows |> sort_rows(sort, &value(&1, sort)) |> Enum.take(assigns.shown)
+    assigns = assign(assigns, met?: met?, columns: columns, sort: sort, rows: rows)
+
+    ~H"""
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <.sort_headers rows={@queues.rows} sort={@sort} columns={@columns} myself={@myself} />
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={queue <- @rows}>
+            <td class="wrap"><code>{queue.queue}</code></td>
+            <td :if={@node?}>{queue.node}</td>
+            <td class="num">{jobs(queue.available)}</td>
+            <td class="num">{jobs(queue.executing)}</td>
+            <td class="num">
+              <span class={queue.retryable not in [nil, 0] && "warn"}>{jobs(queue.retryable)}</span>
+            </td>
+            <td class="num">
+              {limit_used(queue)}
+              <span :if={queue.paused_count > 0} class="warn">{paused(queue)}</span>
+            </td>
+            <td class="num">{age(queue.oldest_available_s)}</td>
+            <%= if @met? do %>
+              <td><.trend counts={queue.available_by_minute} /></td>
+              <td class="num">{rate(queue.finished_per_min)}</td>
+              <td class="num">
+                <span class={queue.failed_per_min not in [nil, 0.0] && "warn"}>
+                  {rate(queue.failed_per_min)}
+                </span>
+              </td>
+              <td class="num">{duration(queue.run_p95_ms)}</td>
+              <td class="num">{duration(queue.wait_p95_ms)}</td>
+            <% end %>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    """
+  end
+
+  defp value(queue, {"queue", _direction}), do: queue.queue
+  defp value(queue, {"node", _direction}), do: queue.node
+  defp value(queue, {"available", _direction}), do: queue.available
+  defp value(queue, {"executing", _direction}), do: queue.executing
+  defp value(queue, {"retryable", _direction}), do: queue.retryable
+  defp value(%{limit: limit}, {"limit_used", _direction}) when limit in [nil, 0], do: nil
+  defp value(queue, {"limit_used", _direction}), do: queue.running / queue.limit
+  defp value(queue, {"oldest", _direction}), do: queue.oldest_available_s
+  defp value(%{available_by_minute: nil}, {"trend", _direction}), do: nil
+  defp value(queue, {"trend", _direction}), do: most(queue.available_by_minute)
+  defp value(queue, {"finished", _direction}), do: queue.finished_per_min
+  defp value(queue, {"failed", _direction}), do: queue.failed_per_min
+  defp value(queue, {"run_p95", _direction}), do: queue.run_p95_ms
+  defp value(queue, {"wait_p95", _direction}), do: queue.wait_p95_ms
+
+  # In any of the last ten minutes, some of which can have no count.
+  defp most(counts), do: counts |> Enum.map(&(&1 || 0)) |> Enum.max()
 
   # A queue with a producer is listed even when its jobs couldn't be counted.
   defp jobs(nil), do: "not read"
@@ -215,7 +241,7 @@ defmodule Phantom.Dashboard.Oban do
   defp trend(%{counts: nil} = assigns), do: ~H"–"
 
   defp trend(assigns) do
-    most = assigns.counts |> Enum.map(&(&1 || 0)) |> Enum.max() |> max(1)
+    most = assigns.counts |> most() |> max(1)
 
     bars =
       for {count, minute} <- Enum.with_index(assigns.counts), count do

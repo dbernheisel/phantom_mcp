@@ -4,6 +4,8 @@ defmodule Phantom.Dashboard.SupervisorTree do
   # Phantom.Tools.Runtime.supervisors/2: each child after its supervisor, with
   # its depth.
 
+  import Phantom.Dashboard.Components, only: [sort_rows: 3]
+
   alias Phantom.Dashboard.ProcessReader
 
   # A supervisor with more children than this has their number on the map.
@@ -51,6 +53,24 @@ defmodule Phantom.Dashboard.SupervisorTree do
   def name(%{id: id}) when id not in [nil, ":undefined"], do: id
   def name(%{pid: nil, module: module}), do: module
   def name(%{pid: pid}), do: ProcessReader.local_pid(pid)
+
+  @doc "The tree with the children of each supervisor sorted, `{\"name\", :asc}` or so."
+  def sort(tree, sort) do
+    below = for child <- tree.below, do: sort(child, sort)
+    %{tree | below: sort_rows(below, sort, &value(&1, sort))}
+  end
+
+  defp value(child, {"name", _direction}), do: child.name
+  defp value(child, {"kind", _direction}), do: child.kind
+
+  defp value(%{kind: "supervisor"} = child, {"children", _direction}),
+    do: length(supervised(child))
+
+  defp value(_child, {"children", _direction}), do: nil
+
+  @doc "The most children that one process of the tree has, as only those can be sorted."
+  def most_siblings(tree),
+    do: Enum.max_by([tree.below | Enum.map(tree.below, &most_siblings/1)], &length/1)
 
   @doc "Every process of the tree in order, with its `level` in it and how many `children` it has."
   def rows(tree), do: rows(tree, 0)

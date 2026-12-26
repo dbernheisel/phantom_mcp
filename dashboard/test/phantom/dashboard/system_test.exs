@@ -81,6 +81,7 @@ defmodule Phantom.Dashboard.SystemTest do
         picker_target: nil,
         nodes: ["a@host", "b@host"],
         selected: "all",
+        sort: {"name", :asc},
         system: AsyncResult.ok(result)
       })
       |> LazyHTML.from_fragment()

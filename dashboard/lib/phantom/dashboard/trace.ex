@@ -17,6 +17,7 @@ defmodule Phantom.Dashboard.Trace do
 
   import Phantom.Dashboard.Components
 
+  alias Phantom.Dashboard.Page
   alias Phantom.Dashboard.Tracing
 
   # As the runtime names them.
@@ -27,10 +28,19 @@ defmodule Phantom.Dashboard.Trace do
   ]
 
   @impl true
+  def mount(socket), do: {:ok, assign(socket, sort: nil)}
+
+  @impl true
   def update(assigns, socket),
     do: {:ok, Tracing.update(assigns, socket, %{"mode" => "calls", "target" => ""})}
 
   @impl true
+  def handle_event("sort", %{"by" => "" <> by}, socket) do
+    %{sort: sort, form: %{"mode" => mode}, trace: trace} = socket.assigns
+    mode = if trace.ok?, do: trace.result.form["mode"], else: mode
+    {:noreply, assign(socket, sort: mode |> sort_now(sort, true) |> toggle_sort(by))}
+  end
+
   def handle_event(event, params, socket),
     do: {:noreply, Tracing.handle_event(event, params, socket, &prepare/1)}
 
@@ -91,7 +101,10 @@ defmodule Phantom.Dashboard.Trace do
             :if={trace.results != []}
             trace={trace}
             mode={trace.form["mode"]}
-            rows={rows(trace)}
+            rows={Enum.flat_map(trace.results, & &1.rows)}
+            sort={@sort}
+            shown={Page.max_rows(@runtime_opts)}
+            myself={@myself}
           />
         </Tracing.outcome>
         <p class="mute">
@@ -104,22 +117,36 @@ defmodule Phantom.Dashboard.Trace do
   end
 
   defp traced(assigns) do
-    assigns = assign(assigns, :columns, columns(assigns.mode))
+    %{mode: mode, rows: rows, shown: shown, trace: trace} = assigns
+    all_nodes? = trace.selected == "all"
+    sort = sort_now(mode, assigns.sort, all_nodes?)
+    sorted = sort_rows(rows, sort, &value(&1, sort))
+
+    assigns =
+      assign(assigns,
+        columns: columns(mode),
+        headers: headers(mode, all_nodes?),
+        sort: sort,
+        sorted: Enum.take(sorted, shown)
+      )
 
     ~H"""
     <h2>{heading(@mode, @trace.form["target"])} <span>{Tracing.span(@trace)}</span></h2>
     <p :if={@rows == []}>Nothing happened in that time.</p>
+    <p :if={@sort == nil and match?([_, _ | _], @rows)} class="mute">
+      In the order it happened{if @trace.selected == "all", do: " on each node"}.
+    </p>
+    <.cut_rows rows={@rows} shown={@shown} />
     <div :if={@rows != []} class="scroll">
       <table>
         <thead>
           <tr>
-            <th :for={{title, class, _cell} <- @columns} class={class}>{title}</th>
-            <th :if={@trace.selected == "all"}>Node</th>
+            <.sort_headers rows={@rows} sort={@sort} columns={@headers} myself={@myself} />
           </tr>
         </thead>
         <tbody>
-          <tr :for={row <- @rows}>
-            <td :for={{_title, class, cell} <- @columns} class={class || "wrap"}>
+          <tr :for={row <- @sorted}>
+            <td :for={{_by, _title, class, cell} <- @columns} class={class || "wrap"}>
               <%= if class do %>
                 {cell.(row)}
               <% else %>
@@ -140,36 +167,38 @@ defmodule Phantom.Dashboard.Trace do
 
   defp columns("calls") do
     [
-      {"Function", nil, & &1.function},
-      {"Calls", "num", &format_number(&1.calls)},
-      {"Time", "num", &format_microseconds(&1.time_us)}
+      {"function", "Function", nil, & &1.function},
+      {"calls", "Calls", "num", &format_number(&1.calls)},
+      {"time_us", "Time", "num", &format_microseconds(&1.time_us)}
     ]
   end
 
   defp columns("messages_to") do
     [
-      {"Sender", nil, & &1.sender},
-      {"Message", nil, & &1.kind},
-      {"Count", "num", &format_number(&1.count)}
+      {"sender", "Sender", nil, & &1.sender},
+      {"kind", "Message", nil, & &1.kind},
+      {"count", "Count", "num", &format_number(&1.count)}
     ]
   end
 
   defp columns("exits") do
     [
-      {"Event", nil, & &1.event},
-      {"With", nil, &(&1.other || "–")},
-      {"Detail", nil, &(&1.detail || "–")}
+      {"event", "Event", nil, & &1.event},
+      {"other", "With", nil, &(&1.other || "–")},
+      {"detail", "Detail", nil, &(&1.detail || "–")}
     ]
   end
 
-  # What a process does stays in its order, node by node.
-  defp rows(%{form: %{"mode" => mode}, results: results}) do
-    rows = Enum.flat_map(results, & &1.rows)
-
-    case mode do
-      "calls" -> Enum.sort_by(rows, & &1.time_us, :desc)
-      "messages_to" -> Enum.sort_by(rows, & &1.count, :desc)
-      "exits" -> rows
-    end
+  defp headers(mode, all_nodes?) do
+    columns = for {by, title, class, _cell} <- columns(mode), do: {by, title, class}
+    if all_nodes?, do: columns ++ [{"node", "Node", nil}], else: columns
   end
+
+  defp value(row, {by, _direction}), do: row[String.to_existing_atom(by)]
+
+  # What a process does opens in its order, node by node.
+  @default_sorts %{"calls" => {"time_us", :desc}, "messages_to" => {"count", :desc}}
+
+  defp sort_now(mode, sort, all_nodes?),
+    do: shown_sort(sort, headers(mode, all_nodes?), @default_sorts[mode])
 end

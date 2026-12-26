@@ -39,7 +39,7 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
   # Every event a page's markup can send. Each reads, or changes only what's shown.
   @events ~w[allocators change_target close_port close_process find_calls open_port open_process refresh
              runtime_open_page select_application select_node select_query select_repo show show_kind show_more show_next show_previous
-             sort sort_ended sort_failures sort_not_here sort_reasons sort_recent sort_requests sort_rows sort_tasks sort_waiting sort_webhooks start_trace
+             sort sort_callers sort_ended sort_failures sort_history sort_not_here sort_reasons sort_recent sort_requests sort_rows sort_tasks sort_waiting sort_webhooks start_trace
              toggle_call toggle_failure turn_page]
 
   test "no page handles an event that kills a process" do

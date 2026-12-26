@@ -72,7 +72,16 @@ defmodule Phantom.Dashboard.DBStats do
     queries = queries()
     names = queries |> Map.keys() |> Enum.sort()
     query = Enum.find(@opens_on, hd(names ++ @opens_on), &(&1 in names))
-    {:ok, assign(socket, queries: queries, names: names, query: query, repo: nil, repos: [])}
+
+    {:ok,
+     assign(socket,
+       queries: queries,
+       names: names,
+       query: query,
+       sort: nil,
+       repo: nil,
+       repos: []
+     )}
   end
 
   @impl true
@@ -81,13 +90,22 @@ defmodule Phantom.Dashboard.DBStats do
   @impl true
   def handle_event("select_query", %{"query" => query}, socket)
       when is_map_key(socket.assigns.queries, query),
-      do: {:noreply, socket |> assign(query: query) |> read_other_stats()}
+      do: {:noreply, socket |> assign(query: query, sort: nil) |> read_other_stats()}
 
   def handle_event("select_repo", %{"repo" => repo}, socket),
     do: {:noreply, socket |> assign(repo: repo) |> read_other_stats()}
 
+  def handle_event("sort", %{"by" => "" <> by}, socket),
+    do: {:noreply, assign(socket, sort: toggle_sort(sort_now(socket.assigns), by))}
+
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
+
+  # None is picked while the table shows the database's own order, which can be a column's.
+  defp sort_now(%{stats: %{ok?: true, result: %{rows: [_ | _] = rows}}} = assigns),
+    do: sorted(rows, assigns.queries[assigns.query], assigns.sort, assigns.selected == "all").sort
+
+  defp sort_now(assigns), do: assigns.sort
 
   defp read(socket), do: socket |> assign(repos: []) |> read_stats([])
 
@@ -135,11 +153,11 @@ defmodule Phantom.Dashboard.DBStats do
   defp offered_repos(%{stats: %{ok?: true, result: result}}), do: {result.repos, result.repo}
   defp offered_repos(%{repos: repos, repo: repo}), do: {repos, repo}
 
-  # Only in an application that has Lumis. While it reads and not when it
+  # Beside the SQL, which is what a column sorts by. Only in an application that has Lumis. While it reads and not when it
   # renders, since the first SQL that a node highlights waits for Lumis to
   # compile its parser.
   defp read_highlighted(args, opts) do
-    with {:ok, result} <- Runtime.db_stats(args, opts) do
+    with {:ok, result} <- Page.read_whole(&Runtime.db_stats/2, args, opts) do
       if Code.ensure_loaded?(Lumis),
         do: {:ok, %{result | rows: Enum.map(result.rows, &highlight/1)}},
         else: {:ok, result}
@@ -147,11 +165,10 @@ defmodule Phantom.Dashboard.DBStats do
   end
 
   defp highlight(row) do
-    Map.new(row, fn {column, value} ->
-      if sql?(column) and is_binary(value),
-        do: {column, highlight_sql(value)},
-        else: {column, value}
-    end)
+    highlighted =
+      for {column, "" <> sql} <- row, sql?(column), into: %{}, do: {column, highlight_sql(sql)}
+
+    Map.put(row, :highlighted, highlighted)
   end
 
   defp highlight_sql(sql) do
@@ -199,6 +216,9 @@ defmodule Phantom.Dashboard.DBStats do
         <:meta :let={stats}>
           <span :if={stats.repo}>{stats.repo}</span>
           <span :if={sources(stats.rows) != ""}>{sources(stats.rows)}</span>
+          <span :if={Page.max_rows(@runtime_opts) < stats.total}>
+            {Page.max_rows(@runtime_opts)} of {format_number(stats.total)} rows
+          </span>
         </:meta>
         <:controls>
           <form :if={@offered != []} id={"#{@id}-repo"} phx-change="select_repo" phx-target={@myself}>
@@ -231,9 +251,12 @@ defmodule Phantom.Dashboard.DBStats do
         </p>
         <.rows
           :if={stats.rows != []}
-          rows={stats.rows}
-          columns={columns(stats.rows, @queries[@query])}
+          stats={stats.rows}
+          modules={@queries[@query]}
+          shown={Page.max_rows(@runtime_opts)}
+          sort={@sort}
           node?={@selected == "all"}
+          myself={@myself}
         />
         <p :if={@runtime_opts[:sql_text] != true} class="mute">
           SQL text is hidden unless the host enables it.
@@ -244,13 +267,19 @@ defmodule Phantom.Dashboard.DBStats do
   end
 
   defp rows(assigns) do
+    %{stats: rows, modules: modules, sort: sort, node?: node?, shown: shown} = assigns
+    sorted = sorted(rows, modules, sort, node?)
+    assigns = assigns |> assign(sorted) |> assign(rows: Enum.take(sorted.rows, shown))
+
     ~H"""
+    <p :if={@sort == nil and match?([_, _ | _], @stats)} class="mute">
+      In the order the database returned them.
+    </p>
     <div class="scroll">
       <table>
         <thead>
           <tr>
-            <th :if={@node?}>Node</th>
-            <th :for={{column, type} <- @columns} class={number?(type) && "num"}>{title(column)}</th>
+            <.sort_headers rows={@stats} sort={@sort} columns={@headers} myself={@myself} />
           </tr>
         </thead>
         <tbody>
@@ -261,7 +290,7 @@ defmodule Phantom.Dashboard.DBStats do
               class={[number?(type) && "num", (sql?(column) or long?(row[column])) && "wrap"]}
             >
               <%= if sql?(column) do %>
-                <code :if={row[column]} class="sql">{row[column]}</code>
+                <code :if={row[column]} class="sql">{row[:highlighted][column] || row[column]}</code>
               <% else %>
                 {format(row[column], type)}
               <% end %>
@@ -271,6 +300,90 @@ defmodule Phantom.Dashboard.DBStats do
       </table>
     </div>
     """
+  end
+
+  defp sorted(rows, modules, sort, node?) do
+    infos = infos(rows, modules)
+    columns = columns(rows, infos)
+    titles = for {column, type} <- columns, do: {column, title(column), number?(type) && "num"}
+    headers = if node?, do: [{"node", "Node", nil} | titles], else: titles
+    sort = shown_sort(sort, headers, order(rows, columns, infos))
+    rows = sort_rows(rows, sort, &value(&1, sort))
+    %{columns: columns, headers: headers, sort: sort, rows: rows}
+  end
+
+  # The library says which column a query is ordered by. Not always so: some queries have
+  # no order, a database can sort text in its own way, and each node's rows are together.
+  defp order(rows, columns, infos) do
+    with [{name, direction} | _] <- Enum.find_value(infos, & &1[:order_by]),
+         {column, _type} <- Enum.find(columns, &(String.downcase(elem(&1, 0)) == "#{name}")),
+         sort = {column, direction},
+         ^rows <- sort_rows(rows, sort, &value(&1, sort)) do
+      sort
+    else
+      _no_order -> nil
+    end
+  end
+
+  defp value(row, {"node", _direction}), do: row.node
+
+  defp value(row, {column, _direction}) do
+    case row[column] do
+      "" <> text -> if column =~ ~r/version$/i, do: numbers_apart(text), else: amount(text)
+      value -> value
+    end
+  end
+
+  @seconds %{
+    "month" => 2_592_000,
+    "mo" => 2_592_000,
+    "a" => 31_536_000,
+    "wk" => 604_800,
+    "day" => 86_400,
+    "d" => 86_400,
+    "h" => 3_600,
+    "min" => 60,
+    "second" => 1,
+    "s" => 1
+  }
+  @units Map.merge(@seconds, %{
+           "" => 1,
+           "%" => 1,
+           "byte" => 1,
+           "kB" => 1_024,
+           "MB" => 1_024 ** 2,
+           "GB" => 1_024 ** 3,
+           "TB" => 1_024 ** 4,
+           "PB" => 1_024 ** 5
+         })
+
+  # Each number of a text with its unit. An interval has several: "2 days, 30 seconds".
+  @parts ~r/\G\s*([-+]?)(\d[\d,]*(?:\.\d+)?|\.\d+)\s*([a-zA-Z%]*),?\s*/
+
+  # What PostgreSQL gives as text can be an amount: an interval, or what pg_size_pretty and
+  # to_char return. Any other text stays as it is, and is after them.
+  defp amount(text) do
+    parts = Regex.scan(@parts, text)
+    whole? = parts |> Enum.map(&hd/1) |> IO.iodata_length() == byte_size(text)
+    units = for [_part, _sign, _number, unit] <- parts, do: singular(unit)
+
+    if whole? and known?(units),
+      do: parts |> Enum.zip_with(units, &(number(&1) * @units[&2])) |> Enum.sum(),
+      else: text
+  end
+
+  defp known?([]), do: false
+  defp known?([unit]), do: is_map_key(@units, unit)
+  defp known?(units), do: Enum.all?(units, &is_map_key(@seconds, &1))
+
+  defp singular(unit) when unit in ~w[months days seconds bytes],
+    do: String.trim_trailing(unit, "s")
+
+  defp singular(unit), do: unit
+
+  defp number([_part, sign, digits, _unit]) do
+    {number, ""} = Float.parse("0" <> String.replace(digits, ",", ""))
+    if sign == "-", do: -number, else: number
   end
 
   defp sources(rows),
@@ -289,19 +402,23 @@ defmodule Phantom.Dashboard.DBStats do
     Enum.filter(@libraries, fn {_library, adapter, _source} -> adapter in adapters end)
   end
 
-  # The columns the rows have, which leave out those with SQL, in the library's
-  # order and with its type for each. The rows' other keys aren't the
-  # database's, and are atoms. When the rows' library isn't known, any loaded
-  # here that has the query says.
-  defp columns(rows, modules) do
+  # What the rows' library says of their query. When that isn't known, any loaded here that
+  # has the query says.
+  defp infos(rows, modules) do
     modules = modules || %{}
     known = for {library, _adapter, _source} <- libraries(rows), do: library
 
+    for module <- Map.values(if known == [], do: modules, else: Map.take(modules, known)),
+        Code.ensure_loaded?(module),
+        do: module.info()
+  end
+
+  # The columns the rows have, which leave out those with SQL, in the library's
+  # order and with its type for each. The rows' other keys aren't the
+  # database's, and are atoms.
+  defp columns(rows, infos) do
     types =
-      for module <- Map.values(if known == [], do: modules, else: Map.take(modules, known)),
-          Code.ensure_loaded?(module),
-          %{name: name, type: type} <- module.info().columns,
-          do: {to_string(name), type}
+      for info <- infos, %{name: name, type: type} <- info.columns, do: {to_string(name), type}
 
     rows
     |> Enum.flat_map(&Map.keys/1)
