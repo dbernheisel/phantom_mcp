@@ -82,8 +82,8 @@ defmodule Phantom.Tools.Runtime do
     `{module, function, args}` that returns a metric's past measurements, the
     same as LiveDashboard's `:metrics_history`. Default: none.
   - `:metrics_buffer` - for `runtime_metrics`, the name of the
-    `Phantom.Tools.Runtime.MetricsBuffer`. It's read only when its `:metrics`
-    are the same module or function as the ones here. Default
+    `Phantom.Tools.Runtime.MetricsBuffer`. It's read only when it keeps the
+    same metrics as the ones here. Default
     `Phantom.Tools.Runtime.MetricsBuffer`.
   - `:repo` - for `runtime_db_stats`, the Ecto repo to ask, or a list of them.
     A call can name one of the list, and gets the first that runs if it names

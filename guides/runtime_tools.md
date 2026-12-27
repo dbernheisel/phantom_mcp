@@ -529,9 +529,11 @@ children = [
 
 Its rows have `source` `buffer`, and the time of their first event in
 `first_at`. `window_ms` does nothing then. Each node reads its own buffer, and
-one without a buffer listens. So does a node whose buffer has another module or
-function than the tool, since its tags may be ones you left out for the model: a
-note says so. If you gave the buffer a `:name`, pass it as `:metrics_buffer`.
+one without a buffer listens. So does a node whose buffer keeps other metrics
+than the tool's, since their tags may be ones you left out for the model: a note
+says so. The buffer keeps the list from when it started, so restart it after you
+change your metrics, also when your code reloads. If you gave the buffer a
+`:name`, pass it as `:metrics_buffer`.
 When a metric has more combinations of tags than the buffer's `:max_tag_sets`,
 a note counts the events left out.
 
@@ -548,9 +550,9 @@ Each row is one metric with one set of `tags`, its `type`, its `unit` and its
 - `summary` and `distribution`: `min`, `avg`, `p50`, `p95` and `max`.
 
 These cover the window or the buffer's 10 minutes, not the time since the
-application started. Each metric's busiest tags come first, then each one's second busiest, so a metric
-with many tags doesn't crowd out the others. `name` listens only to metrics
-whose name contains it.
+application started. Each metric's busiest tags come first, then each one's
+second busiest, so a metric with many tags doesn't crowd out the others. `name`
+reads only metrics whose name contains it.
 
 A note names the metrics that had no events in the window. Metrics that your
 application measures periodically need a window as long as their period: in a

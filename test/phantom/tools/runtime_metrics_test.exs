@@ -74,6 +74,9 @@ defmodule Phantom.Tools.RuntimeMetricsTest do
     def exits, do: exit(:"s3cr3t-token")
     def hangs, do: Process.sleep(:infinity)
 
+    # As after a code reload: the same function returns another list.
+    def changing, do: :persistent_term.get({__MODULE__, :changing})
+
     def crowded,
       do: [
         counter("runtime_metrics_test.stop.a", tags: [:id]),
@@ -719,9 +722,49 @@ defmodule Phantom.Tools.RuntimeMetricsTest do
 
       assert [_ | _] = result.rows
       assert Enum.all?(result.rows, &(&1.source == "window"))
-      assert note = Enum.find(result.notes, &(&1 =~ "MetricsBuffer"))
-      assert note =~ "Metrics.tagged/0"
+      assert Enum.any?(result.notes, &(&1 =~ "MetricsBuffer on #{node()} keeps other metrics"))
       refute JSON.encode!(result) =~ @secret
+    end
+
+    test "whose list has changed since it started listens, and says to restart it",
+         %{session: session, buffer: buffer} do
+      import Telemetry.Metrics
+      count = "runtime_metrics_test.stop.count"
+      bytes = "runtime_metrics_test.stop.bytes"
+      old = counter(count, tags: [:route, :email])
+      key = {Metrics, :changing}
+      on_exit(fn -> :persistent_term.erase(key) end)
+
+      for {change, new, tags} <- [
+            {"a tag less", counter(count, tags: [:route]), %{"route" => "/a"}},
+            {"a mask",
+             counter(count, tags: [:route, :email], tag_values: &%{&1 | email: "masked"}),
+             %{"route" => "/a", "email" => "masked"}}
+          ] do
+        :persistent_term.put(key, [old])
+        start_buffer(buffer, metrics: {Metrics, :changing})
+        :persistent_term.put(key, [new, sum(bytes)])
+        emit = fn -> stop(%{bytes: 5}, %{route: "/a", email: @secret}) end
+        emit.()
+
+        opts = [metrics: {Metrics, :changing}, metrics_buffer: buffer]
+        result = metrics(session, %{}, opts, emit)
+
+        assert {^change, [%{source: "window", tags: ^tags}]} = {change, rows(result, count)}
+        assert [%{source: "window", sum: 5}] = rows(result, bytes)
+        assert [note] = result.notes
+        assert note =~ "restart it"
+        refute JSON.encode!(result) =~ @secret
+        stop_supervised!(MetricsBuffer)
+      end
+    end
+
+    # No other test on this node reads a buffer by the default name.
+    test "is found by its default name" do
+      start_supervised!({MetricsBuffer, metrics: Metrics})
+      stop(%{duration: 1})
+      task = Task.async(fn -> Runtime.metrics(%{"name" => "stop.count"}, metrics: Metrics) end)
+      assert {:ok, %{rows: [%{source: "buffer", count: 1}], notes: []}} = Task.await(task)
     end
 
     test "that isn't running listens", %{session: session, buffer: buffer} do

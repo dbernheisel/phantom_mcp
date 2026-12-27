@@ -9,8 +9,8 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
       ]
 
   The `runtime_metrics` tool of `Phantom.Tools.Runtime` and the dashboard's
-  Metrics page read it at once, when their `:metrics` name the same module or
-  function. Without it, they listen for some seconds each time.
+  Metrics page read it at once, when their `:metrics` return the same list.
+  Without it, they listen for some seconds each time.
 
   It attaches a `:telemetry` handler for each event of your metrics. The handler
   runs in the process that emitted the event, and adds each measurement to the
@@ -30,7 +30,8 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
 
   - `:metrics` - the module or `{module, function}` that returns your list of
     `Telemetry.Metrics`. A module's `metrics/0` is called. It is called once,
-    when the buffer starts. Required.
+    when the buffer starts, so restart the buffer after you change the list.
+    Required.
   - `:max_tag_sets` - combinations of tag values kept for each metric. The events
     of any more are only counted, until one has had no events for 10 minutes.
     Default `100`.
@@ -50,8 +51,8 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
 
   # The table's rows:
   #
-  # - `{:metrics, list, metrics, clock}`: the function that listed the metrics,
-  #   and each metric's index and description.
+  # - `{:metrics, list, metrics, clock}`: the application's list, and each
+  #   metric's index and description.
   # - `{{:tag_set, index, tags}, id, minute}`: a metric's tags, and the last
   #   minute they had an event.
   # - `{{:bucket, id, minute}, bucket}`: a `Bucket` of a tag set.
@@ -74,7 +75,7 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
   end
 
   @doc false
-  # The `{module, function}` that listed the metrics, and the figures of each
+  # The application's list when the buffer started, and the figures of each
   # metric and tag set over the window, in the order of the metrics and the
   # busiest tags first, with the events that weren't measured:
   # `:max_tag_sets` for no room, `:failed` for a metric whose own functions
@@ -111,10 +112,10 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
     # Tests pass a clock of their own.
     clock = Keyword.get(opts, :clock, &__MODULE__.now/0)
     samples = Keyword.get(opts, :max_samples, @default_samples)
-    {module, function} = list = opts |> Keyword.fetch!(:metrics) |> list()
+    list = opts |> Keyword.fetch!(:metrics) |> list()
 
     metrics =
-      for {metric, index} <- module |> apply(function, []) |> Enum.with_index(1) do
+      for {metric, index} <- Enum.with_index(list, 1) do
         described = MetricsCollect.describe(metric)
         {metric, {index, if(percentiles?(described), do: samples, else: 0)}, described}
       end
@@ -151,8 +152,8 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
   @doc false
   def now, do: System.monotonic_time(:millisecond)
 
-  defp list({module, function}), do: {module, function}
-  defp list(module), do: {module, :metrics}
+  defp list({module, function}), do: apply(module, function, [])
+  defp list(module), do: module.metrics()
 
   # A handler for each event, so that an event copies only its own metrics.
   defp attach(name, metrics, config) do

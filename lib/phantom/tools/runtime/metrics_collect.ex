@@ -10,9 +10,10 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
   # structs are matched by name.
   #
   # The figures come from the node's `Phantom.Tools.Runtime.MetricsBuffer`, if it
-  # runs one for the same metrics function. Otherwise it listens for a window.
-  # Another function's buffer isn't read: its metrics can have tags that the
-  # caller left out of its own list on purpose.
+  # runs one for the same metrics. Otherwise it listens for a window. A buffer of
+  # other metrics isn't read: they can have tags that the caller left out of its
+  # own list on purpose. The buffer's are those from when it started, so a code
+  # reload can change the caller's.
   #
   # The metrics and their history come first, sharing half the node's timeout,
   # so no handler is attached while the application's own functions run here.
@@ -116,20 +117,20 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
 
   defp now, do: System.monotonic_time(:millisecond)
 
-  defp measure(metrics, history, %{metrics: list} = opts) do
-    case MetricsBuffer.read(opts.metrics_buffer) do
-      {:ok, %{list: ^list} = kept} ->
-        kept |> buffered(metrics, opts) |> summarize(history, opts)
-
-      {:ok, %{list: {module, function}}} ->
-        note =
-          "The MetricsBuffer on #{node()} keeps the metrics of #{inspect(module)}.#{function}/0, " <>
-            "not the ones asked for, so it wasn't read."
-
-        metrics |> listen(history, opts) |> Map.update!(:notes, &[note | &1])
-
+  defp measure(metrics, history, opts) do
+    with {:ok, kept} <- MetricsBuffer.read(opts.metrics_buffer),
+         {:ok, ^metrics} <- named(kept.list, opts.name) do
+      kept |> buffered(metrics, opts) |> summarize(history, opts)
+    else
       :error ->
         listen(metrics, history, opts)
+
+      {:ok, _other_metrics} ->
+        note =
+          "The MetricsBuffer on #{node()} keeps other metrics than the ones asked for, so it " <>
+            "wasn't read. If your metrics changed after it started, restart it."
+
+        metrics |> listen(history, opts) |> Map.update!(:notes, &[note | &1])
     end
   end
 
