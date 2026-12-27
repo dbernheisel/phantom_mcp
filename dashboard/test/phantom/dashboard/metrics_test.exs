@@ -79,6 +79,15 @@ defmodule Phantom.Dashboard.MetricsTest do
     refute has_element?(view, "header .meta", "measured for")
   end
 
+  test "says that it listens, and for how long, while it does" do
+    session = %{"page" => Metrics, "runtime_opts" => [metrics: @app, max_window_ms: 300]}
+    {:ok, view, html} = live_isolated(build_conn(), PageLive, session: session)
+
+    assert html =~ "Without a MetricsBuffer for them, this listens for 300 ms first."
+    render_async(view, @timeout)
+    refute has_element?(view, "[role=status]")
+  end
+
   test "names the node of each row while it shows all of them" do
     Traffic.repeat(&@app.checkout/0)
     view = open(metrics: @app)
