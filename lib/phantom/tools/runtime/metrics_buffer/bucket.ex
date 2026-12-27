@@ -17,6 +17,9 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer.Bucket do
 
   @largest 1.7976931348623157e308
 
+  # Room to sum up the buckets of a window.
+  @largest_sum 1.0e307
+
   # The bits of a NaN, which no Erlang float has.
   @unset -1
 
@@ -30,33 +33,40 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer.Bucket do
     bucket
   end
 
-  # Counts the value last: a bucket that has a count has the other figures too.
+  @doc "Adds a value, or returns `:error` for one that a float can't hold or sum up."
+  def add(_bucket, value, _max_samples) when abs(value) > @largest_sum, do: :error
+
   def add(bucket, value, max_samples) do
-    :atomics.put(bucket, @last, to_bits(value))
-    update(bucket, @sum, &(&1 + value))
-    update(bucket, @min, &min(&1, value))
-    update(bucket, @max, &max(&1, value))
-    sample(bucket, value, :atomics.add_get(bucket, @count, 1), max_samples)
+    with :ok <- add_to_sum(bucket, value, :atomics.get(bucket, @sum)) do
+      :atomics.put(bucket, @last, to_bits(value))
+      update(bucket, @min, &min(&1, value))
+      update(bucket, @max, &max(&1, value))
+      sample(bucket, value, :atomics.add_get(bucket, @count, 1), max_samples)
+    end
   end
 
+  @doc "The bucket's figures, or nil while its first value is still being added."
   def read(bucket) do
-    %{size: size} = :atomics.info(bucket)
+    count = :atomics.get(bucket, @count)
+    slots = :atomics.info(bucket).size - @figures
 
-    %{
-      count: :atomics.get(bucket, @count),
-      first_at: :atomics.get(bucket, @first_at),
-      last: get(bucket, @last),
-      sum: get(bucket, @sum),
-      min: get(bucket, @min),
-      max: get(bucket, @max),
-      samples:
-        for(
-          slot <- (@figures + 1)..size//1,
-          bits = :atomics.get(bucket, slot),
+    samples =
+      for n <- 1..slots//1,
+          bits = :atomics.get(bucket, @figures + n),
           bits != @unset,
           do: to_float(bits)
-        )
-    }
+
+    if count > 0 and (slots == 0 or samples != []) do
+      %{
+        count: count,
+        first_at: :atomics.get(bucket, @first_at),
+        last: get(bucket, @last),
+        sum: get(bucket, @sum),
+        min: get(bucket, @min),
+        max: get(bucket, @max),
+        samples: samples
+      }
+    end
   end
 
   # Reservoir sampling: every value of the minute is as likely to be kept. The
@@ -70,6 +80,20 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer.Bucket do
   defp sample(bucket, value, count, max_samples) do
     slot = :erlang.phash2(count, count) + 1
     if slot <= max_samples, do: :atomics.put(bucket, @figures + slot, to_bits(value))
+    :ok
+  end
+
+  defp add_to_sum(bucket, value, bits) do
+    sum = to_float(bits) + value
+
+    if abs(sum) > @largest_sum do
+      :error
+    else
+      case :atomics.compare_exchange(bucket, @sum, bits, to_bits(sum)) do
+        :ok -> :ok
+        now -> add_to_sum(bucket, value, now)
+      end
+    end
   end
 
   defp update(bucket, slot, fun), do: update(bucket, slot, fun, :atomics.get(bucket, slot))

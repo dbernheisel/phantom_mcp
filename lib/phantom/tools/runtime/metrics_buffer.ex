@@ -72,7 +72,8 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
   # The figures of each metric and tag set over the window, in the order of the
   # metrics and the busiest tags first, with the events that weren't measured:
   # `:max_tag_sets` for no room, `:failed` for a metric whose own functions
-  # failed or gave no number. `:error` when no buffer of that name is running on
+  # failed, or gave no number or one too large. p50 and p95 are nil only when
+  # `:max_samples` is 0. `:error` when no buffer of that name is running on
   # this node.
   def read(name) do
     if :ets.whereis(name) == :undefined do
@@ -124,6 +125,9 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
     schedule_prune()
     {:noreply, state}
   end
+
+  # Such as the exit of a process that the metrics function linked.
+  def handle_info(_message, state), do: {:noreply, state}
 
   @impl GenServer
   def terminate(_reason, state), do: Enum.each(state.ids, &:telemetry.detach/1)
@@ -185,9 +189,12 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
     do: miss(config.table, index, :failed, minute)
 
   defp record({tags, value}, index, samples, minute, config) do
-    case tag_set(index, tags, minute, config) do
-      {:ok, id} -> config.table |> bucket(id, samples, minute) |> Bucket.add(value, samples)
+    with {:ok, id} <- tag_set(index, tags, minute, config),
+         :ok <- config.table |> bucket(id, samples, minute) |> Bucket.add(value, samples) do
+      :ok
+    else
       :full -> miss(config.table, index, :max_tag_sets, minute)
+      :error -> miss(config.table, index, :failed, minute)
     end
   end
 
@@ -263,11 +270,11 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
     end)
   end
 
-  # Oldest first. One whose first event is still being added has none.
+  # Oldest first.
   defp buckets(table, id, minutes) do
     for minute <- minutes,
         {_key, bucket} <- :ets.lookup(table, {:bucket, id, minute}),
-        %{count: count} = read when count > 0 <- [Bucket.read(bucket)],
+        read = Bucket.read(bucket),
         do: read
   end
 

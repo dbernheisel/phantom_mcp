@@ -40,6 +40,9 @@ defmodule Phantom.Tools.RuntimeMetricsBufferTest do
       ]
     end
 
+    # A linked process leaves an :EXIT message to the buffer, which traps exits.
+    def linked, do: Task.await(Task.async(&duration/0))
+
     def none, do: []
   end
 
@@ -135,6 +138,28 @@ defmodule Phantom.Tools.RuntimeMetricsBufferTest do
   end
 
   describe "p95" do
+    test "has no row before the first sample is written", context do
+      start(context, metrics: {Metrics, :duration})
+      stop(%{duration: 1})
+      assert [%{p95: 1.0}] = rows(context.name)
+
+      # As between the count and the sample of a minute's first event.
+      [bucket] = for {{:bucket, _, _}, bucket} <- :ets.tab2list(context.name), do: bucket
+
+      [slot] =
+        for slot <- 7..:atomics.info(bucket).size, :atomics.get(bucket, slot) != -1, do: slot
+
+      :atomics.put(bucket, slot, -1)
+
+      assert [] = rows(context.name)
+    end
+
+    test "is nil without samples", context do
+      start(context, metrics: {Metrics, :duration}, max_samples: 0)
+      stop(%{duration: 1})
+      assert [%{count: 1, avg: 1.0, p50: nil, p95: nil}] = rows(context.name)
+    end
+
     test "comes from a sample of the whole minute", context do
       start(context, metrics: {Metrics, :duration}, max_samples: 200)
       for n <- 1..20_000, do: stop(%{duration: n})
@@ -265,6 +290,41 @@ defmodule Phantom.Tools.RuntimeMetricsBufferTest do
       assert [%{name: "metrics_buffer_test.stop.bad", reason: :failed, count: 3}] = missed
     end
 
+    test "survive numbers too large for a float, and count them as failed", context do
+      pid = start(context)
+      huge = Integer.pow(10, 400)
+
+      log =
+        capture_log(fn ->
+          stop(%{duration: 1, bytes: huge, memory: -huge})
+          for bytes <- [1.0e308, 5], do: stop(%{duration: 1, bytes: bytes, memory: 2})
+        end)
+
+      refute log =~ "MetricsBuffer"
+      assert [_] = handlers(context.name)
+      assert {:ok, %{rows: rows, missed: missed}} = MetricsBuffer.read(context.name)
+      assert [%{count: 3}, %{count: 1, sum: 5.0}, %{count: 2, last: 2.0}, %{count: 3}, _] = rows
+
+      assert [
+               %{name: "metrics_buffer_test.stop.bytes", reason: :failed, count: 2},
+               %{name: "metrics_buffer_test.stop.memory", reason: :failed, count: 1}
+             ] = missed
+
+      assert Process.alive?(pid)
+    end
+
+    test "keep sums that a float can hold over the whole window", context do
+      start(context)
+
+      for _ <- 1..10 do
+        pass(context, 1)
+        for _ <- 1..20, do: stop(%{bytes: 9.0e306})
+      end
+
+      assert [_, %{type: "sum", sum: sum} | _] = rows(context.name)
+      assert sum > 8.0e307
+    end
+
     test "are one for each event, and go when it stops", context do
       start(context)
       assert [_] = handlers(context.name)
@@ -292,6 +352,20 @@ defmodule Phantom.Tools.RuntimeMetricsBufferTest do
     test "are none without metrics", context do
       start(context, metrics: {Metrics, :none})
       assert {:ok, %{rows: [], missed: []}} = MetricsBuffer.read(context.name)
+    end
+  end
+
+  describe "the buffer" do
+    test "keeps its figures when it gets a message it doesn't know", context do
+      pid = start(context, metrics: {Metrics, :linked})
+      stop(%{duration: 1})
+
+      send(pid, {:EXIT, self(), :normal})
+      send(pid, :unknown)
+      :sys.get_state(pid)
+
+      assert Process.whereis(context.name) == pid
+      assert [%{count: 1}] = rows(context.name)
     end
   end
 
