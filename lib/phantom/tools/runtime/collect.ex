@@ -192,6 +192,7 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   def supervisors(opts) do
     low_priority()
+    opts = Map.put(opts, :deadline, supervisors_deadline(opts.timeout))
 
     trees =
       for {app, _description, _vsn} <- Application.started_applications(),
@@ -699,7 +700,7 @@ defmodule Phantom.Tools.Runtime.Collect do
   end
 
   defp walk(supervisor, app, depth, opts) do
-    case which_children(supervisor, opts.timeout) do
+    case children_in_time(supervisor, opts) do
       {:ok, children} ->
         Enum.flat_map(children, fn {id, child, type, modules} ->
           row = %{
@@ -738,6 +739,15 @@ defmodule Phantom.Tools.Runtime.Collect do
             error: reason
           }
         ]
+    end
+  end
+
+  # Each supervisor has a tenth of the node's timeout to answer, within the
+  # half that they share, so stuck ones cost a row each, not the node's answer.
+  defp children_in_time(supervisor, opts) do
+    case min(div(opts.timeout, 10), time_left(opts.deadline)) do
+      0 -> {:error, "not asked, as other supervisors took too long"}
+      timeout -> which_children(supervisor, timeout)
     end
   end
 
@@ -910,7 +920,7 @@ defmodule Phantom.Tools.Runtime.Collect do
   defp pool_connections([], notes, _timeout), do: {%{}, notes}
 
   defp pool_connections(_queues, notes, timeout) do
-    deadline = System.monotonic_time(:millisecond) + div(timeout, 2)
+    deadline = supervisors_deadline(timeout)
 
     with top when is_pid(top) <- Process.whereis(@pool_supervisor),
          {:ok, supervisors} <- which_children(top, time_left(deadline)) do
@@ -931,6 +941,9 @@ defmodule Phantom.Tools.Runtime.Collect do
       {:error, reason} -> {%{}, notes ++ ["Couldn't list DBConnection's pools: #{reason}."]}
     end
   end
+
+  defp supervisors_deadline(timeout),
+    do: System.monotonic_time(:millisecond) + div(timeout, 2)
 
   defp time_left(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
 

@@ -6,6 +6,8 @@
   serves. It read only the endpoint's own `:server` setting.
 - Fix: `runtime_process` shows a port that a process monitors by its name as the port's
   ID. It showed the name, which reads as a process's.
+- Fix: `runtime_supervisors` returns a row with an `error` for a supervisor that doesn't
+  answer, beside the other rows. One such supervisor left its node with only a timeout.
 - Fix: `[:phantom, :dispatch, :stop]` telemetry is emitted when a request is
   answered, so its `duration` covers the tool or prompt. It was emitted before the
   handler had run. A request that raises emits only

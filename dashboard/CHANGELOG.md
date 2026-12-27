@@ -86,6 +86,8 @@
   Call latency read up to 5,000 rows and sort them before they show the first 100. Each page
   still opens in the order it had, and its header or a line above it says which. A table of
   one row on these pages has nothing to pick.
+- Fix: Supervisors shows a supervisor that doesn't answer with its error, beside the rest of
+  the tree. One such supervisor left its node with only a timeout.
 - New: maps on Processes and Supervisors, drawn by Pele, which the dashboard
   serves itself and loads with the first map.
 - New: the Phoenix, DB pool, DB stats and Oban pages. A page whose library the
