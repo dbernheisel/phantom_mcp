@@ -1075,7 +1075,88 @@ defmodule Phantom.Tools.RuntimeTest do
       assert Enum.count(reads, &(&1 == :links)) == 1
       assert Enum.count(reads, &match?([:group_leader | _], &1)) in 4..5
     end
+
+    test "gives a supervisor that doesn't answer an error row, and keeps the others", context do
+      parent = self()
+
+      start_app(context, [
+        nested_supervisor(:first),
+        nested_supervisor(:stuck),
+        nested_supervisor(:last),
+        {Linker,
+         {:worker,
+          fn ->
+            {:ok, linked} = Supervisor.start_link([{Holder, nil}], strategy: :one_for_one)
+            send(parent, {:linked, linked})
+          end}}
+      ])
+
+      assert_receive {:linked, linked}
+      assert %{rows: before} = tree(context)
+      stuck = Enum.find(before, &(&1.id == ":stuck")).pid
+      Enum.each([stuck, inspect(linked)], &suspend/1)
+
+      assert %{rows: rows, errors: [], truncated: false} = tree(context)
+      {failed, answered} = Enum.split_with(rows, & &1.error)
+
+      assert Enum.sort_by(failed, & &1.supervisor) ==
+               Enum.sort_by(
+                 for supervisor <- [stuck, inspect(linked)] do
+                   %{
+                     node: to_string(node()),
+                     application: to_string(context.test),
+                     supervisor: supervisor,
+                     depth: if(supervisor == stuck, do: 1, else: 2),
+                     id: nil,
+                     pid: nil,
+                     status: nil,
+                     type: nil,
+                     module: nil,
+                     linked_to: nil,
+                     error: "timed out listing children"
+                   }
+                 end,
+                 & &1.supervisor
+               )
+
+      assert answered == Enum.reject(before, &(&1.supervisor in [stuck, inspect(linked)]))
+    end
+
+    test "returns the rows it has when many supervisors don't answer", context do
+      stuck = for i <- 1..12, do: :"stuck#{i}"
+
+      # The last one started is listed first.
+      start_app(context, Enum.map(stuck ++ [:answers], &nested_supervisor/1))
+      assert %{rows: before} = tree(context)
+
+      pids = for %{id: ":stuck" <> _, pid: pid} <- before, do: pid
+      assert length(pids) == 12
+      Enum.each(pids, &suspend/1)
+
+      # A fifth of a second for each would take longer than the node's two.
+      assert %{rows: rows, errors: []} = tree(context, %{}, timeout: to_timeout(second: 2))
+      {failed, answered} = Enum.split_with(rows, & &1.error)
+
+      assert Enum.sort(Enum.map(failed, & &1.supervisor)) == Enum.sort(pids)
+
+      assert failed |> Enum.map(& &1.error) |> Enum.uniq() == [
+               "timed out listing children",
+               "not asked, as other supervisors took too long"
+             ]
+
+      assert answered == Enum.reject(before, &(&1.supervisor in pids))
+    end
   end
+
+  defp nested_supervisor(id) do
+    %{
+      id: id,
+      type: :supervisor,
+      start: {Supervisor, :start_link, [[{Holder, nil}], [strategy: :one_for_one]]}
+    }
+  end
+
+  defp suspend("#PID" <> pid), do: pid |> to_charlist() |> :erlang.list_to_pid() |> :sys.suspend()
 
   # Starts an application of the test's own, with `children` under its top
   # supervisor. A linked process counts as an application's by its group leader.

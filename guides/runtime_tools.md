@@ -279,7 +279,11 @@ same node count, each once, so one linked to two workers shows under the
 first. These rows count toward `max_depth` and the row and byte caps.
 `:max_collect` also caps how many links are read on each node, those to
 supervisors and ports included. When that leaves some unread, `truncated` is
-true and a note says so.
+true and a note says so. Each supervisor has a tenth of `:timeout` to list its
+children, and all of them share half of it. One that doesn't answer has a row
+with its name in `supervisor` and the reason in `error`, and the other rows
+still come back. Once that half is used up, the supervisors left aren't asked,
+and have such a row too.
 
 `runtime_errors` returns what your application logged at `:error` and above:
 a crash's exception module or exit class, such as `KeyError` or

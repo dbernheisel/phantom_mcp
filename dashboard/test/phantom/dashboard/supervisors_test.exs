@@ -102,6 +102,27 @@ defmodule Phantom.Dashboard.SupervisorsTest do
     assert has_element?(view, ~s([data-source*="150 children"]))
   end
 
+  test "a supervisor that doesn't answer has an error row beside the others" do
+    spec = {DynamicSupervisor, name: :dashboard_unanswering, strategy: :one_for_one}
+    {:ok, stuck} = Supervisor.start_child(Phantom.Dashboard.Supervisor, spec)
+
+    on_exit(fn ->
+      :ok = Supervisor.terminate_child(Phantom.Dashboard.Supervisor, :dashboard_unanswering)
+      Supervisor.delete_child(Phantom.Dashboard.Supervisor, :dashboard_unanswering)
+    end)
+
+    :ok = :sys.suspend(stuck)
+    view = open("/runtime/supervisors")
+
+    error = "Couldn't list the children: timed out listing children"
+    assert has_element?(view, "tbody tr:nth-child(1)", "Phantom.Dashboard.Supervisor")
+    assert has_element?(view, "tbody tr", ":dashboard_unanswering")
+    assert has_element?(view, "tbody tr .bad", error)
+    assert has_element?(view, "tbody tr", "Phantom.Dashboard.History")
+    assert has_element?(view, ".tabs button", ~r/#{node()}\s*2 running/)
+    refute has_element?(view, "[role=alert]")
+  end
+
   test "a node that times out is named, and its tab says so" do
     {os_pid, stuck} = Peer.start_stuck(:dashboard_stuck_tree)
     on_exit(fn -> Peer.kill(os_pid, stuck) end)
