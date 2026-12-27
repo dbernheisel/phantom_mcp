@@ -1014,6 +1014,11 @@ defmodule Phantom.Dashboard.PageSortTest do
 
       row = %{
         memory: %{total: 1, processes: 1, ets: 1, binary: 1, atom: 1},
+        process_count: 1,
+        port_count: 1,
+        atom_count: 1,
+        ets_count: 1,
+        uptime_ms: 1,
         io_input_bytes: 1,
         io_output_bytes: 1,
         cpu_run_queue: 0,
