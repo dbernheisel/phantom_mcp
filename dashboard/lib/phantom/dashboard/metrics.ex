@@ -1,7 +1,8 @@
 defmodule Phantom.Dashboard.Metrics do
   @moduledoc """
-  The dashboard's Metrics page: the application's own `Telemetry.Metrics`,
-  measured for 10 seconds each time it reads.
+  The dashboard's Metrics page: the application's own `Telemetry.Metrics`, over
+  the last 10 minutes with a `Phantom.Tools.Runtime.MetricsBuffer` for them in
+  your supervision tree, or else measured for 10 seconds each time it reads.
 
   Show it in a LiveView of your own. That LiveView decides who may see it:
 
@@ -98,17 +99,21 @@ defmodule Phantom.Dashboard.Metrics do
         picker_target={@picker_target}
         myself={@myself}
         result={@metrics}
+        loading={if available?(@runtime_opts), do: loading(@runtime_opts)}
       >
         <:meta :let={metrics}>
           <%= if available?(@runtime_opts) do %>
             <span>{list_name(@runtime_opts[:metrics])}</span>
-            <span>measured for {format_duration(metrics.window_ms)}</span>
+            <span :if={from(metrics, "buffer") != []}>the last 10 minutes</span>
+            <span :if={from(metrics, "window") != []}>
+              measured for {format_duration(metrics.window_ms)}
+            </span>
           <% end %>
         </:meta>
         <p :if={not available?(@runtime_opts)}>{how_to_add()}</p>
         <.values
           id={"#{@id}-window"}
-          rows={from(metrics, "window")}
+          rows={Enum.reject(metrics.rows, &(&1.source == "history"))}
           all_nodes={@selected == "all"}
           sort={@sorts.window}
           event="sort"
@@ -191,6 +196,12 @@ defmodule Phantom.Dashboard.Metrics do
   end
 
   defp from(metrics, source), do: Enum.filter(metrics.rows, &(&1.source == source))
+
+  # Which nodes have a buffer is known only once it has read.
+  defp loading(runtime_opts) do
+    "Reading your metrics. Without a MetricsBuffer for them, this listens for " <>
+      "#{format_duration(Page.window_ms(runtime_opts, @window_ms))} first."
+  end
 
   defp list_name({module, function}), do: "#{inspect(module)}.#{function}/0"
   defp list_name(module), do: list_name({module, :metrics})

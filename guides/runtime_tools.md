@@ -37,7 +37,7 @@ For people rather than agents, see the [Runtime Dashboard](runtime_dashboard.md)
 | `runtime_errors` | errors logged, grouped by who failed and why, with the latest crash's stacktrace |
 | `runtime_phoenix` | a Phoenix application's endpoints, unreachable routes, LiveViews by view, channels by module, or PubSub subscribers by topic |
 | `runtime_telemetry` | over a short window, the time taken by requests, LiveView callbacks, channel messages, Ecto queries, Oban jobs and HTTP calls, slowest first |
-| `runtime_metrics` | the metrics your application defines with `Telemetry.Metrics`, summarized by their tags over a short window, and their history |
+| `runtime_metrics` | the metrics your application defines with `Telemetry.Metrics`, summarized by their tags, and their history |
 | `runtime_oban` | Oban's queues with their backlog and producers, or its stuck, retrying, discarded, scheduled or unique jobs |
 | `runtime_eval` | evaluates Elixir code on the node, after reloading changed code |
 | `get_docs` | docs for a module or function |
@@ -516,26 +516,49 @@ mount_runtime_tools only: [
 > token in it sends that to the model and whoever reads its output. Check your
 > metrics' `:tags` before you mount the tool.
 
-It listens for `window_ms`, ten seconds by default or `:max_window_ms` when
-that's shorter, and always detaches its handlers, at the latest when the window
-ends, also when the call fails or is cancelled. Each row is one metric with one
-set of `tags`, its `type`, its `unit` and its `count`, and by type:
+To have the last 10 minutes at once, add a
+`Phantom.Tools.Runtime.MetricsBuffer` with the same metrics to your
+application's supervision tree:
+
+```elixir
+children = [
+  # ...
+  {Phantom.Tools.Runtime.MetricsBuffer, metrics: MyAppWeb.Telemetry}
+]
+```
+
+Its rows have `source` `buffer`, and the time of their first event in
+`first_at`. `window_ms` does nothing then. Each node reads its own buffer, and
+one without a buffer listens. So does a node whose buffer keeps other metrics
+than the tool's, since their tags may be ones you left out for the model: a note
+says so. The buffer keeps the list from when it started, so restart it after you
+change your metrics, also when your code reloads. If you gave the buffer a
+`:name`, pass it as `:metrics_buffer`.
+When a metric has more combinations of tags than the buffer's `:max_tag_sets`,
+a note counts the events left out.
+
+Without a buffer, it listens for `window_ms`, ten seconds by default or
+`:max_window_ms` when that's shorter, and always detaches its handlers, at the
+latest when the window ends, also when the call fails or is cancelled.
+
+Each row is one metric with one set of `tags`, its `type`, its `unit` and its
+`count`, and by type:
 
 - `counter`: only the `count`, of events, whatever they measured.
 - `sum`: the `sum`.
 - `last_value`: the `last` one.
 - `summary` and `distribution`: `min`, `avg`, `p50`, `p95` and `max`.
 
-These cover the window, not the time since the application started. Each
-metric's busiest tags come first, then each one's second busiest, so a metric
-with many tags doesn't crowd out the others. `name` listens only to metrics
-whose name contains it.
+These cover the window or the buffer's 10 minutes, not the time since the
+application started. Each metric's busiest tags come first, then each one's
+second busiest, so a metric with many tags doesn't crowd out the others. `name`
+reads only metrics whose name contains it.
 
 A note names the metrics that had no events in the window. Metrics that your
 application measures periodically need a window as long as their period: in a
 new Phoenix application, `telemetry_poller` measures the VM every 5 seconds, so
-a call sees about two measurements. For more, raise `:max_window_ms`, or
-configure `:metrics_history`.
+a call sees about two measurements. For more, add the buffer, raise
+`:max_window_ms`, or configure `:metrics_history`.
 
 With `:metrics_history`, the callback is called once for each metric, and what
 it returns comes as rows with `source` `history`, summarized in the same way by

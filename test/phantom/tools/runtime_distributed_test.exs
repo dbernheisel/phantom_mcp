@@ -2,6 +2,8 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
   use Phantom.Test.NodeCase
 
   alias Phantom.Test.ObanRepo
+  alias Phantom.Tools.Runtime
+  alias Phantom.Tools.Runtime.MetricsBuffer
 
   defmodule Router do
     use Phantom.Router, name: "RuntimeDistributed", vsn: "1.0"
@@ -242,6 +244,25 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
 
     assert [%{node: @node1, label: @node1}, %{node: @node2, label: @node2}] =
              rows |> Enum.filter(&(&1.source == "history")) |> Enum.sort_by(& &1.node)
+  end
+
+  test "runtime_metrics reads each node's own MetricsBuffer, and listens without one",
+       %{test: buffer} do
+    node1 = String.to_atom(@node1)
+    opts = [name: buffer, metrics: Test.Metrics]
+    {:ok, pid} = :erpc.call(node1, GenServer, :start, [MetricsBuffer, opts, [name: buffer]])
+    on_exit(fn -> GenServer.stop(pid) end)
+    event = [[:runtime_metrics_test, :node], %{count: 1}, %{from: "node1"}]
+    :ok = :erpc.call(node1, :telemetry, :execute, event)
+
+    assert {:ok, %{rows: [row], errors: [], notes: [note]}} =
+             Runtime.metrics(%{"nodes" => [@node1, @node2], "window_ms" => 1},
+               metrics: Test.Metrics,
+               metrics_buffer: buffer
+             )
+
+    assert %{node: @node1, source: "buffer", tags: %{"from" => "node1"}, count: 1} = row
+    assert note =~ "No events to measure on #{@node2} for"
   end
 
   defp await_handler(node, event) do

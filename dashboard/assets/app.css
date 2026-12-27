@@ -901,6 +901,18 @@ code {
   list-style: none;
 }
 
+/* Not shown for a read that ends at once. */
+.page .doing {
+  color: var(--mute);
+  animation: doing 0s 300ms both;
+}
+
+@keyframes doing {
+  from {
+    visibility: hidden;
+  }
+}
+
 /* Two bars where the first rows will be. The text is for screen readers. */
 .page .loading::before,
 .page .loading::after {
