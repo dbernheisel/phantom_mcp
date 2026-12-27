@@ -313,16 +313,25 @@ defmodule Phantom.Tools.RuntimeMetricsBufferTest do
       assert Process.alive?(pid)
     end
 
-    test "keep sums that a float can hold over the whole window", context do
+    test "refuse what would make a sum too large for a float over the window", context do
       start(context)
 
-      for _ <- 1..10 do
-        pass(context, 1)
-        for _ <- 1..20, do: stop(%{bytes: 9.0e306})
-      end
+      log =
+        capture_log(fn ->
+          for _ <- 1..10 do
+            pass(context, 1)
+            for _ <- 1..20, do: stop(%{bytes: 9.0e306})
+          end
+        end)
 
-      assert [_, %{type: "sum", sum: sum} | _] = rows(context.name)
-      assert sum > 8.0e307
+      refute log =~ "MetricsBuffer"
+      assert [_] = handlers(context.name)
+      assert {:ok, %{rows: rows, missed: missed}} = MetricsBuffer.read(context.name)
+
+      # Each minute has room for one of its 20.
+      assert [%{count: 200}, %{type: "sum", count: 10, sum: sum}] = rows
+      assert_in_delta sum, 9.0e307, 1.0e300
+      assert [%{name: "metrics_buffer_test.stop.bytes", reason: :failed, count: 190}] = missed
     end
 
     test "are one for each event, and go when it stops", context do

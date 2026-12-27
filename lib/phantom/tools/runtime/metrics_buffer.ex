@@ -75,6 +75,9 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
   # failed, or gave no number or one too large. p50 and p95 are nil only when
   # `:max_samples` is 0. `:error` when no buffer of that name is running on
   # this node.
+  #
+  # When processes add the same tags at once and take the last place, some of
+  # their first events can count as `:max_tag_sets`, though the tags are kept.
   def read(name) do
     if :ets.whereis(name) == :undefined do
       :error
