@@ -22,13 +22,18 @@ defmodule Phantom.Dashboard.OverviewTest do
     %{view: view}
   end
 
-  test "shows a node's memory, I/O, run queues and memory change", %{view: view} do
+  test "shows a node's uptime, memory, counts, I/O, run queues and memory change", %{view: view} do
     assert terms(view) == [
+             "Uptime",
              "Total memory",
              "Processes",
              "ETS",
              "Binary",
              "Atoms",
+             "Process count",
+             "Port count",
+             "Atom count",
+             "ETS table count",
              "Total I/O in / out",
              "Run queue, CPU",
              "Run queue, I/O",

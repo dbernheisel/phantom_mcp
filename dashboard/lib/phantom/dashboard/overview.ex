@@ -1,7 +1,8 @@
 defmodule Phantom.Dashboard.Overview do
   @moduledoc """
-  The dashboard's Overview page: a node's memory, I/O and run queues, how its
-  memory changes over 5 seconds, and on request its allocators.
+  The dashboard's Overview page: a node's uptime, memory, I/O and run queues, its
+  processes, ports, atoms and ETS tables against their limits, how its memory
+  changes over 5 seconds, and on request its allocators.
 
   Show it in a LiveView of your own with only an `id`. That LiveView decides
   who may see it:
@@ -100,6 +101,8 @@ defmodule Phantom.Dashboard.Overview do
         <section :for={row <- memory.rows}>
           <h2>{row.node}</h2>
           <dl>
+            <dt>Uptime</dt>
+            <dd>{format_elapsed(row.uptime_ms * 1_000)}</dd>
             <dt>Total memory</dt>
             <dd>{format_bytes(row.memory.total)}</dd>
             <dt>Processes</dt>
@@ -110,6 +113,14 @@ defmodule Phantom.Dashboard.Overview do
             <dd>{format_bytes(row.memory.binary)}</dd>
             <dt>Atoms</dt>
             <dd>{format_bytes(row.memory.atom)}</dd>
+            <dt>Process count</dt>
+            <dd>{used(row.process_count, row[:process_limit])}</dd>
+            <dt>Port count</dt>
+            <dd>{used(row.port_count, row[:port_limit])}</dd>
+            <dt>Atom count</dt>
+            <dd>{used(row.atom_count, row[:atom_limit])}</dd>
+            <dt>ETS table count</dt>
+            <dd>{used(row.ets_count, row[:ets_limit])}</dd>
             <dt>Total I/O in / out</dt>
             <dd>{format_bytes(row.io_input_bytes)} / {format_bytes(row.io_output_bytes)}</dd>
             <dt>Run queue, CPU</dt>
@@ -148,6 +159,13 @@ defmodule Phantom.Dashboard.Overview do
   end
 
   defp value(allocator, {by, _direction}), do: allocator[String.to_existing_atom(by)]
+
+  defp used(count, limit) when is_integer(limit) and limit > 0,
+    do: "#{format_number(count)} of #{format_number(limit)} (#{format_percent(count / limit)})"
+
+  # The runtime's rows have text for an atom.
+  defp used(count, "unlimited"), do: "#{format_number(count)}, no limit"
+  defp used(count, _missing), do: "#{format_number(count)}, limit not reported"
 
   # The versions the nodes run, which differ during an upgrade.
   defp versions(rows) do

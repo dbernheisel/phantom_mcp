@@ -54,6 +54,8 @@
   didn't answer. The dashboard keeps the node picked from page to page.
 - New: Overview shows the versions, how memory changes over 5 seconds, and on
   request the allocators.
+- New: Overview shows the uptime, and how many processes, ports, atoms and ETS tables a node
+  has, each with its limit and the percentage of it.
 - New: the `:runtime_opts` option of `runtime_dashboard`, and `runtime_opts` on
   each page, read with options of `Phantom.Tools.Runtime`, such as `:timeout`
   or `:env_keys`.

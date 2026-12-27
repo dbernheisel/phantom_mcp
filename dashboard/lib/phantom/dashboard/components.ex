@@ -759,8 +759,17 @@ defmodule Phantom.Dashboard.Components do
       ...> end
       ["0 s", "34 s", "59 min", "2 h 10 min", "4 h", "2 d 3 h"]
   """
-  def format_age(microseconds, read_at) do
-    seconds = max(0, div(DateTime.to_unix(read_at, :microsecond) - microseconds, 1_000_000))
+  def format_age(microseconds, read_at),
+    do: format_elapsed(DateTime.to_unix(read_at, :microsecond) - microseconds)
+
+  @doc """
+  A time that can be days long, from microseconds.
+
+      iex> Phantom.Dashboard.Components.format_elapsed(183_600_999_000)
+      "2 d 3 h"
+  """
+  def format_elapsed(microseconds) do
+    seconds = max(0, div(microseconds, 1_000_000))
 
     case {div(seconds, 86_400), rem(div(seconds, 3_600), 24), rem(div(seconds, 60), 60)} do
       {0, 0, 0} -> "#{seconds} s"
