@@ -123,10 +123,14 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
     end
   end
 
-  defp sample(_event, measurements, metadata, metrics) do
-    for {metric, index} <- metrics,
+  @doc false
+  # What `metrics`, a list of `{metric, key}`, read from an event, as
+  # `{key, {tags, value}}` or `{key, :failed}`. Also the sampler of
+  # `Phantom.Tools.Runtime.MetricsBuffer`.
+  def sample(_event, measurements, metadata, metrics) do
+    for {metric, key} <- metrics,
         reading <- read(metric, measurements, metadata),
-        do: {index, reading}
+        do: {key, reading}
   end
 
   # `:telemetry` detaches a handler that raises, and with it every metric of
@@ -299,21 +303,17 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
     |> Enum.with_index(fn row, rank -> Map.put(row, :rank, rank) end)
   end
 
-  defp row(%type{} = metric, source, values) do
-    type = Map.fetch!(@types, type)
+  defp row(metric, source, values) do
+    described = describe(metric)
 
-    Map.merge(
-      %{
-        node: node(),
-        name: metric_name(metric),
-        type: type,
-        unit: metric.unit,
-        source: source,
-        count: length(values)
-      },
-      stats(type, values)
-    )
+    described
+    |> Map.merge(%{node: node(), source: source, count: length(values)})
+    |> Map.merge(stats(described.type, values))
   end
+
+  @doc false
+  def describe(%type{} = metric),
+    do: %{name: metric_name(metric), type: Map.fetch!(@types, type), unit: metric.unit}
 
   # The values come in the order they were measured.
   defp stats("counter", _values), do: %{}
