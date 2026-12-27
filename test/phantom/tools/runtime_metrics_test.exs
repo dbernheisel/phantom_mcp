@@ -75,7 +75,23 @@ defmodule Phantom.Tools.RuntimeMetricsTest do
     def hangs, do: Process.sleep(:infinity)
 
     # As after a code reload: the same function returns another list.
-    def changing, do: :persistent_term.get({__MODULE__, :changing})
+    def changing, do: apply(__MODULE__, :persistent_term.get({__MODULE__, :changing}), [])
+
+    def routes_and_emails,
+      do: [counter("runtime_metrics_test.stop.count", tags: [:route, :email])]
+
+    def without_emails, do: [counter("runtime_metrics_test.stop.count", tags: [:route])]
+
+    def masked_emails do
+      [
+        counter("runtime_metrics_test.stop.count",
+          tags: [:route, :email],
+          tag_values: &%{&1 | email: "masked"}
+        )
+      ]
+    end
+
+    def with_bytes, do: [sum("runtime_metrics_test.stop.bytes") | routes_and_emails()]
 
     def crowded,
       do: [
@@ -726,37 +742,44 @@ defmodule Phantom.Tools.RuntimeMetricsTest do
       refute JSON.encode!(result) =~ @secret
     end
 
-    test "whose list has changed since it started listens, and says to restart it",
-         %{session: session, buffer: buffer} do
-      import Telemetry.Metrics
-      count = "runtime_metrics_test.stop.count"
-      bytes = "runtime_metrics_test.stop.bytes"
-      old = counter(count, tags: [:route, :email])
-      key = {Metrics, :changing}
-      on_exit(fn -> :persistent_term.erase(key) end)
-
-      for {change, new, tags} <- [
-            {"a tag less", counter(count, tags: [:route]), %{"route" => "/a"}},
-            {"a mask",
-             counter(count, tags: [:route, :email], tag_values: &%{&1 | email: "masked"}),
-             %{"route" => "/a", "email" => "masked"}}
-          ] do
-        :persistent_term.put(key, [old])
+    # Each changes one thing, so that no other difference makes it listen.
+    for {change, function, shown} <- [
+          {"a tag less", :without_emails, [%{tags: %{"route" => "/a"}, count: 1}]},
+          {"a mask", :masked_emails,
+           [%{tags: %{"route" => "/a", "email" => "masked"}, count: 1}]},
+          {"a metric more", :with_bytes,
+           [
+             %{tags: %{}, count: 1, sum: 5},
+             %{tags: %{"route" => "/a", "email" => "me"}, count: 1}
+           ]}
+        ] do
+      test "whose list has #{change} since it started listens, and says to restart it",
+           %{session: session, buffer: buffer} do
+        key = {Metrics, :changing}
+        on_exit(fn -> :persistent_term.erase(key) end)
+        :persistent_term.put(key, :routes_and_emails)
         start_buffer(buffer, metrics: {Metrics, :changing})
-        :persistent_term.put(key, [new, sum(bytes)])
-        emit = fn -> stop(%{bytes: 5}, %{route: "/a", email: @secret}) end
-        emit.()
+        :persistent_term.put(key, unquote(function))
+        stop(%{bytes: 1}, %{route: "/a", email: "old"})
 
-        opts = [metrics: {Metrics, :changing}, metrics_buffer: buffer]
-        result = metrics(session, %{}, opts, emit)
+        result =
+          metrics(session, %{}, [metrics: {Metrics, :changing}, metrics_buffer: buffer], fn ->
+            stop(%{bytes: 5}, %{route: "/a", email: "me"})
+          end)
 
-        assert {^change, [%{source: "window", tags: ^tags}]} = {change, rows(result, count)}
-        assert [%{source: "window", sum: 5}] = rows(result, bytes)
+        assert Enum.all?(result.rows, &(&1.source == "window"))
+        shown = Enum.map(result.rows, &Map.take(&1, [:tags, :count, :sum]))
+        assert shown == unquote(Macro.escape(shown))
         assert [note] = result.notes
         assert note =~ "restart it"
-        refute JSON.encode!(result) =~ @secret
-        stop_supervised!(MetricsBuffer)
       end
+    end
+
+    test "that is still starting listens", %{session: session, buffer: buffer} do
+      # Its table is there before what it keeps.
+      :ets.new(buffer, [:named_table, :public])
+      result = metrics(session, %{}, [metrics_buffer: buffer], fn -> stop(%{}) end)
+      assert %{rows: [%{source: "window", count: 1}], errors: []} = result
     end
 
     # No other test on this node reads a buffer by the default name.

@@ -86,10 +86,9 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
   # When processes add the same tags at once and take the last place, some of
   # their first events can count as `:max_tag_sets`, though the tags are kept.
   def read(name) do
-    if :ets.whereis(name) == :undefined do
-      :error
-    else
-      [{:metrics, list, metrics, clock}] = :ets.lookup(name, :metrics)
+    # Without the row, the buffer is still starting.
+    with true <- :ets.whereis(name) != :undefined,
+         [{:metrics, list, metrics, clock}] <- :ets.lookup(name, :metrics) do
       current = minute(clock)
       minutes = (current - @minutes + 1)..current
 
@@ -99,6 +98,8 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
          rows: rows(name, metrics, minutes),
          missed: missed(name, metrics, minutes)
        }}
+    else
+      _not_running -> :error
     end
   catch
     # The buffer stopped while we read.
