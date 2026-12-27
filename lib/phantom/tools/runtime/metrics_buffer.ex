@@ -8,6 +8,10 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
         {Phantom.Tools.Runtime.MetricsBuffer, metrics: MyAppWeb.Telemetry}
       ]
 
+  The `runtime_metrics` tool of `Phantom.Tools.Runtime` and the dashboard's
+  Metrics page read it at once, when their `:metrics` name the same module or
+  function. Without it, they listen for some seconds each time.
+
   It attaches a `:telemetry` handler for each event of your metrics. The handler
   runs in the process that emitted the event, and adds each measurement to the
   current minute of its metric and tags. A minute holds how many events there
@@ -46,7 +50,8 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
 
   # The table's rows:
   #
-  # - `{:metrics, metrics, clock}`: each metric's index and description.
+  # - `{:metrics, list, metrics, clock}`: the function that listed the metrics,
+  #   and each metric's index and description.
   # - `{{:tag_set, index, tags}, id, minute}`: a metric's tags, and the last
   #   minute they had an event.
   # - `{{:bucket, id, minute}, bucket}`: a `Bucket` of a tag set.
@@ -69,8 +74,9 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
   end
 
   @doc false
-  # The figures of each metric and tag set over the window, in the order of the
-  # metrics and the busiest tags first, with the events that weren't measured:
+  # The `{module, function}` that listed the metrics, and the figures of each
+  # metric and tag set over the window, in the order of the metrics and the
+  # busiest tags first, with the events that weren't measured:
   # `:max_tag_sets` for no room, `:failed` for a metric whose own functions
   # failed, or gave no number or one too large. p50 and p95 are nil only when
   # `:max_samples` is 0. `:error` when no buffer of that name is running on
@@ -82,10 +88,16 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
     if :ets.whereis(name) == :undefined do
       :error
     else
-      [{:metrics, metrics, clock}] = :ets.lookup(name, :metrics)
+      [{:metrics, list, metrics, clock}] = :ets.lookup(name, :metrics)
       current = minute(clock)
       minutes = (current - @minutes + 1)..current
-      {:ok, %{rows: rows(name, metrics, minutes), missed: missed(name, metrics, minutes)}}
+
+      {:ok,
+       %{
+         list: list,
+         rows: rows(name, metrics, minutes),
+         missed: missed(name, metrics, minutes)
+       }}
     end
   catch
     # The buffer stopped while we read.
@@ -99,16 +111,17 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
     # Tests pass a clock of their own.
     clock = Keyword.get(opts, :clock, &__MODULE__.now/0)
     samples = Keyword.get(opts, :max_samples, @default_samples)
+    {module, function} = list = opts |> Keyword.fetch!(:metrics) |> list()
 
     metrics =
-      for {metric, index} <- opts |> Keyword.fetch!(:metrics) |> list() |> Enum.with_index(1) do
+      for {metric, index} <- module |> apply(function, []) |> Enum.with_index(1) do
         described = MetricsCollect.describe(metric)
         {metric, {index, if(percentiles?(described), do: samples, else: 0)}, described}
       end
 
     :ets.new(name, [:named_table, :public, :set, read_concurrency: true, write_concurrency: true])
     described = for {_metric, {index, _samples}, described} <- metrics, do: {index, described}
-    :ets.insert(name, {:metrics, described, clock})
+    :ets.insert(name, {:metrics, list, described, clock})
 
     config = %{
       # Not the name: a handler left by a killed buffer must not write to the next one's table.
@@ -138,8 +151,8 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
   @doc false
   def now, do: System.monotonic_time(:millisecond)
 
-  defp list({module, function}), do: apply(module, function, [])
-  defp list(module), do: module.metrics()
+  defp list({module, function}), do: {module, function}
+  defp list(module), do: {module, :metrics}
 
   # A handler for each event, so that an event copies only its own metrics.
   defp attach(name, metrics, config) do
@@ -160,7 +173,7 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
     oldest = minute(config.clock) - @minutes + 1
     old = [{:<, :"$1", oldest}]
     :ets.select_delete(table, [{{{:_, :_, :"$1"}, :_}, old, [true]}])
-    [{:metrics, metrics, _clock}] = :ets.lookup(table, :metrics)
+    [{:metrics, _list, metrics, _clock}] = :ets.lookup(table, :metrics)
 
     for {index, _described} <- metrics do
       deleted = :ets.select_delete(table, [{{{:tag_set, index, :_}, :_, :"$1"}, old, [true]}])
@@ -269,7 +282,7 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
       tag_sets
       |> Map.get(index, [])
       |> Enum.flat_map(fn {tags, id} -> row(described, tags, buckets(table, id, minutes)) end)
-      |> Enum.sort_by(& &1.count, :desc)
+      |> MetricsCollect.rank()
     end)
   end
 

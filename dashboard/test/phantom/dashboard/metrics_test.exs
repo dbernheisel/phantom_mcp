@@ -8,6 +8,7 @@ defmodule Phantom.Dashboard.MetricsTest do
   alias Phantom.Dashboard.Metrics
   alias Phantom.DashboardTest.PageLive
   alias Phantom.DashboardTest.Traffic
+  alias Phantom.Tools.Runtime.MetricsBuffer
 
   @endpoint Phantom.DashboardTest.Endpoint
   @timeout to_timeout(second: 5)
@@ -43,6 +44,39 @@ defmodule Phantom.Dashboard.MetricsTest do
     assert sum == Phantom.Dashboard.Components.format_number(String.to_integer(n) * 1_500)
     refute has_element?(view, "h2", "History")
     refute has_element?(view, "th", "Node")
+  end
+
+  test "shows what a MetricsBuffer keeps, with the history", %{test: buffer} do
+    start_supervised!({MetricsBuffer, name: buffer, metrics: @app})
+    for _ <- 1..2, do: @app.checkout()
+    view = open(metrics: @app, metrics_buffer: buffer, metrics_history: {@app, :history, []})
+
+    assert has_element?(view, "header .meta", "the last 10 minutes")
+    refute has_element?(view, "header .meta", "measured for")
+
+    assert [
+             ["dashboard_test.checkout.count", "method=post", "2", "–", "–", "–", "–"],
+             [
+               "dashboard_test.checkout.duration",
+               "method=post",
+               "2",
+               "–",
+               "–",
+               "105 ms",
+               "105 ms"
+             ],
+             ["dashboard_test.checkout.items", "method=post", "2", "3,000", "–", "–", "–"],
+             ["dashboard_test.checkout.memory", "", "2", "–", "2.0 MB", "–", "–"]
+           ] = view |> rows("#page-window table") |> Enum.sort()
+
+    assert [["dashboard_test.checkout.memory" | _]] = rows(view, "#page-history table")
+  end
+
+  test "doesn't say how long it measured when a MetricsBuffer has no events", %{test: buffer} do
+    start_supervised!({MetricsBuffer, name: buffer, metrics: @app})
+    view = open(metrics: @app, metrics_buffer: buffer)
+    assert has_element?(view, ".notes", "No events to measure")
+    refute has_element?(view, "header .meta", "measured for")
   end
 
   test "names the node of each row while it shows all of them" do
