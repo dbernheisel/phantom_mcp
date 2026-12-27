@@ -91,7 +91,7 @@ shows.
 | A2A | What other agents ask of yours, how often each method fails and how long it takes, and whether the updates pushed to their webhooks arrive, with the latest that failed |
 | Auth failures | The requests that were turned away, counted by reason, with the latest ones and the origins that were refused. Off until you turn it on |
 | Session trace | The requests of one session, or with one trace ID, in order over all nodes, each with its trace and span ID, its request and how it was answered, as a table or a diagram |
-| Overview | Memory by kind and its change over 5 seconds, I/O, run queues, and on request the allocators |
+| Overview | The uptime, memory by kind and its change over 5 seconds, the number of processes, ports, atoms and ETS tables against their limits, I/O, run queues, and on request the allocators |
 | System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
 | Processes | The processes with the most messages waiting, memory, heap or reductions, and any one in detail, on every node side by side |

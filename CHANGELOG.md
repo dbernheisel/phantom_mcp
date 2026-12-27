@@ -76,6 +76,8 @@
 - New: the Runtime Dashboard, read-only LiveView pages for people, in a package
   of its own, `phantom_mcp_dashboard`. Your router must enforce who may open
   it. See the [Runtime Dashboard](guides/runtime_dashboard.md) guide.
+- New: the Runtime Dashboard's Overview page shows the uptime and the counts against their
+  limits, as `runtime_memory` does.
 - New: `runtime_ports` lists sockets opened with Erlang's `socket` backend
   (`inet_backend: :socket`) or with `:socket`, which it left out without
   saying so. Every socket has its `state`, `type` and `module`, and
