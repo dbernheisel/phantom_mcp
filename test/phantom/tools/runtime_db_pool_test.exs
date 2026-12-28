@@ -133,6 +133,10 @@ defmodule Phantom.Tools.RuntimeDBPoolTest do
     pid = spawn(fn -> DBConnection.run(pool, fn _conn -> :ok end) end)
     on_exit(fn -> Process.exit(pid, :kill) end)
     eventually(fn -> metrics(pool).checkout_queue_length == queued + 1 end)
+
+    # The pool queues by millisecond, and those of the same one in any order.
+    now = System.monotonic_time(:millisecond)
+    eventually(fn -> System.monotonic_time(:millisecond) > now end)
     pid
   end
 
