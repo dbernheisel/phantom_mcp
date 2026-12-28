@@ -6,7 +6,7 @@ defmodule Phantom.Dashboard.MixProject do
   def project do
     [
       app: :phantom_mcp_dashboard,
-      version: "0.1.0-dev",
+      version: "0.1.0",
       elixir: "~> 1.19",
       description: "Phantom's Runtime Dashboard: a read-only Phoenix LiveView of a running node",
       deps: deps(),
@@ -46,8 +46,8 @@ defmodule Phantom.Dashboard.MixProject do
   # In this repository, the phantom_mcp beside it. The Hex package has no such
   # folder and takes the release, as does HEX_BUILD=1, for `mix hex.build`.
   defp phantom_mcp do
-    if File.exists?(Path.expand("../lib/phantom/tools/runtime.ex", __DIR__)) and
-         System.get_env("HEX_BUILD") != "1",
+    if System.get_env("HEX_BUILD") != "1" and
+         File.exists?(Path.expand("../lib/phantom/tools/runtime.ex", __DIR__)),
        do: {:phantom_mcp, path: ".."},
        else: {:phantom_mcp, "~> 0.10.0-rc.2"}
   end
@@ -86,6 +86,45 @@ defmodule Phantom.Dashboard.MixProject do
     [
       main: "readme",
       extras: ["README.md", "CHANGELOG.md"],
+      # The pages are grouped as in the dashboard's sidebar.
+      groups_for_modules: [
+        Setup: [Phantom.Dashboard.Router],
+        "Call History": ~r/^Phantom\.Dashboard\.History/,
+        "Pages - Start": [Phantom.Dashboard.WorthALook],
+        "Pages - MCP": [
+          Phantom.Dashboard.Calls,
+          Phantom.Dashboard.Clients,
+          Phantom.Dashboard.Registry,
+          Phantom.Dashboard.Tasks,
+          Phantom.Dashboard.A2A,
+          Phantom.Dashboard.AuthFailures,
+          Phantom.Dashboard.SessionTrace
+        ],
+        "Pages - Node": [
+          Phantom.Dashboard.Overview,
+          Phantom.Dashboard.System,
+          Phantom.Dashboard.OS
+        ],
+        "Pages - Processes": [
+          Phantom.Dashboard.Processes,
+          Phantom.Dashboard.Supervisors,
+          Phantom.Dashboard.ETS,
+          Phantom.Dashboard.Ports
+        ],
+        "Pages - Activity": [
+          Phantom.Dashboard.Errors,
+          Phantom.Dashboard.CallLatency,
+          Phantom.Dashboard.Metrics,
+          Phantom.Dashboard.Trace
+        ],
+        "Pages - Libraries": [
+          Phantom.Dashboard.Phoenix,
+          Phantom.Dashboard.DBPool,
+          Phantom.Dashboard.DBStats,
+          Phantom.Dashboard.Oban,
+          Phantom.Dashboard.Broadway
+        ]
+      ],
       before_closing_body_tag: %{html: @mermaidjs}
     ]
   end
