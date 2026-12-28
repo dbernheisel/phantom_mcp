@@ -685,6 +685,9 @@ What the times mean:
 - Nor has a call whose end the trace can't tell. It knows each call's nearest
   four callers, so it can't tell the end of one that raised and was rescued
   further up, or of some calls around a function that calls itself.
+- When a function that rescues is used inside itself, such as a wrapper around
+  a wrapper, and the inner one rescues a call four or more callers down, a call
+  between the two can have a time that's too short.
 - A call that was already running when the trace began isn't seen.
 - A function that calls itself counts each of those calls. When it does so in
   a loop such as `Enum.map/2`, or more than once on one line before it returns,

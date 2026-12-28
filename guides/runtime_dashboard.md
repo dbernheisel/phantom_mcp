@@ -705,7 +705,8 @@ Pick **How long a module's calls take** on Trace for the p50, p95 and max of
 each function. Every call costs the node a message, so the trace first counts
 the calls for 0.1 seconds, and doesn't start above 100,000 a second. Name a
 process then, to time the calls of that one alone. **Not finished** counts the
-calls that hadn't returned when the trace ended. See
+calls that hadn't returned when the trace ended, and those whose end the trace
+can't tell. See
 [`runtime_trace`](runtime_tools.md) for what the times mean and how the node is
 protected.
 
