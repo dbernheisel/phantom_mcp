@@ -10,6 +10,8 @@
   answer, beside the other rows. One such supervisor left its node with only a timeout.
 - Fix: `runtime_ports` counts the bytes of a TCP or UDP socket of the default `inet` backend.
   Its `input` was always 0.
+- Fix: `runtime_ports` and `runtime_port` count the files sent with `:file.sendfile/2` from a
+  socket of the `socket` backend. Erlang doesn't count them for the `inet` backend.
 - Fix: `[:phantom, :dispatch, :stop]` telemetry is emitted when a request is
   answered, so its `duration` covers the tool or prompt. It was emitted before the
   handler had run. A request that raises emits only

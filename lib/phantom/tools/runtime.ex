@@ -423,6 +423,9 @@ defmodule Phantom.Tools.Runtime do
   bytes in and out during the window, and `input_per_s` and `output_per_s`, which
   `"input"` and `"output"` then sort by. What opens or closes during the window
   is left out.
+
+  Erlang doesn't count the bytes of a file sent with `:file.sendfile/2` from a
+  socket of the default `inet` backend, so they're in none of these.
   """
   def ports(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
@@ -1057,7 +1060,9 @@ defmodule Phantom.Tools.Runtime do
             owner process, local and peer address, state, type, module, queue size \
             (ports only) and total bytes in and out. With window_ms, also the bytes \
             in and out during that window (*_delta) and per second (*_per_s), which \
-            finds the connections with the most traffic now.\
+            finds the connections with the most traffic now. Files sent with \
+            sendfile, such as static files over HTTP, aren't counted for the inet \
+            backend (name tcp_inet).\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do

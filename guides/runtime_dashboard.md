@@ -575,6 +575,10 @@ or less with `:max_window_ms` in `:runtime_opts`, and again each time you sort, 
 pick **Refresh**, until you pick **Stop measuring**. A port that opens or closes in that
 second isn't in the list. With a `:max_window_ms` of 0, the page has no such button.
 
+A connection that sends static files or downloads over HTTP without TLS can look almost idle:
+Erlang doesn't count the bytes of a file sent with `:file.sendfile/2` from a socket of its
+default backend.
+
 ## One port
 
 Pick a port or a socket on **Ports** to open it on its own node. The page shows the

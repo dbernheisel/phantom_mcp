@@ -158,16 +158,17 @@ defmodule Phantom.Tools.Runtime.PortCollect do
 
   defp traffic(socket, _row) do
     %{counters: counters} = :socket.info(socket)
+    sent = Collect.sent(counters)
 
     %{
       received_bytes: counters.read_byte,
       received_packets: counters.read_pkg,
       largest_received: counters.read_pkg_max,
       average_received: average(counters.read_byte, counters.read_pkg),
-      sent_bytes: counters.write_byte,
-      sent_packets: counters.write_pkg,
-      largest_sent: counters.write_pkg_max,
-      average_sent: average(counters.write_byte, counters.write_pkg)
+      sent_bytes: sent.bytes,
+      sent_packets: sent.packets,
+      largest_sent: sent.largest,
+      average_sent: average(sent.bytes, sent.packets)
     }
   end
 

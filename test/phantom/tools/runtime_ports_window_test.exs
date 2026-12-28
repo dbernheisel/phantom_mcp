@@ -109,19 +109,43 @@ defmodule Phantom.Tools.RuntimePortsWindowTest do
     test "has the bytes in and out of a TCP socket of the #{backend} backend, also per second" do
       {client, server} = connected(unquote(opts))
 
-      %{rows: rows} =
-        measure(300, fn ->
-          transfer(client, server, 5_000)
-          transfer(server, client, 2_000)
+      {took_us, %{rows: rows}} =
+        :timer.tc(fn ->
+          measure(300, fn ->
+            transfer(client, server, 5_000)
+            transfer(server, client, 2_000)
+          end)
         end)
 
       assert %{input_delta: 2_000, output_delta: 5_000} = row = row_of(rows, client)
       assert %{input_delta: 5_000, output_delta: 2_000} = row_of(rows, server)
 
-      # Over the time between the two reads, which is at least the window.
-      assert row.output_per_s in 1..div(5_000 * 1_000, 300)
+      # Over the time between the two reads: at least the window, and less than all of it.
+      assert row.output_per_s in div(5_000 * 1_000_000, took_us)..div(5_000 * 1_000, 300)
       assert_in_delta row.output_per_s / row.input_per_s, 2.5, 0.1
     end
+  end
+
+  @tag :tmp_dir
+  test "has the bytes of a file sent from a socket of the socket backend", %{tmp_dir: tmp_dir} do
+    {client, server} = connected(inet_backend: :socket)
+    path = Path.join(tmp_dir, "download")
+    File.write!(path, :binary.copy("x", 50_000))
+
+    %{rows: rows} =
+      measure(200, fn ->
+        {:ok, 50_000} = :file.sendfile(path, server)
+        {:ok, _} = :gen_tcp.recv(client, 50_000)
+        transfer(server, client, 100)
+      end)
+
+    assert %{output_delta: 50_100, output: 50_500} = row = row_of(rows, server)
+
+    assert {:ok, %{rows: [%{traffic: traffic}]}} = Runtime.port(%{"port" => row.socket})
+    assert %{sent_bytes: 50_500, largest_sent: largest, sent_packets: packets} = traffic
+    # The file is sent in as many parts as the system takes it in.
+    assert largest > 400 and packets >= 3
+    assert traffic.average_sent == round(50_500 / packets)
   end
 
   test "has the bytes in and out of a UDP socket" do

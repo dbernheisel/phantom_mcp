@@ -331,6 +331,11 @@ ports and sockets together.
 pass `order_by` too: `input` and `output` then rank by the bytes per second. A port that
 opens or closes during the window is left out.
 
+Erlang doesn't count the bytes of a file sent with `:file.sendfile/2` from a socket of the
+default `inet` backend, so neither `runtime_ports` nor `runtime_port` has them. That's how
+Bandit sends a static file or a download over HTTP without TLS, so such a connection looks
+almost idle. Those of the `socket` backend are counted.
+
 `runtime_port` reads one of them in detail. Pass a row's `port`, `socket` or
 `registered_name` as `port`, and its `node` in `nodes`, since an ID means
 something only on its own node. Without `nodes`, it looks on the node that

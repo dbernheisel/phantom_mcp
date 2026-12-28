@@ -565,12 +565,24 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   defp port_bytes(socket) do
     case :socket.info(socket) do
-      %{counters: counters} -> [{counters.read_byte, counters.write_byte}]
+      %{counters: counters} -> [{counters.read_byte, sent(counters).bytes}]
       _closed -> []
     end
   end
 
-  # Port.info/2 has no received bytes for a socket.
+  @doc false
+  # What a socket of the `socket` backend sent. It counts files sent with sendfile apart,
+  # and only once there is one.
+  def sent(counters) do
+    %{
+      bytes: counters.write_byte + Map.get(counters, :sendfile_byte, 0),
+      packets: counters.write_pkg + Map.get(counters, :sendfile_pkg, 0),
+      largest: max(counters.write_pkg_max, Map.get(counters, :sendfile_pkg_max, 0))
+    }
+  end
+
+  # Port.info/2 has no received bytes for a socket. Neither has the bytes of a file sent
+  # with sendfile.
   defp driver_bytes(port, name) when name in @inet_drivers do
     case :inet.getstat(port, [:recv_oct, :send_oct]) do
       {:ok, stats} -> [{stats[:recv_oct], stats[:send_oct]}]
@@ -636,7 +648,7 @@ defmodule Phantom.Tools.Runtime.Collect do
           owner: socket_owner(module, pid),
           os_pid: nil,
           input: info.counters.read_byte,
-          output: info.counters.write_byte,
+          output: sent(info.counters).bytes,
           queue_size: nil,
           local_address: address(:socket.sockname(socket)),
           peer_address: address(:socket.peername(socket))
