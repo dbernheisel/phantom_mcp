@@ -23,8 +23,8 @@ defmodule Phantom.Tools.Runtime.BroadwayBuffer do
   It never keeps a message, its data or its metadata, or your pipeline's context.
 
   It never grows past its limits: 10 minutes, `:max_stages` and, for each minute,
-  `:max_samples`. With the defaults, a stage takes up to about 12 KB, and all of
-  them up to 6 MB.
+  `:max_samples`. With the defaults, a stage takes up to about 13 KB, and all of
+  them about 6.5 MB.
 
   Options:
 

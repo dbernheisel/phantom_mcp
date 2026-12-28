@@ -26,4 +26,29 @@ defmodule Phantom.Tools.RuntimeBroadwayDistributedTest do
     assert read.([@node1]) == [{@node1, 9}]
     assert read.([here]) == [{here, 9}]
   end
+
+  # Broadway keeps the name of a pipeline that stopped, and this one's now runs elsewhere.
+  test "a pipeline that moved is listed where it runs, and hides none where it ran" do
+    base = Module.concat(@pipeline, Moved)
+    moved = {:via, :global, {base, "moved"}}
+    stays = Module.concat(base, Stays)
+    start_supervised!({BroadwayPipeline, BroadwayPipeline.options(stays)})
+    start_supervised!({BroadwayPipeline, BroadwayPipeline.options(moved)})
+    stop_supervised!(moved)
+
+    node1 = String.to_atom(@node1)
+    options = BroadwayPipeline.options(moved)
+    held = :erpc.call(node1, BroadwayPipeline, :start_held, [options])
+    on_exit(fn -> BroadwayPipeline.stop_held(held) end)
+    assert moved |> GenServer.whereis() |> node() == node1
+
+    read = fn node ->
+      {:ok, result} = Runtime.broadway(%{"pipeline" => inspect(base), "nodes" => [node]}, [])
+      assert result.errors == []
+      Enum.map(result.rows, &{&1.pipeline, &1.process_count})
+    end
+
+    assert read.(to_string(node())) == [{inspect(stays), 9}]
+    assert read.(@node1) == [{inspect(moved), 9}]
+  end
 end

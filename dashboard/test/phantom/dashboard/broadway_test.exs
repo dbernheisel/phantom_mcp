@@ -203,6 +203,25 @@ defmodule Phantom.Dashboard.BroadwayTest do
       assert cells(view, "#{@pipelines} tbody td:first-child") == ["MyApp.A", "MyApp.B"]
     end
 
+    # As when its processors were done with a message over 10 minutes ago, or before the
+    # buffer started, and its batch failed since.
+    test "shows the failures of a pipeline that had no messages" do
+      start_pipeline(MyApp.Pipeline)
+
+      :telemetry.execute([:broadway, :batch_processor, :stop], %{duration: 1}, %{
+        topology_name: MyApp.Pipeline,
+        batch_info: %{batcher: :s3},
+        successful_messages: [],
+        failed_messages: [:message, :message]
+      })
+
+      view = open()
+      assert [row] = rows(view, @pipelines)
+      assert row =~ ~r/^MyApp.Pipeline 9 0 0\.0 2\.0 /
+      assert has_element?(view, "#{@pipelines} td .hot", "2.0")
+      assert has_element?(view, "#{@stages} tr:nth-child(6) td .hot", "2.0")
+    end
+
     test "never shows a message or its metadata" do
       start_pipeline(MyApp.Pipeline, context: %{secret: @marker})
       send_messages(MyApp.Pipeline, [@marker, {:fail, @marker}, {:s3, @marker}])

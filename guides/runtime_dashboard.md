@@ -808,7 +808,8 @@ each node needs one. If yours has another name, give it as `:broadway_buffer` in
 - **p95 time** is for one message in the processors, and for one batch in the batch
   processors.
 - **Busy** is the share of their time that a stage's processes worked. Give a stage near
-  100% a higher `:concurrency`, or make its work shorter.
+  100% a higher `:concurrency`, or make its work shorter. Work counts when it ends, so a
+  stage in its first long batch shows 0%.
 - **Processes** says **3 of 5** while some of a stage's processes don't run.
 
 Producers have no such figures, because Broadway has no telemetry for them. The page

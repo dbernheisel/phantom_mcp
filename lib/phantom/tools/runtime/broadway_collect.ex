@@ -62,9 +62,13 @@ defmodule Phantom.Tools.Runtime.BroadwayCollect do
         {:error, "Broadway isn't started on #{node()}."}
 
       true ->
-        {:ok, Broadway.all_running()}
+        # Broadway keeps the name of a pipeline that stopped, which one on another node can
+        # have now, such as with `:global`.
+        {:ok, Enum.filter(Broadway.all_running(), &here?(GenServer.whereis(&1)))}
     end
   end
+
+  defp here?(pid), do: is_pid(pid) and node(pid) == node()
 
   defp named?(_name, nil), do: true
   defp named?(name, filter), do: name |> inspect() |> String.contains?(filter)
@@ -175,13 +179,13 @@ defmodule Phantom.Tools.Runtime.BroadwayCollect do
         do: worker
   end
 
-  # It stopped.
-  defp links(nil), do: []
-
   defp links(pipeline) do
-    case Process.info(pipeline, :links) do
-      {:links, links} -> Enum.filter(links, &is_pid/1)
-      nil -> []
+    with true <- here?(pipeline),
+         {:links, links} <- Process.info(pipeline, :links) do
+      Enum.filter(links, &is_pid/1)
+    else
+      # It stopped or moved since they were listed.
+      _gone -> exit(:noproc)
     end
   end
 

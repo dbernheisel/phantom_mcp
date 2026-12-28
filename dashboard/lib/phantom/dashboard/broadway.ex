@@ -379,7 +379,9 @@ defmodule Phantom.Dashboard.Broadway do
   end
 
   defp failed_level(%{failed: failed}) when failed in [nil, 0], do: nil
-  defp failed_level(row), do: error_level(row.failed / row.messages) || :warn
+
+  # A batch can fail after its messages left the window, or before any were counted.
+  defp failed_level(row), do: error_level(row.failed / max(row.messages, row.failed)) || :warn
 
   ## The map
 
