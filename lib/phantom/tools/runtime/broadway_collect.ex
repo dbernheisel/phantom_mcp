@@ -175,6 +175,9 @@ defmodule Phantom.Tools.Runtime.BroadwayCollect do
         do: worker
   end
 
+  # It stopped.
+  defp links(nil), do: []
+
   defp links(pipeline) do
     case Process.info(pipeline, :links) do
       {:links, links} -> Enum.filter(links, &is_pid/1)
