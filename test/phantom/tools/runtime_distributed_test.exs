@@ -59,11 +59,21 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
   end
 
   test "collects from every connected node" do
+    await_only([String.to_atom(@node1), String.to_atom(@node2)])
+
     assert %{structuredContent: %{rows: rows, errors: []}} =
              Router |> build_session() |> call_tool(:runtime_memory, %{nodes: ["all"]})
 
     nodes = rows |> Enum.map(& &1.node) |> Enum.sort()
     assert nodes == Enum.sort([to_string(node()), @node1, @node2])
+  end
+
+  # A node that a test of another file stopped stays connected until it's down.
+  defp await_only(nodes) do
+    for node <- Node.list() -- nodes do
+      Node.monitor(node, true)
+      receive do: ({:nodedown, ^node} -> :ok)
+    end
   end
 
   test "runtime_system reads each node's own applications", %{test: app} do
