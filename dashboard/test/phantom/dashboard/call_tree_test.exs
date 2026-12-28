@@ -6,22 +6,22 @@ defmodule Phantom.Dashboard.CallTreeTest do
   alias Phantom.Dashboard.CallTree
 
   # A call as `Phantom.Tools.Runtime.trace/2` has it.
-  defp call(id, caller, function, started_us, time_us) do
+  defp call(id, caller, function, started_ns, time_ns) do
     %{
       id: id,
       caller: caller,
       process: "#PID<0.1.0>",
       function: function,
-      started_us: started_us,
-      time_us: time_us
+      started_ns: started_ns,
+      time_ns: time_ns
     }
   end
 
   defp nested do
     [
-      call(0, nil, "run/1", 0, 40_000),
-      call(1, 0, "quote/1", 0, 10_000),
-      call(4, 0, "charge/1", 10_000, 30_000)
+      call(0, nil, "run/1", 0, 40_000_000),
+      call(1, 0, "quote/1", 0, 10_000_000),
+      call(4, 0, "charge/1", 10_000_000, 30_000_000)
     ]
   end
 
@@ -54,7 +54,7 @@ defmodule Phantom.Dashboard.CallTreeTest do
       ]
 
       assert [
-               %{time_us: nil, width: nil},
+               %{time_ns: nil, width: nil},
                %{x: +0.0, width: 25.0},
                %{x: 25.0, width: 75.0}
              ] = CallTree.sequence(calls)
@@ -85,16 +85,22 @@ defmodule Phantom.Dashboard.CallTreeTest do
       calls =
         nested() ++
           [
-            call(7, nil, "run/1", 50_000, 40_000),
-            call(8, 7, "quote/1", 50_000, 20_000),
-            call(9, nil, "quote/1", 95_000, 20_000)
+            call(7, nil, "run/1", 50_000_000, 40_000_000),
+            call(8, 7, "quote/1", 50_000_000, 20_000_000),
+            call(9, nil, "quote/1", 95_000_000, 20_000_000)
           ]
 
       assert [
-               %{function: "run/1", calls: 2, time_us: 80_000, width: 80.0},
-               %{function: "quote/1", caller: "run/1", calls: 2, time_us: 30_000, width: 30.0},
-               %{function: "charge/1", calls: 1, time_us: 30_000, width: 30.0},
-               %{function: "quote/1", caller: nil, calls: 1, time_us: 20_000, x: 80.0}
+               %{function: "run/1", calls: 2, time_ns: 80_000_000, width: 80.0},
+               %{
+                 function: "quote/1",
+                 caller: "run/1",
+                 calls: 2,
+                 time_ns: 30_000_000,
+                 width: 30.0
+               },
+               %{function: "charge/1", calls: 1, time_ns: 30_000_000, width: 30.0},
+               %{function: "quote/1", caller: nil, calls: 1, time_ns: 20_000_000, x: 80.0}
              ] = CallTree.flame(calls).bars |> Enum.sort_by(&{&1.x, &1.depth})
     end
 
@@ -119,16 +125,42 @@ defmodule Phantom.Dashboard.CallTreeTest do
 
       assert %{
                bars: [
-                 %{function: "export/1", time_us: 0, unfinished: 1, width: 100.0},
-                 %{function: "fetch/1", time_us: 5, unfinished: 0, width: 100.0}
+                 %{function: "export/1", time_ns: 0, finished?: false, width: 100.0},
+                 %{function: "fetch/1", time_ns: 5, finished?: true, width: 100.0}
                ],
-               unfinished: 1
+               unfinished: 1,
+               too_short: 0
              } = CallTree.flame(calls)
+    end
+
+    test "keeps the calls of a function that finished apart from those that didn't" do
+      calls = [
+        call(0, nil, "go/1", 0, 10),
+        call(1, 0, "charge/1", 0, 10),
+        call(2, nil, "go/1", 10, nil),
+        call(3, 2, "charge/1", 10, 90)
+      ]
+
+      assert [
+               %{function: "go/1", finished?: true, time_ns: 10, x: +0.0, width: 10.0},
+               %{function: "charge/1", time_ns: 10, x: +0.0, width: 10.0},
+               %{function: "go/1", finished?: false, calls: 1, x: 10.0, width: 90.0},
+               %{function: "charge/1", time_ns: 90, x: 10.0, width: 90.0}
+             ] = CallTree.flame(calls).bars |> Enum.sort_by(&{&1.x, &1.depth})
+    end
+
+    test "adds up calls that are each shorter than a microsecond" do
+      short = for id <- 1..200, do: call(id, 0, "short/1", id * 1_000, 100)
+
+      assert %{bars: bars, too_short: 0} =
+               CallTree.flame([call(0, nil, "run/1", 0, 1_000_000) | short])
+
+      assert [_run, %{function: "short/1", calls: 200, time_ns: 20_000, width: 2.0}] = bars
     end
 
     test "keeps a call inside its caller when their times can't both be right" do
       calls = [call(0, nil, "walk/1", 0, 10), call(1, 0, "walk/1", 0, 40)]
-      assert [%{width: 100.0, time_us: 10}, %{width: 100.0}] = CallTree.flame(calls).bars
+      assert [%{width: 100.0, time_ns: 10}, %{width: 100.0}] = CallTree.flame(calls).bars
     end
 
     test "has the widest bars first, each after its caller's" do
@@ -137,26 +169,68 @@ defmodule Phantom.Dashboard.CallTreeTest do
       assert Enum.map(bars, & &1.depth) == Enum.to_list(0..4_999)
     end
 
-    test "is empty when no call took any time" do
-      assert %{bars: [], unfinished: 0} = CallTree.flame([call(0, nil, "fast/0", 0, 0)])
-      assert %{bars: [], unfinished: 0} = CallTree.flame([])
+    test "counts the finished calls that are too short for a bar" do
+      calls = [
+        call(0, nil, "run/1", 0, 5_000_000_000),
+        call(1, 0, "fast/0", 0, 0),
+        call(2, 0, "short/0", 9, 90)
+      ]
+
+      assert %{bars: [%{function: "run/1"}], unfinished: 0, too_short: 2} = CallTree.flame(calls)
+      assert %{bars: [], too_short: 1} = CallTree.flame([call(0, nil, "fast/0", 0, 0)])
+      assert %{bars: [], unfinished: 0, too_short: 0} = CallTree.flame([])
     end
   end
 
   describe "flame_graph/1" do
-    defp untimed(calls) do
+    defp draw(calls, module \\ "MyApp") do
       (&CallTree.flame_graph/1)
-      |> render_component(calls: calls, module: "MyApp", shown: 100)
+      |> render_component(calls: calls, module: module, shown: 100)
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query(".untimed text")
-      |> Enum.map(&LazyHTML.text/1)
     end
 
-    test "dashes the bar of a function whose calls all didn't finish, not of one with a time" do
+    defp texts(html, selector), do: html |> LazyHTML.query(selector) |> Enum.map(&LazyHTML.text/1)
+
+    test "dashes only the bars of calls that didn't finish" do
       # A trace mostly ends during a call.
-      cut_off = [call(5, nil, "run/1", 50_000, nil), call(6, 5, "quote/1", 50_000, 10_000)]
-      assert untimed(nested() ++ cut_off) == []
-      assert untimed(cut_off) == ["run/1"]
+      cut_off = [
+        call(5, nil, "run/1", 50_000_000, nil),
+        call(6, 5, "quote/1", 50_000_000, 10_000_000)
+      ]
+
+      html = draw(nested() ++ cut_off)
+      assert texts(html, ".untimed text") == ["run/1"]
+      assert texts(html, ".untimed title") == ["run/1: 1 call, not finished"]
+      assert "run/1 · 40 ms" in texts(html, "svg:not(.untimed) > text")
+      assert "run/1: 1 call, 40 ms in all" in texts(html, "svg:not(.untimed) > title")
+    end
+
+    test "says which calls have no bar" do
+      calls = [
+        call(0, nil, "run/1", 0, 5_000_000_000),
+        call(1, 0, "fast/0", 0, 0),
+        call(2, 0, "fast/0", 9, 90),
+        call(3, nil, "wait/0", 9, nil)
+      ]
+
+      text = calls |> draw() |> LazyHTML.text()
+      assert text =~ "2 calls too short to draw have no bar."
+      assert text =~ "1 call that did not finish has no bar."
+      refute draw(nested()) |> LazyHTML.text() =~ "no bar"
+    end
+
+    test "leaves out the module, however its name was typed" do
+      for {typed, function} <- [
+            {"MyApp", "MyApp.run/1"},
+            {"Elixir.MyApp", "MyApp.run/1"},
+            {":string", ":string.run/1"},
+            {"string", ":string.run/1"},
+            {"my-app", ~s(:"my-app".run/1)}
+          ] do
+        assert [call(0, nil, function, 0, 1_000)] |> draw(typed) |> texts("svg text") == [
+                 "run/1 · 1 µs"
+               ]
+      end
     end
   end
 end

@@ -717,9 +717,10 @@ time there only if the table counts it as finished:
   started, how long it took, and a bar of when it ran within the outermost call
   around it. It shows the first 100.
 - **Flame graph** has a bar for each function, below the one that called it, as
-  wide as the time of all its calls. A function with two callers has two bars.
-  When none of a bar's calls finished, it's dashed, and only as wide as the calls
-  below it. It draws the 100 widest.
+  wide as the time of its calls. A function with two callers has two bars. Calls
+  that didn't finish have a dashed bar of their own, only as wide as the calls
+  below it. It draws the 100 widest, and says how many calls have no bar, since
+  they didn't finish or are too short to draw.
 
 `:max_rows` changes both numbers. Know what the two leave out:
 
@@ -730,7 +731,8 @@ time there only if the table counts it as finished:
 - When the trace can't tell the end of a call, the next ones can be below a caller
   further up, or below none.
 - Some callers can be wrong where some times can be: in a function that calls
-  itself in a loop, or more than once on one line.
+  itself in a loop, or more than once on one line. A call can then have a shorter
+  time than the calls below it, and its bar is as wide as those.
 
 With all nodes picked, each traces on its own. A pid means something on its own
 node only, so pick that node, or use a name.

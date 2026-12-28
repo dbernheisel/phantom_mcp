@@ -380,10 +380,10 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
 
       assert [each | _] = calls
       assert [short, short_too, long, long_too] = for(%{function: "sleeps/1"} = c <- calls, do: c)
-      for call <- [short, short_too], do: assert(call.time_us >= 10_000)
-      for call <- [long, long_too], do: assert(call.time_us >= 30_000)
-      assert each.time_us in 80_000..measured
-      assert long.started_us >= short_too.started_us + short_too.time_us
+      for call <- [short, short_too], do: assert(call.time_ns >= 10_000_000)
+      for call <- [long, long_too], do: assert(call.time_ns >= 30_000_000)
+      assert div(each.time_ns, 1_000) in 80_000..measured
+      assert long.started_ns >= short_too.started_ns + short_too.time_ns
       assert Enum.uniq(for call <- calls, do: call.process) == [inspect(self())]
     end
 
@@ -438,7 +438,7 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
       assert callers(calls) ==
                [{"maybe_raises/2", nil}, {"sleeps/1", "maybe_raises/2"}, {"sleeps/1", nil}]
 
-      assert [%{time_us: nil}, %{time_us: _}, %{time_us: _}] = calls
+      assert [%{time_ns: nil}, %{time_ns: _}, %{time_ns: _}] = calls
     end
 
     test "has a time only when the function's row has it too" do
@@ -454,14 +454,21 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
           Timed.outer(1)
         end)
 
-      by_function = Enum.group_by(result.calls, & &1.function, & &1.time_us)
+      by_function = Enum.group_by(result.calls, & &1.function, & &1.time_ns)
 
       for row <- result.rows do
         times = by_function[row.function]
         assert length(times) == row.calls
         assert Enum.count(times, &is_nil/1) == row.unfinished
-        assert times |> Enum.reject(&is_nil/1) |> Enum.max(fn -> nil end) == row.max_us
+        longest = times |> Enum.reject(&is_nil/1) |> Enum.max(fn -> nil end)
+        assert (longest && div(longest, 1_000)) == row.max_us
       end
+    end
+
+    test "has a time that isn't rounded, so that many short ones add up" do
+      {calls, _returned} = calls(fn -> for _ <- 1..50, do: Timed.echo(:ok) end)
+      assert length(calls) == 50
+      assert Enum.any?(calls, &(rem(&1.time_ns, 1_000) != 0))
     end
 
     test "holds no argument and no result" do

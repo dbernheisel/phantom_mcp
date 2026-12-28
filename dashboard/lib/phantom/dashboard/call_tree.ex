@@ -46,17 +46,17 @@ defmodule Phantom.Dashboard.CallTree do
 
   # From the start of the outermost call to the last end that's known.
   defp span({outermost, [first | _] = calls}) do
-    ended_at = calls |> Enum.map(&(&1.started_us + (&1.time_us || 0))) |> Enum.max()
-    {outermost, {first.started_us, ended_at - first.started_us}}
+    ended_at = calls |> Enum.map(&(&1.started_ns + (&1.time_ns || 0))) |> Enum.max()
+    {outermost, {first.started_ns, ended_at - first.started_ns}}
   end
 
-  defp ran(%{time_us: nil}, _span), do: {nil, nil}
+  defp ran(%{time_ns: nil}, _span), do: {nil, nil}
 
   defp ran(_too_fast_to_measure, {_from, 0}), do: {0.0, 100.0}
 
   defp ran(call, {from, length}) do
-    x = min(percent(call.started_us - from, length), 100 - @narrowest)
-    {x, call.time_us |> percent(length) |> max(@narrowest)}
+    x = min(percent(call.started_ns - from, length), 100 - @narrowest)
+    {x, call.time_ns |> percent(length) |> max(@narrowest)}
   end
 
   attr :calls, :list, required: true
@@ -91,9 +91,9 @@ defmodule Phantom.Dashboard.CallTree do
             </td>
             <td><code>{if call.caller, do: short(call.caller, @module), else: "–"}</code></td>
             <td>{if call.depth == 0, do: call.process}</td>
-            <td class="num"><.quantity text={format_microseconds(call.started_us)} /></td>
+            <td class="num"><.quantity text={time(call.started_ns)} /></td>
             <td class="num">
-              <.quantity text={if call.time_us, do: format_microseconds(call.time_us)} />
+              <.quantity text={if call.time_ns, do: time(call.time_ns)} />
             </td>
             <td class="ran">
               <svg :if={call.width} aria-hidden="true">
@@ -115,20 +115,26 @@ defmodule Phantom.Dashboard.CallTree do
 
   @doc """
   The `:bars` of a flame graph, the widest first: the calls of a function with the same
-  callers are one bar. `:x` and `:width` are in percent of the graph.
+  callers are one bar, and those that didn't finish another. `:x` and `:width` are in percent
+  of the graph.
 
-  A call without a time is as wide as the calls below it that have one. `:unfinished` counts
-  the calls that have no bar, since there are none.
+  A call without a time is as wide as the calls below it that have one. `:unfinished` and
+  `:too_short`, for those that finished, count the calls that have no bar.
   """
   def flame(calls) do
     bars = calls |> bars(widths(calls)) |> lay_out()
     {drawn, empty} = Enum.split_with(bars, &(&1.width > 0))
 
+    {too_short, unfinished} = Enum.split_with(empty, & &1.finished?)
+
     %{
       bars: Enum.sort_by(drawn, &{-&1.width, &1.depth}),
-      unfinished: empty |> Enum.map(& &1.unfinished) |> Enum.sum()
+      unfinished: count_calls(unfinished),
+      too_short: count_calls(too_short)
     }
   end
+
+  defp count_calls(bars), do: bars |> Enum.map(& &1.calls) |> Enum.sum()
 
   # How wide each call is, and its callers with it.
   defp widths(calls) do
@@ -136,7 +142,7 @@ defmodule Phantom.Dashboard.CallTree do
       calls
       |> Enum.reverse()
       |> Enum.reduce({%{}, %{}}, fn call, {widths, below} ->
-        width = max(call.time_us || 0, Map.get(below, call.id, 0))
+        width = max(call.time_ns || 0, Map.get(below, call.id, 0))
         {Map.put(widths, call.id, width), Map.update(below, call.caller, width, &(&1 + width))}
       end)
 
@@ -148,14 +154,13 @@ defmodule Phantom.Dashboard.CallTree do
     {bars, _bar_of_call} =
       Enum.reduce(calls, {%{}, %{}}, fn call, {bars, bar_of_call} ->
         above = bar_of_call[call.caller]
-        key = {above && above.id, call.function}
-        bar = bars[key] || new_bar(map_size(bars), call.function, above)
+        key = {above && above.id, call.function, call.time_ns != nil}
+        bar = bars[key] || new_bar(map_size(bars), call, above)
 
         bar = %{
           bar
           | calls: bar.calls + 1,
-            time_us: bar.time_us + (call.time_us || 0),
-            unfinished: bar.unfinished + if(call.time_us, do: 0, else: 1),
+            time_ns: bar.time_ns + (call.time_ns || 0),
             width: bar.width + widths[call.id]
         }
 
@@ -165,16 +170,16 @@ defmodule Phantom.Dashboard.CallTree do
     bars |> Map.values() |> Enum.sort_by(& &1.id)
   end
 
-  defp new_bar(id, function, above) do
+  defp new_bar(id, call, above) do
     %{
       id: id,
       above: above && above.id,
       caller: above && above.function,
       depth: if(above, do: above.depth + 1, else: 0),
-      function: function,
+      function: call.function,
+      finished?: call.time_ns != nil,
       calls: 0,
-      time_us: 0,
-      unfinished: 0,
+      time_ns: 0,
       width: 0
     }
   end
@@ -198,7 +203,7 @@ defmodule Phantom.Dashboard.CallTree do
   attr :shown, :integer, required: true, doc: "the most bars to draw"
 
   def flame_graph(assigns) do
-    %{bars: bars, unfinished: unfinished} = flame(assigns.calls)
+    %{bars: bars} = flame = flame(assigns.calls)
     shown = Enum.take(bars, assigns.shown)
     levels = shown |> Enum.map(&(&1.depth + 1)) |> Enum.max(fn -> 0 end)
 
@@ -208,7 +213,10 @@ defmodule Phantom.Dashboard.CallTree do
         drawn: shown,
         height: levels * @bar_height,
         bar_height: @bar_height,
-        unfinished: unfinished
+        without_bar: [
+          {flame.unfinished, "that did not finish"},
+          {flame.too_short, "too short to draw"}
+        ]
       )
 
     ~H"""
@@ -220,7 +228,7 @@ defmodule Phantom.Dashboard.CallTree do
       <svg class="flame" height={@height} role="img" aria-label={"Flame graph of #{@module}"}>
         <svg
           :for={bar <- @drawn}
-          class={bar.unfinished == bar.calls && "untimed"}
+          class={!bar.finished? && "untimed"}
           x={"#{bar.x}%"}
           y={bar.depth * @bar_height}
           width={"#{bar.width}%"}
@@ -232,36 +240,27 @@ defmodule Phantom.Dashboard.CallTree do
         </svg>
       </svg>
     </div>
-    <p :if={@unfinished > 0} class="mute">
-      {count(@unfinished, "call", "calls")} did not finish and {if @unfinished == 1,
-        do: "has",
-        else: "have"} no bar.
+    <p :for={{calls, which} <- @without_bar} :if={calls > 0} class="mute">
+      {count(calls, "call", "calls")} {which} {if calls == 1, do: "has", else: "have"} no bar.
     </p>
     <p :if={@bars != []} class="mute">
-      Each bar is a function, below the one that called it. Its width is the time of all its
-      calls. Point at a bar for its calls and time.
+      Each bar is a function, below the one that called it. Its width is the time of its calls,
+      or of the calls below them when that is longer. Point at a bar for its calls and time.
     </p>
     <p class="mute">
-      {only(@module)} None of a dashed bar's calls finished, so it is only as wide as the calls below it.
+      {only(@module)} Calls that did not finish have a dashed bar of their own, only as wide as
+      the calls below it.
     </p>
     """
   end
 
-  defp label(%{calls: calls, unfinished: calls} = bar, module), do: short(bar.function, module)
-
-  defp label(bar, module),
-    do: "#{short(bar.function, module)} · #{format_microseconds(bar.time_us)}"
+  defp label(%{finished?: false} = bar, module), do: short(bar.function, module)
+  defp label(bar, module), do: "#{short(bar.function, module)} · #{time(bar.time_ns)}"
 
   defp about(bar, module) do
     caller = if bar.caller, do: ", called by #{short(bar.caller, module)}"
-
-    facts = [
-      count(bar.calls, "call", "calls"),
-      if(bar.calls > bar.unfinished, do: "#{format_microseconds(bar.time_us)} in all"),
-      if(bar.unfinished > 0, do: "#{format_number(bar.unfinished)} not finished")
-    ]
-
-    "#{short(bar.function, module)}#{caller}: #{facts |> Enum.filter(& &1) |> Enum.join(", ")}"
+    time = if bar.finished?, do: "#{time(bar.time_ns)} in all", else: "not finished"
+    "#{short(bar.function, module)}#{caller}: #{count(bar.calls, "call", "calls")}, #{time}"
   end
 
   ## Both
@@ -271,8 +270,14 @@ defmodule Phantom.Dashboard.CallTree do
       "Only the functions of #{module} appear. Time in other functions counts for the " <>
         "function that called them."
 
-  # The page's heading names the module.
-  defp short(function, module), do: String.replace(function, "#{module}.", "")
+  # The page's heading names the module, as it was typed: `string` is `:string` too.
+  defp short(function, module) do
+    name = module |> String.trim_leading(":") |> String.trim_leading("Elixir.")
+    String.replace(function, [~s(:"#{name}".), ":#{name}.", "#{name}."], "")
+  end
+
+  # Rounded as the table by function rounds.
+  defp time(ns), do: ns |> div(1_000) |> format_microseconds()
 
   defp percent(part, whole), do: Float.round(part / whole * 100, 3)
 end

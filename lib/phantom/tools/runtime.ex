@@ -686,8 +686,9 @@ defmodule Phantom.Tools.Runtime do
   With the option `calls: true`, the result of `"durations"` also has `:calls`,
   every call in order, which no cap but `:max_events` cuts. Each has its `:id`,
   the id of its `:caller` if that's a function of the module too, its
-  `:process`, `:function` and `:started_us`, since the trace began, and its
-  `:time_us`, which is `nil` for one in `:unfinished`.
+  `:process`, `:function` and `:started_ns`, since the trace began, and its
+  `:time_ns`, which is `nil` for one in `:unfinished`. Both are in nanoseconds,
+  so that the times of many short calls add up.
   """
   def trace(%{"mode" => mode} = args, opts \\ []) do
     opts = Keyword.merge(@defaults, opts)

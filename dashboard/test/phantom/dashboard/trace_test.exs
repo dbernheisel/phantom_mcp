@@ -167,7 +167,13 @@ defmodule Phantom.Dashboard.TraceTest do
                Enum.find(rows(view), &(hd(&1) == "wait/1"))
 
       show(view, "flame")
-      assert has_element?(view, "svg.flame .untimed title", ~r/^wait\/1: .+ not finished$/)
+
+      assert has_element?(
+               view,
+               "svg.flame .untimed title",
+               ~r/^wait\/1: \d+ calls?, not finished$/
+             )
+
       refute has_element?(view, "svg.flame .untimed text", ~r/wait\/1 ·/)
     end
 
@@ -178,7 +184,7 @@ defmodule Phantom.Dashboard.TraceTest do
       view = open_with_traffic() |> run_trace("durations", "Phantom.DashboardTest.Billing")
       show(view, "flame")
       refute has_element?(view, "svg.flame")
-      assert has_element?(view, "p", ~r/[\d,]+ calls? did not finish and (has|have) no bar\./)
+      assert has_element?(view, "p", ~r/[\d,]+ calls? that did not finish (has|have) no bar\./)
       assert has_element?(view, "p", "No call took long enough to draw.")
     end
 

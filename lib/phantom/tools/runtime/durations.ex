@@ -56,7 +56,7 @@ defmodule Phantom.Tools.Runtime.Durations do
 
     with :ok <- check_rate(session, module) do
       monitor = Process.monitor(tracer)
-      started_at = System.monotonic_time()
+      started_at = System.monotonic_time(:nanosecond)
       send(tracer, {:start, System.monotonic_time(:millisecond) + window_ms})
       :trace.function(session, {module, :_, :_}, @return_stack, [:local])
 
@@ -266,8 +266,8 @@ defmodule Phantom.Tools.Runtime.Durations do
         caller: call.caller,
         process: inspect(call.process),
         function: format(call.function),
-        started_us: percentile([started_at - trace_started_at], 100),
-        time_us: percentile(List.wrap(call.time), 100)
+        started_ns: started_at - trace_started_at,
+        time_ns: call.time
       }
     end
   end
