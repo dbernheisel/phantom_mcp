@@ -406,7 +406,7 @@ defmodule Phantom.Tools.Runtime do
     end
   end
 
-  @doc "Ports and sockets with their owner, addresses, state, type and I/O counters."
+  @doc "Ports and sockets with their owner, addresses, state, type and bytes in and out."
   def runtime_ports(args, session, opts \\ []), do: args |> ports(opts) |> reply(session)
 
   @doc group: "Reading from code"
@@ -414,16 +414,25 @@ defmodule Phantom.Tools.Runtime do
   Reads what `runtime_ports` returns: ports and sockets.
 
   Arguments: `"order_by"` (`"queue_size"`, `"input"` or `"output"`),
-  `"name"`, `"limit"` and `"nodes"`. From code only, `"order_by"` can also be
-  `"name"`, `"node"`, `"type"`, `"state"`, `"local_address"` or `"peer_address"`,
-  and `"direction"` `"desc"`, the default, or `"asc"`. Those without a value are
-  last in both.
+  `"name"`, `"limit"`, `"window_ms"` and `"nodes"`. From code only, `"order_by"`
+  can also be `"name"`, `"node"`, `"type"`, `"state"`, `"local_address"` or
+  `"peer_address"`, and `"direction"` `"desc"`, the default, or `"asc"`. Those
+  without a value are last in both.
+
+  With `"window_ms"`, each row also has `input_delta` and `output_delta`, the
+  bytes in and out during the window, and `input_per_s` and `output_per_s`, which
+  `"input"` and `"output"` then sort by. What opens or closes during the window
+  is left out.
+
+  Erlang doesn't count the bytes of a file sent with `:file.sendfile/2` from a
+  socket of the default `inet` backend, so they're in none of these.
   """
   def ports(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
+    {window, notes} = window(args, opts)
 
     with {:ok, column} <- column(args["order_by"] || "queue_size", @port_columns) do
-      order_by = field(column)
+      order_by = port_order(column, window)
       direction = direction(args["direction"])
 
       collect_opts = %{
@@ -431,15 +440,20 @@ defmodule Phantom.Tools.Runtime do
         order_by: order_by,
         direction: direction,
         limit: limit(args, opts),
+        window_ms: window,
         max_collect: opts[:max_collect]
       }
 
       args
-      |> on_nodes(opts, :ports, [collect_opts], 0)
+      |> on_nodes(opts, :ports, [collect_opts], window)
       |> sort(order_by, direction)
-      |> result(opts, [])
+      |> result(opts, notes)
     end
   end
+
+  defp port_order("input", window) when window > 0, do: :input_per_s
+  defp port_order("output", window) when window > 0, do: :output_per_s
+  defp port_order(column, _window), do: field(column)
 
   @doc "One port or socket, by its ID or registered name."
   def runtime_port(args, session, opts \\ []), do: args |> port(opts) |> reply(session)
@@ -1044,13 +1058,20 @@ defmodule Phantom.Tools.Runtime do
             description: """
             Ports, and sockets of both the inet and socket backends, with their \
             owner process, local and peer address, state, type, module, queue size \
-            (ports only) and I/O byte counters.\
+            (ports only) and total bytes in and out. With window_ms, also the bytes \
+            in and out during that window (*_delta) and per second (*_per_s), which \
+            finds the connections with the most traffic now. Files sent with \
+            sendfile, such as static files over HTTP, aren't counted for the inet \
+            backend (name tcp_inet).\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
             field :order_by, :string,
               enum: ~w[queue_size input output],
-              description: "What to rank by. Default queue_size."
+              description: """
+              What to rank by. Default queue_size. With window_ms, input and output \
+              rank by bytes per second.\
+              """
 
             field :name, :string,
               description: """
@@ -1059,6 +1080,7 @@ defmodule Phantom.Tools.Runtime do
               """
 
             unquote(limit)
+            unquote(window)
             unquote(nodes)
           end
         end,

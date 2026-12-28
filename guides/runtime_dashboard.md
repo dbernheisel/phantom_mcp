@@ -97,7 +97,7 @@ shows.
 | Processes | The processes with the most messages waiting, memory, heap or reductions, and any one in detail, on every node side by side |
 | Supervisors | One application's supervision tree on each node, with how many of its children run and restart. Each leads to its process |
 | ETS | The ETS tables that take the most memory, with their owners, and any one in detail, never what's in them. See [One ETS table](#one-ets-table) |
-| Ports | Ports and sockets, with their addresses and how many bytes wait to be sent, and any one in detail. See [One port](#one-port) |
+| Ports | Ports and sockets, with their addresses and how many bytes wait to be sent, on request the bytes in and out per second, and any one in detail. See [Traffic](#traffic) and [One port](#one-port) |
 | Errors | The errors logged, grouped by who failed, where and why |
 | Call latency | How long one GenServer's messages wait and take to handle, how busy it is, and who's blocked on it, when you ask |
 | Metrics | Your application's own `Telemetry.Metrics`, over the last 10 minutes |
@@ -566,6 +566,18 @@ protection, size and memory, and the processes around it, which lead to their pa
 | Linked to its owner | The processes whose crash can take the owner, and the table, with them |
 
 A named table has a column for each node, as a process with a registered name has.
+
+## Traffic
+
+Pick **Measure traffic** on **Ports** to see how many bytes each port and socket gets and
+sends per second, in **In/s** and **Out/s**, with the most in first. It measures for 1 second,
+or less with `:max_window_ms` in `:runtime_opts`, and again each time you sort, pick a node or
+pick **Refresh**, until you pick **Stop measuring**. A port that opens or closes in that
+second isn't in the list. With a `:max_window_ms` of 0, the page has no such button.
+
+A connection that sends static files or downloads over HTTP without TLS can look almost idle:
+Erlang doesn't count the bytes of a file sent with `:file.sendfile/2` from a socket of its
+default backend.
 
 ## One port
 

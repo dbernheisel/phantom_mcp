@@ -27,7 +27,7 @@ For people rather than agents, see the [Runtime Dashboard](runtime_dashboard.md)
 | `runtime_processes` | processes ranked by memory, heap size, reductions or message queue, filtered, such as by LiveView, or grouped |
 | `runtime_process` | one process: label, initial call, stacktrace, links, monitors, ancestors, stack size, garbage collection |
 | `runtime_ets` | ETS tables with their size and memory |
-| `runtime_ports` | ports and sockets with their addresses, state, type and I/O counters |
+| `runtime_ports` | ports and sockets with their addresses, state, type and total bytes in and out, or their bytes per second over a window |
 | `runtime_port` | one port or socket: its traffic, options, memory, links and monitors, and for a TLS connection its protocol, cipher and the peer certificate's subject |
 | `runtime_supervisors` | the applications' supervision trees, with the processes linked to their workers |
 | `runtime_db_pool` | database connection pools: who holds each connection and where, and who waits and how long |
@@ -323,6 +323,18 @@ socket of the `socket` backend has its module as its `name`, and no `port` or
 path has a space in it is cut there too, unless the port runs it by its full
 path with `:spawn_executable`. `:max_collect` and the row and byte caps count
 ports and sockets together.
+
+`input` and `output` are the bytes in and out since the port opened. With
+`window_ms`, `runtime_ports` reads them twice, that window apart, and each row also has
+`input_delta` and `output_delta`, the bytes in and out during the window, and
+`input_per_s` and `output_per_s`. To find the connections with the most traffic now,
+pass `order_by` too: `input` and `output` then rank by the bytes per second. A port that
+opens or closes during the window is left out.
+
+Erlang doesn't count the bytes of a file sent with `:file.sendfile/2` from a socket of the
+default `inet` backend, so neither `runtime_ports` nor `runtime_port` has them. That's how
+Bandit sends a static file or a download over HTTP without TLS, so such a connection looks
+almost idle. Those of the `socket` backend are counted.
 
 `runtime_port` reads one of them in detail. Pass a row's `port`, `socket` or
 `registered_name` as `port`, and its `node` in `nodes`, since an ID means
