@@ -101,7 +101,7 @@ shows.
 | Errors | The errors logged, grouped by who failed, where and why |
 | Call latency | How long one GenServer's messages wait and take to handle, how busy it is, and who's blocked on it, when you ask |
 | Metrics | Your application's own `Telemetry.Metrics`, over the last 10 minutes |
-| Trace | The calls to a module's functions, who sends messages to a process, or what a process starts, links to and how it exits, when you ask |
+| Trace | The calls to a module's functions, how long each takes, who sends messages to a process, or what a process starts, links to and how it exits, when you ask |
 | Phoenix | Channels and LiveViews with how many processes run each, and the endpoints. A LiveView links to its processes |
 | DB pool | Each database connection pool as a box, with its connections checked out, idle or not connected, and the callers that wait for one outside it |
 | DB stats | One of the statistics the database of an Ecto repo keeps at a time, such as cache hits, index use, table sizes or locks |
@@ -165,7 +165,7 @@ table of a page has its own sort:
 | Errors | The latest first | Every column |
 | Call latency | The calls that took the most time in all first, then the other messages, and the callers blocked for the longest in all first | Every column |
 | Metrics | In the order your application lists them | Every column |
-| Trace | The functions that took the most time first, the senders of the most messages first, or what a process did in its order | Every column |
+| Trace | The functions that took the most time first, or those with the slowest p95, the senders of the most messages first, or what a process did in its order | Every column |
 | Phoenix | The most processes first | Every column of channels and LiveViews |
 | DB stats | In the order the database returned them | Every column |
 | Oban | The most available jobs first | Every column |
@@ -698,8 +698,17 @@ one at a time, whoever starts it, an agent's `runtime_trace` included.
 - **Call latency** takes a GenServer, by its registered name or pid. It times
   each kind of message: how long it waited in the mailbox and how long the
   callback took.
-- **Trace** takes a module, to count and time the calls to each of its
-  functions, or a process.
+- **Trace** takes a module, to count the calls to each of its functions and
+  their total time, or a process.
+
+Pick **How long a module's calls take** on Trace for the p50, p95 and max of
+each function. Every call costs the node a message, so the trace first counts
+the calls for 0.1 seconds, and doesn't start above 100,000 a second. Name a
+process then, to time the calls of that one alone. **Not finished** counts the
+calls that hadn't returned when the trace ended, and those whose end the trace
+can't tell. See
+[`runtime_trace`](runtime_tools.md) for what the times mean and how the node is
+protected.
 
 With all nodes picked, each traces on its own. A pid means something on its own
 node only, so pick that node, or use a name.

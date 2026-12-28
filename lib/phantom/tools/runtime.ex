@@ -669,17 +669,18 @@ defmodule Phantom.Tools.Runtime do
 
   defp repos(opts), do: opts[:repo] && List.wrap(opts[:repo])
 
-  @doc "A short trace on this node: who sends to a process, calls per function, or a process's exits."
+  @doc "A short trace on this node: who sends to a process, calls per function or how long they take, or a process's exits."
   def runtime_trace(args, session, opts \\ []), do: args |> trace(opts) |> reply(session)
 
   @doc group: "Reading from code"
   @doc """
   Runs the trace that `runtime_trace` runs, on this node.
 
-  Arguments: `"mode"` (`"messages_to"`, `"calls"` or `"exits"`), `"process"`,
-  `"module"` and `"window_ms"`, 1,000 by default. It returns an error when a
-  trace is already running on the node. Start one only when someone asks for
-  it, never on a refresh.
+  Arguments: `"mode"` (`"messages_to"`, `"calls"`, `"durations"` or `"exits"`),
+  `"process"`, `"module"` and `"window_ms"`, 1,000 by default. It returns an
+  error when a trace is already running on the node, or when a module gets too
+  many calls for `"durations"`. Start one only when someone asks for it, never
+  on a refresh.
   """
   def trace(%{"mode" => mode} = args, opts \\ []) do
     opts = Keyword.merge(@defaults, opts)
@@ -1252,20 +1253,26 @@ defmodule Phantom.Tools.Runtime do
             description: """
             A short trace on this node, one at a time. Mode messages_to counts who \
             sends messages to a process and what kind (never their contents). Mode \
-            calls counts calls and time per function of a module. Mode exits reports \
-            what a process starts, links to and how it exits.\
+            calls counts calls and time per function of a module. Mode durations \
+            times each call to a module's functions (calls, p50, p95, max), and refuses \
+            a module that is too busy to time. Mode exits reports what a process \
+            starts, links to and how it exits.\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
             field :mode, :string,
               required: true,
-              enum: ~w[messages_to calls exits],
+              enum: ~w[messages_to calls durations exits],
               description: "What to trace."
 
             field :process, :string,
-              description: "For messages_to and exits: a pid or registered name."
+              description: """
+              A pid or registered name. For messages_to and exits, and for durations to \
+              time the calls of one process alone.\
+              """
 
-            field :module, :string, description: "For calls: the module, such as MyApp.Repo."
+            field :module, :string,
+              description: "For calls and durations: the module, such as MyApp.Repo."
 
             field :window_ms, :integer,
               minimum: 1,
@@ -1778,7 +1785,16 @@ defmodule Phantom.Tools.Runtime do
     end
   end
 
-  defp trace_target("calls", _args), do: {:error, "Mode calls needs a module."}
+  # A process as well to time that one alone.
+  defp trace_target("durations", %{"module" => _} = args) do
+    with {:ok, module} <- trace_target("calls", args),
+         {:ok, process} <- traced_process(args) do
+      {:ok, %{module: module, process: process}}
+    end
+  end
+
+  defp trace_target(mode, _args) when mode in ["calls", "durations"],
+    do: {:error, "Mode #{mode} needs a module."}
 
   defp trace_target(_mode, %{"process" => ref}) do
     with {:ok, pid} <- resolve_process(ref, nil) do
@@ -1791,6 +1807,9 @@ defmodule Phantom.Tools.Runtime do
   end
 
   defp trace_target(mode, _args), do: {:error, "Mode #{mode} needs a process."}
+
+  defp traced_process(%{"process" => _} = args), do: trace_target("process", args)
+  defp traced_process(_args), do: {:ok, :all}
 
   defp gen_server_module(pid, ref) do
     with {_, {module, :init, 1}} <- Process.info(pid, {:dictionary, :"$initial_call"}),

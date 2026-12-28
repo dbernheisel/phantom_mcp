@@ -32,7 +32,7 @@ For people rather than agents, see the [Runtime Dashboard](runtime_dashboard.md)
 | `runtime_supervisors` | the applications' supervision trees, with the processes linked to their workers |
 | `runtime_db_pool` | database connection pools: who holds each connection and where, and who waits and how long |
 | `runtime_db_stats` | one of your database's statistics, such as index use, table sizes, cache hits, bloat or locks |
-| `runtime_trace` | who sends to a process, calls per function, or a process's exits, for a short window |
+| `runtime_trace` | who sends to a process, calls per function, how long a module's functions take, or a process's exits, for a short window |
 | `runtime_call_latency` | one GenServer over a short window: each message's mailbox wait and handling time, its callers, how busy it was |
 | `runtime_errors` | errors logged, grouped by who failed and why, with the latest crash's stacktrace |
 | `runtime_phoenix` | a Phoenix application's endpoints, unreachable routes, LiveViews by view, channels by module, or PubSub subscribers by topic |
@@ -659,6 +659,42 @@ query. Nodes that share a database return each job once.
 window, one trace at a time per node. Tracing every send or call costs the
 node something while it runs. Mount it in production when you'd otherwise
 reach for a remote console to trace.
+
+Its `durations` mode times each call to a module's functions, and returns the
+calls, p50, p95 and max of each function, slowest p95 first. Name a `process`
+too to time the calls of that one alone. Its trace messages have each call's
+function, arity and return stack, and where it returned to, never an argument
+or a result. Every call sends the tracer a message, and most send a second one
+when they return, so the node is protected from a module that's too busy:
+
+- It first counts the module's calls for 100 ms, without messages. Above
+  100,000 calls a second, it doesn't start, and the reply says to pick one
+  process or another module.
+- In case the calls come after that check, a process of its own reads the
+  messages, and exits when more than 5,000 wait, as `redbug` does. In tests with
+  16 busy processes, up to 80,000 waited, in 22 MB, before it had exited.
+- It stops after `:max_events` messages, which is about 5,000 calls by
+  default, and returns what it timed until then.
+
+What the times mean:
+
+- A call's time includes the calls it makes and what it waits for. A function
+  that ends in a call to another includes that one too.
+- `unfinished` counts the calls that hadn't returned when the trace ended, or
+  whose process exited. They're in `calls`, but have no time.
+- Nor has a call whose end the trace can't tell. It knows each call's nearest
+  four callers, so it can't tell the end of one that raised and was rescued
+  further up, or of some calls around a function that calls itself.
+- When a function that rescues is used inside itself, such as a wrapper around
+  a wrapper, and the inner one rescues a call four or more callers down, a call
+  between the two can have a time that's too short.
+- A call that was already running when the trace began isn't seen.
+- A function that calls itself counts each of those calls. When it does so in
+  a loop such as `Enum.map/2`, or more than once on one line before it returns,
+  some of its times can be wrong, since the trace can't tell which of the calls
+  returned.
+- Tracing adds 1 to 2 µs to each call, which its own time and its callers'
+  times include. So don't rely on times of a few microseconds.
 
 `runtime_call_latency` traces one GenServer for up to its window, and shares
 `runtime_trace`'s one trace at a time. It's safe to mount in production: it

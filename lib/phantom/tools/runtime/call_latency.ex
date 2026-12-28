@@ -341,8 +341,9 @@ defmodule Phantom.Tools.Runtime.CallLatency do
 
   defp caller_name(row), do: row
 
+  @doc false
   # Nearest rank, in microseconds.
-  defp percentile(sorted, p) do
+  def percentile(sorted, p) do
     index = max(ceil(length(sorted) * p / 100) - 1, 0)
     sorted |> Enum.at(index) |> div(1_000)
   end

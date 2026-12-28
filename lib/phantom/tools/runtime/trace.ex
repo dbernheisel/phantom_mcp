@@ -1,13 +1,14 @@
 defmodule Phantom.Tools.Runtime.Trace do
   @moduledoc false
 
-  # One bounded trace on this node, in the calling process, on an OTP trace
-  # session of its own. The session is destroyed when the trace ends; if the
+  # One bounded trace on this node, called for by the calling process, on an OTP
+  # trace session of its own. The session is destroyed when the trace ends; if the
   # caller is killed first, its session handle is garbage collected, which
   # destroys the session too. Only metadata leaves the trace: senders,
   # message kinds, function names, exit reason classes. Never message contents.
 
   alias Phantom.Tools.Runtime.CallLatency
+  alias Phantom.Tools.Runtime.Durations
 
   @session_name :phantom_runtime_trace
 
@@ -17,11 +18,13 @@ defmodule Phantom.Tools.Runtime.Trace do
           {:ok, result()} | {:error, String.t()}
   def run(mode, target, window_ms, max_events) do
     if lock() do
-      session = :trace.session_create(@session_name, self(), [])
+      {tracer, target} = tracer(mode, target, max_events)
+      session = :trace.session_create(@session_name, tracer, [])
 
       try do
         trace(mode, session, target, window_ms, max_events)
       after
+        stop(tracer)
         :trace.session_destroy(session)
         flush()
         Process.unregister(__MODULE__)
@@ -36,6 +39,17 @@ defmodule Phantom.Tools.Runtime.Trace do
   rescue
     ArgumentError -> false
   end
+
+  # The caller, but for durations, whose messages could be too many for it.
+  defp tracer("durations", target, max_events) do
+    tracer = Durations.start_tracer(max_events)
+    {tracer, Map.put(target, :tracer, tracer)}
+  end
+
+  defp tracer(_mode, target, _max_events), do: {self(), target}
+
+  defp stop(tracer) when tracer == self(), do: :ok
+  defp stop(tracer), do: Process.exit(tracer, :kill)
 
   defp trace("messages_to", session, target, window_ms, max_events) do
     # The pattern first: until it's set, every send is traced.
@@ -63,21 +77,8 @@ defmodule Phantom.Tools.Runtime.Trace do
     Process.sleep(window_ms)
 
     rows =
-      for {function, arity} <- module.module_info(:functions),
-          {:call_time, [_ | _] = per_process} <-
-            [:trace.info(session, {module, function, arity}, :call_time)] do
-        {calls, time_us} =
-          Enum.reduce(per_process, {0, 0}, fn {_pid, count, s, us}, {calls, time} ->
-            {calls + count, time + s * 1_000_000 + us}
-          end)
-
-        %{
-          node: node(),
-          function: Exception.format_mfa(module, function, arity),
-          calls: calls,
-          time_us: time_us
-        }
-      end
+      for {function, calls, time_us} <- call_times(session, module),
+          do: %{node: node(), function: function, calls: calls, time_us: time_us}
 
     {:ok, %{rows: Enum.sort_by(rows, & &1.time_us, :desc), capped: false}}
   end
@@ -85,10 +86,28 @@ defmodule Phantom.Tools.Runtime.Trace do
   defp trace("call_latency", session, target, window_ms, max_events),
     do: CallLatency.trace(session, target, window_ms, max_events)
 
+  defp trace("durations", session, target, window_ms, _max_events),
+    do: Durations.trace(session, target, window_ms)
+
   defp trace("exits", session, target, window_ms, max_events) do
     :trace.process(session, target, true, [:procs])
     {events, capped} = collect(deadline(window_ms), max_events, &exit_of?(&1, target))
     {:ok, %{rows: Enum.map(events, &event_row/1), capped: capped}}
+  end
+
+  @doc false
+  # The calls and time of each function called since its `call_time` trace began.
+  def call_times(session, module) do
+    for {function, arity} <- module.module_info(:functions),
+        {:call_time, [_ | _] = per_process} <-
+          [:trace.info(session, {module, function, arity}, :call_time)] do
+      {calls, time_us} =
+        Enum.reduce(per_process, {0, 0}, fn {_pid, count, s, us}, {calls, time} ->
+          {calls + count, time + s * 1_000_000 + us}
+        end)
+
+      {Exception.format_mfa(module, function, arity), calls, time_us}
+    end
   end
 
   defp deadline(window_ms), do: System.monotonic_time(:millisecond) + window_ms
