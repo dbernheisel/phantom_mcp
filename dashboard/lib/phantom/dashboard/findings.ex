@@ -32,7 +32,7 @@ defmodule Phantom.Dashboard.Findings do
     {:atom, "Atoms", "atom", "overview", "Open Overview"},
     {:process, "Processes", "process", "processes", "Open Processes"},
     {:port, "Ports", "port", "ports", "Open Ports"},
-    {:ets, "ETS tables", "ETS", "ets", "Open ETS"}
+    {:ets, "ETS tables", "ETS", "ets", "Open Tables"}
   ]
   @limit_counts %{
     atom: {:atom_count, :atom_limit},

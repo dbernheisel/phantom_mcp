@@ -63,7 +63,7 @@ defmodule Phantom.Dashboard.ETSTableTest do
 
     click(view, "header button", "All tables")
     assert_patch(view, "/runtime/ets?#{URI.encode_query(node: node())}")
-    assert has_element?(view, "h1", "ETS")
+    assert has_element?(view, "h1", "Tables")
   end
 
   test "lists the processes around it, which link to their pages", %{test: test} do

@@ -1,6 +1,6 @@
 defmodule Phantom.Dashboard.ETSReader do
   @moduledoc false
-  # Reads one table for the ETS page, with the processes around it.
+  # Reads one ETS table for the Tables page, with the processes around it.
 
   alias Phantom.Dashboard.Page
   alias Phantom.Dashboard.ProcessReader
@@ -49,4 +49,15 @@ defmodule Phantom.Dashboard.ETSReader do
   """
   def ref(%{named_table: true, name: name}), do: name
   def ref(%{id: id}), do: id
+
+  @doc """
+  Where Mnesia keeps a table, in words.
+
+      iex> Phantom.Dashboard.ETSReader.storage("disc_copies")
+      "memory and disk"
+  """
+  def storage("ram_copies"), do: "memory"
+  def storage("disc_copies"), do: "memory and disk"
+  def storage("disc_only_copies"), do: "disk only"
+  def storage(another_backend), do: another_backend
 end

@@ -7,7 +7,7 @@ call them.
 
 - `Phantom.Tools.Runtime` reads the running system: versions and loaded
   applications, memory, the machine's CPU, memory, swap and disks, processes,
-  ETS tables, ports, supervision trees, database connection pools and
+  ETS, DETS and Mnesia tables, ports, supervision trees, database connection pools and
   statistics, short traces, recent errors, timings from telemetry, your own
   metrics, a Phoenix application's endpoints, routes, LiveViews, channels and
   PubSub topics, and Oban's queues and jobs, and evaluates code.
@@ -26,7 +26,7 @@ For people rather than agents, see the [Runtime Dashboard](runtime_dashboard.md)
 | `runtime_os` | the machine's CPU load and use, memory, swap and disks, from Erlang's `os_mon` |
 | `runtime_processes` | processes ranked by memory, heap size, reductions or message queue, filtered, such as by LiveView, or grouped |
 | `runtime_process` | one process: label, initial call, stacktrace, links, monitors, ancestors, stack size, garbage collection |
-| `runtime_ets` | ETS tables with their size and memory |
+| `runtime_ets` | ETS tables with their size and memory, or the DETS or Mnesia tables |
 | `runtime_ports` | ports and sockets with their addresses, state, type and total bytes in and out, or their bytes per second over a window |
 | `runtime_port` | one port or socket: its traffic, options, memory, links and monitors, and for a TLS connection its protocol, cipher and the peer certificate's subject |
 | `runtime_supervisors` | the applications' supervision trees, with the processes linked to their workers |
@@ -163,7 +163,7 @@ end
 ```
 
 The read-only tools collect metadata only. They never read process state,
-process dictionaries, ETS contents or message contents, except that
+process dictionaries, what's in a table or message contents, except that
 `runtime_phoenix` sizes a few LiveViews' assigns and `runtime_db_pool` reads
 a few keys, both below. Two query your database: `runtime_oban` for job
 metadata, and `runtime_db_stats` for its statistics. `runtime_metrics` returns the tags your own metrics take from
@@ -306,6 +306,22 @@ It keeps the latest 500 errors (`:max_errors`) in a fixed number of slots,
 through a `:logger` handler that runs only for errors, in the process that
 logged them. Without it, `runtime_errors` listens for `window_ms` (one second
 by default), one call at a time per node, and removes its handler afterwards.
+
+`runtime_ets` lists the ETS tables, or with `kind` the `dets` or `mnesia` tables, never
+what's in them:
+
+- A DETS table has its `type`, `size` in objects and `file_size` in bytes, and ranks by
+  its file's size. Only those open on the node are listed.
+- A Mnesia table is listed on each node that has a copy of it, with its `storage` there,
+  `size` in objects, `memory` in bytes and the nodes in `copies`. The `memory` of one
+  that's only on disk, with the storage `disc_only_copies`, is the size of its file.
+
+Mnesia keeps its tables in ETS and DETS, so those are listed there too, with their
+`mnesia_storage`. Where Mnesia isn't in the release or doesn't run, a note says so. The
+tool never starts it.
+
+Each DETS and Mnesia table has a tenth of `:timeout` to answer. One that doesn't
+has a row with the reason in `error`, and the other rows still come back. `window_ms` measures ETS tables only.
 
 `runtime_ports` lists the node's ports and its open sockets: those of the
 default `inet` backend, which are ports, and those of the newer `socket`

@@ -4,7 +4,7 @@ defmodule Phantom.Tools.Runtime.Collect do
   # Runs on each observed node, called over `:erpc` in a process of its own.
   # Reads metadata only: never process state, process dictionaries (beyond
   # proc_lib's `$initial_call`, `$ancestors` and `$process_label`, and
-  # DBConnection's `:connection_module`) or ETS contents (beyond the waiters in a
+  # DBConnection's `:connection_module`) or what's in a table (beyond the waiters in a
   # DBConnection pool's queue).
   #
   # Each collector returns `%{rows: rows, total: total, notes: notes}`, with
@@ -12,6 +12,10 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   alias Phantom.Tools.Runtime.ErrorBuffer
   alias Phantom.Tools.Runtime.PhoenixCollect
+  alias Phantom.Tools.Runtime.TableCollect
+
+  # How Mnesia stores those of its tables that are ETS tables.
+  @in_ets [:ram_copies, :disc_copies]
 
   # The drivers of the default backend's sockets.
   @inet_drivers ~w[tcp_inet udp_inet sctp_inet]
@@ -172,7 +176,8 @@ defmodule Phantom.Tools.Runtime.Collect do
   def ets(opts) do
     low_priority()
     {tables, notes} = cap(:ets.all(), opts.max_collect, "tables")
-    rows = sample(tables, &table_row/1, opts.window_ms, ~w[size memory]a)
+    mnesia = TableCollect.mnesia_storage(@in_ets)
+    rows = sample(tables, &table_row(&1, mnesia), opts.window_ms, ~w[size memory]a)
 
     rows
     |> Enum.filter(&contains?(&1.name, opts.name))
@@ -183,11 +188,12 @@ defmodule Phantom.Tools.Runtime.Collect do
   # A named table is listed by its name, and another by its ID.
   def ets_table(ref) do
     low_priority()
+    mnesia = TableCollect.mnesia_storage(@in_ets)
 
     rows =
       for table <- :ets.all(),
           inspect(table) == ref,
-          row = table_row(table),
+          row = table_row(table, mnesia),
           do: Map.put(row, :fixed_by, fixed_by(table))
 
     %{rows: rows, total: length(rows), notes: []}
@@ -496,7 +502,7 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   ## ETS
 
-  defp table_row(table) do
+  defp table_row(table, mnesia) do
     case :ets.info(table) do
       :undefined ->
         nil
@@ -511,6 +517,7 @@ defmodule Phantom.Tools.Runtime.Collect do
           type: info[:type],
           protection: info[:protection],
           named_table: info[:named_table],
+          mnesia_storage: mnesia[table],
           size: info[:size],
           memory: info[:memory] * :erlang.system_info(:wordsize)
         }
@@ -1235,10 +1242,12 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   ## Shared
 
+  @doc false
   # Lowers the priority of the collecting process so it yields to the app.
-  defp low_priority, do: Process.flag(:priority, :low)
+  def low_priority, do: Process.flag(:priority, :low)
 
-  defp cap(items, max, what) do
+  @doc false
+  def cap(items, max, what) do
     case Enum.split(items, max) do
       {kept, []} -> {kept, []}
       {kept, _} -> {kept, ["Looked at the first #{max} #{what} only."]}
@@ -1276,7 +1285,8 @@ defmodule Phantom.Tools.Runtime.Collect do
     end
   end
 
-  defp finish(rows, opts, notes) do
+  @doc false
+  def finish(rows, opts, notes) do
     sorted = sort_rows(rows, opts.order_by, opts[:direction] || :desc)
     %{rows: Enum.take(sorted, opts.limit), total: length(rows), notes: notes}
   end
@@ -1340,9 +1350,10 @@ defmodule Phantom.Tools.Runtime.Collect do
   def delta_key(:size), do: :size_delta
   def delta_key(unmeasured), do: unmeasured
 
-  defp contains?(_value, nil), do: true
-  defp contains?(nil, _filter), do: false
-  defp contains?(value, filter), do: String.contains?(value, filter)
+  @doc false
+  def contains?(_value, nil), do: true
+  def contains?(nil, _filter), do: false
+  def contains?(value, filter), do: String.contains?(value, filter)
 
   def format_mfa({module, function, arity}) when is_integer(arity),
     do: Exception.format_mfa(module, function, arity)

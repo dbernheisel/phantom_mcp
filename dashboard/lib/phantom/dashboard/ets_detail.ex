@@ -1,17 +1,24 @@
 defmodule Phantom.Dashboard.ETSDetail do
   @moduledoc false
-  # One table on the ETS page, as `ETSReader.on_each_node/2` has it, with a column for
+  # One ETS table on the Tables page, as `ETSReader.on_each_node/2` has it, with a column for
   # each node.
   use Phoenix.Component
 
   import Phantom.Dashboard.Components
+
+  alias Phantom.Dashboard.ETSReader
 
   attr :table, :string, required: true, doc: "what it was opened by"
   attr :result, :map, required: true
   attr :base_path, :string, required: true, doc: "where the dashboard is, or nil outside it"
 
   def ets_detail(assigns) do
-    assigns = assign(assigns, columns: columns(assigns.result), facts: facts(), around: around())
+    assigns =
+      assign(assigns,
+        columns: columns(assigns.result),
+        facts: facts(assigns.result),
+        around: around()
+      )
 
     ~H"""
     <div class="scroll">
@@ -77,7 +84,9 @@ defmodule Phantom.Dashboard.ETSDetail do
 
   defp state(_row, _node, _result), do: "Here"
 
-  defp facts do
+  defp facts(result) do
+    kept_by_mnesia = [{"Mnesia table", &ETSReader.storage(&1[:mnesia_storage])}]
+
     [
       {"Name", &code(&1.name)},
       {"ID", &code(&1.id)},
@@ -85,6 +94,7 @@ defmodule Phantom.Dashboard.ETSDetail do
       {"Protection", & &1.protection},
       {"Size", &format_number(&1.size)},
       {"Memory", &format_bytes(&1.memory)}
+      | if(Enum.any?(result.rows, & &1[:mnesia_storage]), do: kept_by_mnesia, else: [])
     ]
   end
 
