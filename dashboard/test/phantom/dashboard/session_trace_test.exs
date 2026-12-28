@@ -103,6 +103,10 @@ defmodule Phantom.Dashboard.SessionTraceTest do
 
   # Each element's text apart, as LazyHTML.text/1 runs a row's cells together.
   defp words({_tag, _attributes, children}), do: words(children)
+
+  defp words([number, {"span", [{"class", "unit"}], unit} | nodes]) when is_binary(number),
+    do: String.split(number <> Enum.join(unit)) ++ words(nodes)
+
   defp words(nodes) when is_list(nodes), do: Enum.flat_map(nodes, &words/1)
   defp words({:comment, _comment}), do: []
   defp words(text), do: String.split(text)
@@ -607,7 +611,7 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       assert facts(open_id(id)) == [
                "Client acme-support 2.3.0",
                "Protocol 2025-11-25",
-               "Age 41 min",
+               "Age 41m",
                "Calls 1"
              ]
     end

@@ -105,6 +105,10 @@ defmodule Phantom.Dashboard.A2ATest do
 
   # Each element's text apart, as LazyHTML.text/1 runs a row's cells together.
   defp words({_tag, _attributes, children}), do: words(children)
+
+  defp words([number, {"span", [{"class", "unit"}], unit} | nodes]) when is_binary(number),
+    do: String.split(number <> Enum.join(unit)) ++ words(nodes)
+
   defp words(nodes) when is_list(nodes), do: Enum.flat_map(nodes, &words/1)
   defp words({:comment, _comment}), do: []
   defp words(text), do: String.split(text)
@@ -135,8 +139,8 @@ defmodule Phantom.Dashboard.A2ATest do
       assert requests(view) == [
                "orders SendMessage 20 0% 1.0 s 1.9 s –",
                "orders GetTask 2 0% 5 ms – –",
-               "orders CancelTask 1 0% 18 s – –",
-               "orders SendStreamingMessage 1 0% 1 min 12 s – –",
+               "orders CancelTask 1 0% 18.0 s – –",
+               "orders SendStreamingMessage 1 0% 1m 12s – –",
                "billing SendMessage 3 0% 620 ms – –"
              ]
     end
@@ -201,7 +205,7 @@ defmodule Phantom.Dashboard.A2ATest do
       assert has_element?(view, "#a2a header", "9 updates pushed")
 
       assert webhooks(view) == [
-               "ops.partner.example 5 3 2 2 0 6 37 min ago",
+               "ops.partner.example 5 3 2 2 0 6 37m ago",
                "hooks.acme.example 4 4 0 0 0 1 20 s ago"
              ]
 
@@ -223,7 +227,7 @@ defmodule Phantom.Dashboard.A2ATest do
       end
 
       view = open()
-      assert webhooks(view) == ["ops.partner.example 3 1 2 0 2 0 1 min ago"]
+      assert webhooks(view) == ["ops.partner.example 3 1 2 0 2 0 1m ago"]
       assert texts(view, "#a2a-webhooks td.hot") == ["2", "2"]
       assert has_element?(view, "#a2a header", "1 update pushed")
       refute has_element?(view, "#a2a-failures")

@@ -91,6 +91,10 @@ defmodule Phantom.Dashboard.TasksTest do
 
   # Each element's text apart, as LazyHTML.text/1 runs a row's cells together.
   defp words({_tag, _attributes, children}), do: words(children)
+
+  defp words([number, {"span", [{"class", "unit"}], unit} | nodes]) when is_binary(number),
+    do: String.split(number <> Enum.join(unit)) ++ words(nodes)
+
   defp words(nodes) when is_list(nodes), do: Enum.flat_map(nodes, &words/1)
   defp words({:comment, _comment}), do: []
   defp words(text), do: String.split(text)
@@ -121,12 +125,12 @@ defmodule Phantom.Dashboard.TasksTest do
       assert has_element?(view, "#tasks header", "6 tasks")
 
       assert Enum.map(tasks(view), &String.replace(&1, ~r/\d+ s ago$/, "s ago")) == [
-               "stuck---… export_report Stuck 31 min ago 31 min ago s ago",
-               "needs-in… export_report Needs input 31 min ago 4 min ago s ago",
-               "working-… export_report Working 31 min ago 4 min ago s ago",
-               "failed--… export_report Failed 31 min ago 4 min ago s ago",
-               "complete… export_report Completed 31 min ago 4 min ago s ago",
-               "cancelle… export_report Cancelled 31 min ago 4 min ago s ago"
+               "stuck---… export_report Stuck 31m ago 31m ago s ago",
+               "needs-in… export_report Needs input 31m ago 4m ago s ago",
+               "working-… export_report Working 31m ago 4m ago s ago",
+               "failed--… export_report Failed 31m ago 4m ago s ago",
+               "complete… export_report Completed 31m ago 4m ago s ago",
+               "cancelle… export_report Cancelled 31m ago 4m ago s ago"
              ]
 
       assert states(view) == [
@@ -176,7 +180,7 @@ defmodule Phantom.Dashboard.TasksTest do
 
     test "say what this history doesn't have of one that it saw only later" do
       send_task("pushed-only", :completed, 90)
-      assert tasks(open()) == ["pushed-o… – Completed – 1 min ago –"]
+      assert tasks(open()) == ["pushed-o… – Completed – 1m ago –"]
     end
 
     test "never show a whole ID, which gives access to the task" do
@@ -234,10 +238,10 @@ defmodule Phantom.Dashboard.TasksTest do
       assert [form, stateless, url] = waiting(view)
 
       assert form =~
-               ~r/^Why is this order being refunded\? Form: reason, approval_code refund_order Request 12 cursor-vscode 1\.0\.0 2025-06-18 …c3d2907a 1 min \d s since \d\d:\d\d:\d\d UTC 3 min 5\d s at \d\d:\d\d:\d\d UTC$/
+               ~r/^Why is this order being refunded\? Form: reason, approval_code refund_order Request 12 cursor-vscode 1\.0\.0 2025-06-18 …c3d2907a 1m \ds since \d\d:\d\d:\d\d UTC 3m 5\ds at \d\d:\d\d:\d\d UTC$/
 
       assert stateless =~
-               ~r/^Several customers match\. Which one\? Form: customer search_orders Request r-1 acme-support 2\.4\.1 2026-07-28 Keeps none 4\d s since \d\d:\d\d:\d\d UTC 4 min 1\d s at \d\d:\d\d:\d\d UTC$/
+               ~r/^Several customers match\. Which one\? Form: customer search_orders Request r-1 acme-support 2\.4\.1 2026-07-28 Keeps none 4\d s since \d\d:\d\d:\d\d UTC 4m 1\ds at \d\d:\d\d:\d\d UTC$/
 
       assert url =~
                ~r/^Approve this refund with Acme Pay Opens a page on pay\.acme\.example refund_order Request 12 Gave no name 2025-11-25 … \d s since \d\d:\d\d:\d\d UTC Never$/
@@ -273,11 +277,11 @@ defmodule Phantom.Dashboard.TasksTest do
 
       assert Enum.sort(outcomes) == [
                "Answered at 17 s",
-               "Cancelled at 1 min 4 s",
+               "Cancelled at 1m 4s",
                "Client error at 1 s",
                "Declined at 12 s",
                "Lapsed at –",
-               "Timed out at 5 min"
+               "Timed out at 5m"
              ]
 
       assert texts(view, "#tasks-ended td.warn") |> Enum.map(&hd(String.split(&1))) == [
@@ -359,7 +363,7 @@ defmodule Phantom.Dashboard.TasksTest do
     for ago <- [11, 1], do: poll_task("late-state", :working, minutes(ago))
     poll_task("late-state", :input_required, minutes(13))
 
-    assert tasks(open()) == ["late-sta… export_report Stuck 25 min ago 11 min ago 1 min ago"]
+    assert tasks(open()) == ["late-sta… export_report Stuck 25m ago 11m ago 1m ago"]
   end
 
   describe "on several nodes" do
@@ -402,9 +406,9 @@ defmodule Phantom.Dashboard.TasksTest do
       assert has_element?(view, "#tasks-nodes option[selected][value=all]")
 
       assert tasks(view) == [
-               "stuck-on… export_report Stuck 20 min ago 20 min ago 1 min ago",
-               "resumed-… export_report Working 20 min ago 3 min ago 1 min ago",
-               "finished… export_report Completed 20 min ago 2 min ago 2 min ago"
+               "stuck-on… export_report Stuck 20m ago 20m ago 1m ago",
+               "resumed-… export_report Working 20m ago 3m ago 1m ago",
+               "finished… export_report Completed 20m ago 2m ago 2m ago"
              ]
 
       assert [question] = waiting(view)
@@ -418,7 +422,7 @@ defmodule Phantom.Dashboard.TasksTest do
       send_from(other, "back-to-work", :input_required, minutes(12))
       poll_task("back-to-work", :working, minutes(1))
 
-      assert tasks(open()) == ["back-to-… export_report Working 25 min ago 1 min ago 1 min ago"]
+      assert tasks(open()) == ["back-to-… export_report Working 25m ago 1m ago 1m ago"]
     end
 
     test "says that another may know more, with one picked", %{other: other} do

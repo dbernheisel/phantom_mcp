@@ -101,6 +101,26 @@ defmodule Phantom.Dashboard.ComponentsTest do
     end
   end
 
+  describe "quantity" do
+    defp quantity(text) do
+      cell = (&Components.quantity/1) |> render_component(text: text) |> LazyHTML.from_fragment()
+
+      {cell |> LazyHTML.text() |> String.trim(),
+       cell |> LazyHTML.query(".unit") |> LazyHTML.text()}
+    end
+
+    test "has its last unit apart, for the numbers of a column to end at the same place" do
+      assert quantity("320 ms") == {"320 ms", " ms"}
+      assert quantity("34m 46s") == {"34m 46s", "s"}
+      assert quantity("9.2M") == {"9.2M", "M"}
+    end
+
+    test "keeps the place of a unit without one" do
+      assert quantity("3,000") == {"3,000", ""}
+      assert quantity(nil) == {"–", ""}
+    end
+  end
+
   describe "sort_rows" do
     defp sorted(values, direction, format) do
       values

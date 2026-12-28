@@ -11,6 +11,7 @@ defmodule Phantom.DashboardTest.Metrics do
     ]
   end
 
+  def long, do: [summary("dashboard_test.backup.duration", unit: :second)]
   def none, do: []
   def broken, do: raise("no metrics today")
 
@@ -23,6 +24,9 @@ defmodule Phantom.DashboardTest.Metrics do
 
     :telemetry.execute([:dashboard_test, :checkout], measurements, %{method: "post"})
   end
+
+  def backup(seconds),
+    do: :telemetry.execute([:dashboard_test, :backup], %{duration: seconds}, %{})
 
   # LiveDashboard's callback for what an application kept of a metric.
   def history(%{name: [_, _, :memory]}) do

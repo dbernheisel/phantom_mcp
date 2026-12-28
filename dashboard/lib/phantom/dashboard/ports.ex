@@ -127,7 +127,9 @@ defmodule Phantom.Dashboard.Ports do
               <td>{port_state(port.state)}</td>
               <td>{port.local_address}</td>
               <td>{port.peer_address}</td>
-              <td class="num">{port.queue_size && format_bytes(port.queue_size)}</td>
+              <td class="num">
+                <.quantity :if={port.queue_size} text={format_bytes(port.queue_size)} />
+              </td>
             </tr>
           </tbody>
         </table>

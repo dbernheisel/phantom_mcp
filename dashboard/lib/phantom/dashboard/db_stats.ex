@@ -292,7 +292,7 @@ defmodule Phantom.Dashboard.DBStats do
               <%= if sql?(column) do %>
                 <code :if={row[column]} class="sql">{row[:highlighted][column] || row[column]}</code>
               <% else %>
-                {format(row[column], type)}
+                <.cell text={format(row[column], type)} type={type} />
               <% end %>
             </td>
           </tr>
@@ -442,6 +442,9 @@ defmodule Phantom.Dashboard.DBStats do
 
   defp type(_name, nil, values),
     do: if(Enum.all?(values, &(is_number(&1) or is_nil(&1))), do: :numeric, else: :string)
+
+  defp cell(%{type: :bytes, text: "" <> _} = assigns), do: ~H"<.quantity text={@text} />"
+  defp cell(assigns), do: ~H"{@text}"
 
   defp title(column), do: column |> String.replace("_", " ") |> String.capitalize()
 

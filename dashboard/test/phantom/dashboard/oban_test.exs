@@ -108,7 +108,7 @@ defmodule Phantom.Dashboard.ObanTest do
       job |> Ecto.Changeset.change(scheduled_at: hours_ago) |> ObanRepo.update!()
 
       view = open()
-      assert has_element?(view, "tbody tr:first-child", ~r/default\s+1\s+0\s+0\s+none\s+3 h/)
+      assert has_element?(view, "tbody tr:first-child", ~r/default\s+1\s+0\s+0\s+none\s+3h/)
       assert has_element?(view, "tbody tr:last-child", ~r/mailers\s+0\s+0\s+0\s+0 of 1\s+paused/)
       assert has_element?(view, "td .warn", "paused")
     end

@@ -172,7 +172,7 @@ defmodule Phantom.Dashboard.A2A do
             <td class="num">{format_number(row.requests)}</td>
             <td class={["num", error_level(row.error_rate)]}>{format_percent(row.error_rate)}</td>
             <td :for={us <- [row.p50, row.p95, row.p99]} class="num">
-              <.value text={us && took(us)} />
+              <.quantity text={us && format_microseconds(us)} />
             </td>
           </tr>
         </tbody>
@@ -184,10 +184,6 @@ defmodule Phantom.Dashboard.A2A do
     </p>
     """
   end
-
-  # A stream can stay open for minutes.
-  defp took(us) when us < 10_000_000, do: format_microseconds(us)
-  defp took(us), do: format_wait(us)
 
   ## The pushes
 

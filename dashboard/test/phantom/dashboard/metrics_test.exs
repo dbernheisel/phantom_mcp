@@ -72,6 +72,16 @@ defmodule Phantom.Dashboard.MetricsTest do
     assert [["dashboard_test.checkout.memory" | _]] = rows(view, "#page-history table")
   end
 
+  test "shows a long duration in the units a person counts in", %{test: buffer} do
+    metrics = {@app, :long}
+    start_supervised!({MetricsBuffer, name: buffer, metrics: metrics})
+    @app.backup(2_085.6)
+    view = open(metrics: metrics, metrics_buffer: buffer)
+
+    assert [["dashboard_test.backup.duration", "", "1", "–", "–", mean, mean]] = rows(view)
+    assert mean == "34m 46s"
+  end
+
   test "doesn't say how long it measured when a MetricsBuffer has no events", %{test: buffer} do
     start_supervised!({MetricsBuffer, name: buffer, metrics: @app})
     view = open(metrics: @app, metrics_buffer: buffer)

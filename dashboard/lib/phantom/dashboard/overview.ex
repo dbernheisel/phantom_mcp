@@ -145,9 +145,11 @@ defmodule Phantom.Dashboard.Overview do
               <tbody>
                 <tr :for={allocator <- sort_rows(row.allocators, @sort, &value(&1, @sort))}>
                   <td><code>{allocator.name}</code></td>
-                  <td class="num">{format_bytes(allocator.used_bytes)}</td>
-                  <td class="num">{format_bytes(allocator.allocated_bytes)}</td>
-                  <td class="num">{format_bytes(allocator.max_allocated_bytes)}</td>
+                  <td class="num"><.quantity text={format_bytes(allocator.used_bytes)} /></td>
+                  <td class="num"><.quantity text={format_bytes(allocator.allocated_bytes)} /></td>
+                  <td class="num">
+                    <.quantity text={format_bytes(allocator.max_allocated_bytes)} />
+                  </td>
                 </tr>
               </tbody>
             </table>
