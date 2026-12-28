@@ -281,7 +281,7 @@ defmodule Phantom.Dashboard.TasksTest do
                  "Approve this refund with Acme Pay Opens a page on pay.acme.example refund_order Request 12 Gave no name 2025-11-25 … 8 s #{url_times}"
                ]
 
-        assert ended(page) == []
+        assert texts(page, "#tasks-ended") == []
       end
     end
 
