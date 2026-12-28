@@ -8,6 +8,8 @@
   ID. It showed the name, which reads as a process's.
 - Fix: `runtime_supervisors` returns a row with an `error` for a supervisor that doesn't
   answer, beside the other rows. One such supervisor left its node with only a timeout.
+- Fix: `runtime_ports` counts the bytes of a TCP or UDP socket of the default `inet` backend.
+  Its `input` was always 0.
 - Fix: `[:phantom, :dispatch, :stop]` telemetry is emitted when a request is
   answered, so its `duration` covers the tool or prompt. It was emitted before the
   handler had run. A request that raises emits only
@@ -23,6 +25,9 @@
   and sort by names, nodes, owners, types, states, addresses and where an error was. An
   `"order_by"` that they don't have is `{:error, message}`: it raised, or sorted by nothing.
   The tools still rank by the same numbers.
+- New: `runtime_ports` and `Phantom.Tools.Runtime.ports/2` take `window_ms`. Each row then
+  has the bytes in and out during the window and per second, and `input` and `output` rank
+  by the bytes per second.
 - New: `Phantom.Tools.Runtime.db_repos/2` reads which Ecto repos `db_stats/2` can
   ask on each node.
 - New: `runtime_oban`'s `queues` says how much of its limit each queue uses and

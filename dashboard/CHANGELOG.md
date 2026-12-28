@@ -74,6 +74,8 @@
 - New: a port on the Ports page opens in detail: its traffic, socket options, memory, OS
   process, links and monitors, and for a TLS connection its protocol, cipher and the subject
   of the peer's certificate. Its owner and links lead to their processes.
+- New: **Measure traffic** on the Ports page shows the bytes in and out per second of each
+  port and socket, with the most in first, and sorts by them.
 - New: the DB pool page draws each pool as a box, with a square for each connection, filled
   while it's checked out, and the callers that wait for one in a queue outside it.
 - New: a table on the ETS page opens in detail, with the processes around it: its owner, its

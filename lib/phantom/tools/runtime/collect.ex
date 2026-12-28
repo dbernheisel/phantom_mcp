@@ -197,8 +197,9 @@ defmodule Phantom.Tools.Runtime.Collect do
     ports = Port.list() ++ :socket.which_sockets()
     {ports, notes} = cap(ports, opts.max_collect, "ports and sockets")
 
+    # A node on 0.10.0-rc.1 or earlier sends no `:window_ms`.
     ports
-    |> Enum.flat_map(&port_row/1)
+    |> port_rows(opts[:window_ms] || 0)
     |> Enum.filter(&contains?(&1.name, opts.name))
     |> finish(opts, notes)
   end
@@ -526,11 +527,70 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   ## Ports
 
+  defp port_rows(ports, 0), do: Enum.flat_map(ports, &port_row/1)
+
+  # What's open in both reads. A rate is over the time between the two reads of that
+  # port: with many ports, that's longer than the window.
+  defp port_rows(ports, window_ms) do
+    first =
+      for port <- ports, {input, output} <- port_bytes(port), do: {port, input, output, now_us()}
+
+    Process.sleep(window_ms)
+
+    for {port, input, output, read_at} <- first, row <- port_row(port) do
+      elapsed = now_us() - read_at
+      input_delta = row.input - input
+      output_delta = row.output - output
+
+      Map.merge(row, %{
+        input_delta: input_delta,
+        output_delta: output_delta,
+        input_per_s: per_s(input_delta, elapsed),
+        output_per_s: per_s(output_delta, elapsed)
+      })
+    end
+  end
+
+  defp now_us, do: System.monotonic_time(:microsecond)
+
+  defp per_s(bytes, elapsed_us), do: round(bytes * 1_000_000 / elapsed_us)
+
+  # The bytes in and out since it opened, in a list, which is empty once it's closed.
+  defp port_bytes(port) when is_port(port) do
+    case Port.info(port, :name) do
+      {:name, name} -> driver_bytes(port, to_string(name))
+      nil -> []
+    end
+  end
+
+  defp port_bytes(socket) do
+    case :socket.info(socket) do
+      %{counters: counters} -> [{counters.read_byte, counters.write_byte}]
+      _closed -> []
+    end
+  end
+
+  # Port.info/2 has no received bytes for a socket.
+  defp driver_bytes(port, name) when name in @inet_drivers do
+    case :inet.getstat(port, [:recv_oct, :send_oct]) do
+      {:ok, stats} -> [{stats[:recv_oct], stats[:send_oct]}]
+      {:error, _closed} -> []
+    end
+  end
+
+  defp driver_bytes(port, _name) do
+    with {:input, input} <- Port.info(port, :input),
+         {:output, output} <- Port.info(port, :output),
+         do: [{input, output}],
+         else: (nil -> [])
+  end
+
   @doc false
   # In a list, which is empty once it's closed.
   def port_row(port) when is_port(port) do
     with [_ | _] = info <- Port.info(port),
-         {:queue_size, queue_size} <- Port.info(port, :queue_size) do
+         {:queue_size, queue_size} <- Port.info(port, :queue_size),
+         [{input, output}] <- port_bytes(port) do
       name = program(info[:name])
 
       row =
@@ -542,8 +602,8 @@ defmodule Phantom.Tools.Runtime.Collect do
           registered_name: registered_name(info[:registered_name] || []),
           owner: info[:connected],
           os_pid: if(is_integer(info[:os_pid]), do: info[:os_pid]),
-          input: info[:input],
-          output: info[:output],
+          input: input,
+          output: output,
           queue_size: queue_size,
           local_address: address(:inet.sockname(port)),
           peer_address: address(:inet.peername(port))
