@@ -10,7 +10,8 @@ call them.
   ETS, DETS and Mnesia tables, ports, supervision trees, database connection pools and
   statistics, short traces, recent errors, timings from telemetry, your own
   metrics, a Phoenix application's endpoints, routes, LiveViews, channels and
-  PubSub topics, and Oban's queues and jobs, and evaluates code.
+  PubSub topics, Oban's queues and jobs, and Broadway's pipelines, and evaluates
+  code.
   Its read-only tools are safe to mount in production behind your own
   authorization.
 - `Phantom.Tools.Dev` helps while you build: docs and source locations for any
@@ -39,6 +40,7 @@ For people rather than agents, see the [Runtime Dashboard](runtime_dashboard.md)
 | `runtime_telemetry` | over a short window, the time taken by requests, LiveView callbacks, channel messages, Ecto queries, Oban jobs and HTTP calls, slowest first |
 | `runtime_metrics` | the metrics your application defines with `Telemetry.Metrics`, summarized by their tags, and their history |
 | `runtime_oban` | Oban's queues with their backlog and producers, or its stuck, retrying, discarded, scheduled or unique jobs |
+| `runtime_broadway` | Broadway's pipelines with each stage's processes, options and messages waiting, and what it handled and failed in the last 10 minutes |
 | `runtime_eval` | evaluates Elixir code on the node, after reloading changed code |
 | `get_docs` | docs for a module or function |
 | `get_source_location` | the file and line of a module or function, or a dependency's folder |
@@ -120,7 +122,7 @@ defmodule MyApp.MCP.Router do
                     runtime_call_latency
                     runtime_errors runtime_phoenix runtime_db_pool
                     runtime_db_stats runtime_telemetry runtime_metrics
-                    runtime_oban]
+                    runtime_oban runtime_broadway]
 
   mount_runtime_tools only: [
                         :runtime_system,
@@ -139,6 +141,7 @@ defmodule MyApp.MCP.Router do
                         :runtime_db_stats,
                         :runtime_telemetry,
                         :runtime_oban,
+                        :runtime_broadway,
                         runtime_metrics: [metrics: MyAppWeb.Telemetry]
                       ]
 
@@ -654,6 +657,41 @@ the rest one, with half of `:timeout` for them all, on one connection of the
 pool your application uses. A query that runs out of time costs the pool that
 connection, which it replaces; on Postgres the server is told to cancel the
 query. Nodes that share a database return each job once.
+
+`runtime_broadway` shows each [Broadway](https://hexdocs.pm/broadway) pipeline with
+its stages, in the order messages go through them, and changes nothing. It's mounted
+only when your application depends on Broadway, even if `:only` names it. A stage has
+the options that set its pace, such as `max_demand`, `batch_size` or the rate limit,
+how many of its processes run, and the messages waiting in their mailboxes.
+
+To see what the stages do, add a `Phantom.Tools.Runtime.BroadwayBuffer` to your
+supervision tree, before your pipelines:
+
+```elixir
+children = [
+  # ...
+  Phantom.Tools.Runtime.BroadwayBuffer,
+  MyApp.Pipeline
+]
+```
+
+Each stage then has figures of the last 10 minutes, or since the buffer started. The
+rates divide by at least one minute:
+
+- `messages` and `messages_per_min`. A pipeline's are those of its processors.
+- `failed` and `failed_per_min`, for processors and batch processors. A message fails
+  once at most, so a pipeline's are the sum of both.
+- `p50_us` and `p95_us`: for processors the time of one message, for batch processors
+  that of one batch.
+- `busy`: the share of their time the stage's processes worked, from 0 to 1. A stage
+  near 1 holds up the ones before it.
+
+Producers have none of these, because Broadway has no telemetry for them. Each node
+counts its own pipelines, so each needs a buffer.
+
+A message, its data and its metadata are never returned or kept, and neither are a
+pipeline's `context` and the options of its producer's module, which can hold
+credentials.
 
 `runtime_trace` is read-only too, but it turns on tracing for up to its
 window, one trace at a time per node. Tracing every send or call costs the

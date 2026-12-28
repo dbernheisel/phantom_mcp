@@ -7,7 +7,7 @@ defmodule Phantom.Tools.RuntimeTest do
                     runtime_port runtime_ports runtime_supervisors runtime_trace runtime_call_latency
                     runtime_errors runtime_eval runtime_phoenix runtime_db_pool
                     runtime_telemetry runtime_oban runtime_system runtime_os
-                    runtime_metrics runtime_db_stats]a
+                    runtime_metrics runtime_db_stats runtime_broadway]a
 
   defmodule Router do
     use Phantom.Router, name: "Runtime", vsn: "1.0"

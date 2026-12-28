@@ -35,7 +35,8 @@ defmodule Phantom.Dashboard.PageTest do
           Phantom.Dashboard.Phoenix,
           Phantom.Dashboard.DBPool,
           Phantom.Dashboard.DBStats,
-          Phantom.Dashboard.Oban
+          Phantom.Dashboard.Oban,
+          Phantom.Dashboard.Broadway
         ] do
       test "#{inspect(page)} works alone in the host's own LiveView" do
         {:ok, view, _html} =

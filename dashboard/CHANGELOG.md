@@ -29,6 +29,9 @@
   - DB stats: your database's statistics. It needs `ecto_psql_extras`, `ecto_mysql_extras` or
     `ecto_sqlite3_extras`. `sql_text: true` adds the SQL.
   - Oban: each queue's jobs and limit, and with Oban Met its throughput.
+  - Broadway: each pipeline and its stages, as a table or a map, never a message. With a
+    `Phantom.Tools.Runtime.BroadwayBuffer` also their throughput, failures and times over
+    the last 10 minutes.
 - New: pages for MCP traffic. Most of what they show is from the call history, which is off
   until you turn it on.
   - Calls: how often each tool, prompt and resource fails, how long it takes, and the latest

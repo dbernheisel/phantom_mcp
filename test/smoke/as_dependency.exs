@@ -47,6 +47,7 @@ defmodule Smoke.Router do
                         :runtime_phoenix,
                         :runtime_telemetry,
                         :runtime_oban,
+                        :runtime_broadway,
                         :runtime_db_stats,
                         runtime_metrics: [metrics: Smoke.Telemetry]
                       ]
@@ -75,6 +76,7 @@ defmodule Smoke.AsDependencyTest do
     Req,
     :yamerl,
     Oban,
+    Broadway,
     Ecto,
     Telemetry.Metrics
   ]
@@ -206,6 +208,7 @@ defmodule Smoke.AsDependencyTest do
              ~w[echo runtime_metrics runtime_telemetry]
 
     refute function_exported?(Smoke.Router, :runtime_oban, 2)
+    refute function_exported?(Smoke.Router, :runtime_broadway, 2)
     refute function_exported?(Smoke.Router, :runtime_db_stats, 2)
     refute function_exported?(Smoke.Router, :runtime_phoenix, 2)
   end

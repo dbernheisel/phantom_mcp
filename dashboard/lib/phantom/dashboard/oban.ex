@@ -222,8 +222,7 @@ defmodule Phantom.Dashboard.Oban do
   defp paused(queue), do: "#{queue.paused_count} of #{queue.producer_count} paused"
 
   defp rate(nil), do: "–"
-  defp rate(rate) when rate < 100, do: :erlang.float_to_binary(rate, decimals: 1)
-  defp rate(rate), do: rate |> round() |> format_number()
+  defp rate(rate), do: format_rate(rate)
 
   defp age(nil), do: "–"
   defp age(seconds), do: format_wait(seconds * 1_000_000)

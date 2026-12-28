@@ -26,7 +26,8 @@ defmodule Phantom.Tools.RuntimeReadingTest do
           phoenix: %{"show" => "endpoints"},
           telemetry: %{"window_ms" => 1},
           metrics: %{},
-          oban: %{"show" => "queues"}
+          oban: %{"show" => "queues"},
+          broadway: %{}
         ] do
       test "#{name} returns capped rows" do
         args = unquote(Macro.escape(args))
