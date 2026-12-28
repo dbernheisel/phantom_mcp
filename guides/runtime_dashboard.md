@@ -101,7 +101,7 @@ shows.
 | Errors | The errors logged, grouped by who failed, where and why |
 | Call latency | How long one GenServer's messages wait and take to handle, how busy it is, and who's blocked on it, when you ask |
 | Metrics | Your application's own `Telemetry.Metrics`, over the last 10 minutes |
-| Trace | The calls to a module's functions, how long each takes, who sends messages to a process, or what a process starts, links to and how it exits, when you ask |
+| Trace | The calls to a module's functions, how long each takes (by function, in the order of the calls, or as a flame graph), who sends messages to a process, or what a process starts, links to and how it exits, when you ask |
 | Phoenix | Channels and LiveViews with how many processes run each, and the endpoints. A LiveView links to its processes |
 | DB pool | Each database connection pool as a box, with its connections checked out, idle or not connected, and the callers that wait for one outside it |
 | DB stats | One of the statistics the database of an Ecto repo keeps at a time, such as cache hits, index use, table sizes or locks |
@@ -709,6 +709,30 @@ calls that hadn't returned when the trace ended, and those whose end the trace
 can't tell. See
 [`runtime_trace`](runtime_tools.md) for what the times mean and how the node is
 protected.
+
+The buttons beside the heading show the same trace in two more ways. A call has a
+time there only if the table counts it as finished:
+
+- **Call sequence** has the calls in order, each below its caller, with when it
+  started, how long it took, and a bar of when it ran within the outermost call
+  around it. It shows the first 100.
+- **Flame graph** has a bar for each function, below the one that called it, as
+  wide as the time of its calls. A function with two callers has two bars. Calls
+  that didn't finish have a dashed bar of their own, only as wide as the calls
+  below it. It draws the 100 widest, and says how many calls have no bar, since
+  they didn't finish or are too short to draw.
+
+`:max_rows` changes both numbers. Know what the two leave out:
+
+- They have the functions of the module alone. Time in other functions counts for
+  the function that called them, and a call that went out through another module
+  and came back is below the function it went out from. A process has its own
+  calls: one that a GenServer handles isn't below the one that waits for it.
+- When the trace can't tell the end of a call, the next ones can be below a caller
+  further up, or below none.
+- Some callers can be wrong where some times can be: in a function that calls
+  itself in a loop, or more than once on one line. A call can then have a shorter
+  time than the calls below it, and its bar is as wide as those.
 
 With all nodes picked, each traces on its own. A pid means something on its own
 node only, so pick that node, or use a name.

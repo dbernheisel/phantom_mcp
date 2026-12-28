@@ -32,6 +32,8 @@
   the others are Mnesia's.
   `runtime_trace` has a `durations` mode: the calls, p50, p95 and max of each function of a
   module, never an argument or a result. It refuses a module that is too busy to time.
+  From your own code, `Phantom.Tools.Runtime.trace/2` takes `calls: true` for each call too,
+  with its caller.
   `runtime_memory` has I/O, run queues and allocators. `runtime_oban` has
   each queue's jobs per minute with Oban Met.
 - New: `mount_runtime_tools` and `mount_dev_tools` take `:except`, which mounts every tool

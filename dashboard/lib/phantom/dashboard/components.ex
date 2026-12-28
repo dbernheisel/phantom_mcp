@@ -240,16 +240,20 @@ defmodule Phantom.Dashboard.Components do
   defp node_label("all"), do: "All nodes"
   defp node_label(name), do: if(name == to_string(node()), do: "#{name} (this node)", else: name)
 
-  @doc "Picks between a page's table and its map, with `show` and the `view` picked."
+  @doc "Picks one of a page's `views`, by default its table or its map, with `show` and the `view` picked."
   attr :view, :string, required: true
-  attr :map, :string, default: "Map", doc: "what the page calls its map"
+
+  attr :views, :list,
+    default: [{"table", "Table"}, {"map", "Map"}],
+    doc: "`{view, title}` of each"
+
   attr :myself, :any, required: true
 
   def view_picker(assigns) do
     ~H"""
     <span class="seg" role="group" aria-label="Show as">
       <button
-        :for={{view, title} <- [{"table", "Table"}, {"map", @map}]}
+        :for={{view, title} <- @views}
         type="button"
         aria-pressed={to_string(view == @view)}
         phx-click="show"

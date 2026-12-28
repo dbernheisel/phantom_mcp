@@ -670,7 +670,8 @@ defmodule Phantom.Tools.Runtime do
   defp repos(opts), do: opts[:repo] && List.wrap(opts[:repo])
 
   @doc "A short trace on this node: who sends to a process, calls per function or how long they take, or a process's exits."
-  def runtime_trace(args, session, opts \\ []), do: args |> trace(opts) |> reply(session)
+  def runtime_trace(args, session, opts \\ []),
+    do: args |> trace(Keyword.delete(opts, :calls)) |> reply(session)
 
   @doc group: "Reading from code"
   @doc """
@@ -681,17 +682,25 @@ defmodule Phantom.Tools.Runtime do
   error when a trace is already running on the node, or when a module gets too
   many calls for `"durations"`. Start one only when someone asks for it, never
   on a refresh.
+
+  With the option `calls: true`, the result of `"durations"` also has `:calls`,
+  every call in order, which no cap but `:max_events` cuts. Each has its `:id`,
+  the id of its `:caller` if that's a function of the module too, its
+  `:process`, `:function` and `:started_ns`, since the trace began, and its
+  `:time_ns`, which is `nil` for one in `:unfinished`. Both are in nanoseconds,
+  so that the times of many short calls add up.
   """
   def trace(%{"mode" => mode} = args, opts \\ []) do
     opts = Keyword.merge(@defaults, opts)
     {window, notes} = window(Map.put_new(args, "window_ms", 1_000), opts)
 
     with {:ok, target} <- trace_target(mode, args),
-         {:ok, %{rows: rows, capped: capped}} <-
+         {:ok, %{rows: rows, capped: capped} = traced} <-
            Trace.run(mode, target, window, opts[:max_events]) do
       notes = if capped, do: ["Stopped after #{opts[:max_events]} events." | notes], else: notes
       result = %{rows: rows, total: length(rows), notes: notes, errors: [], truncated: capped}
-      result(result, opts, [])
+      {:ok, result} = result(result, opts, [])
+      {:ok, if(opts[:calls], do: Map.merge(result, Map.take(traced, [:calls])), else: result)}
     end
   end
 

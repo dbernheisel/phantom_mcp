@@ -231,7 +231,12 @@ defmodule Phantom.Dashboard.SessionTrace do
           <span :if={trace.total > 0}>{how_many(trace)}</span>
         </:meta>
         <:controls>
-          <.view_picker :if={@map_script} view={@view} map="Diagram" myself={@myself} />
+          <.view_picker
+            :if={@map_script}
+            view={@view}
+            views={[{"table", "Table"}, {"map", "Diagram"}]}
+            myself={@myself}
+          />
         </:controls>
         <%= cond do %>
           <% trace.histories == [] -> %>

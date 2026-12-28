@@ -20,8 +20,8 @@
   - Ports: ports and sockets, any one in detail, and on request their bytes per second.
   - Errors: the errors logged, grouped. `Phantom.Tools.Runtime.ErrorBuffer` keeps them.
   - Call latency: how long one GenServer's messages wait and take, when you ask.
-  - Trace: a module's calls and how long each takes (p50, p95 and max), or a process's
-    messages, links and exits, when you ask.
+  - Trace: a module's calls and how long each takes (p50, p95 and max), in the order of the
+    calls and as a flame graph too, or a process's messages, links and exits, when you ask.
   - Metrics: your own `Telemetry.Metrics`, named in `:metrics`, over the last 10 minutes. It
     needs a `Phantom.Tools.Runtime.MetricsBuffer`.
   - Phoenix: channels, LiveViews and endpoints.
