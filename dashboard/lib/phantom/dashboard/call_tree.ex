@@ -223,7 +223,7 @@ defmodule Phantom.Dashboard.CallTree do
     <p :if={length(@bars) > @shown} class="mute">
       Showing the {format_number(@shown)} widest bars of {format_number(length(@bars))}.
     </p>
-    <p :if={@bars == []}>No call took long enough to draw.</p>
+    <p :if={@bars == []}>No call has a time to draw.</p>
     <div :if={@bars != []} class="scroll">
       <svg class="flame" height={@height} role="img" aria-label={"Flame graph of #{@module}"}>
         <svg

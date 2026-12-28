@@ -185,7 +185,7 @@ defmodule Phantom.Dashboard.TraceTest do
       show(view, "flame")
       refute has_element?(view, "svg.flame")
       assert has_element?(view, "p", ~r/[\d,]+ calls? that did not finish (has|have) no bar\./)
-      assert has_element?(view, "p", "No call took long enough to draw.")
+      assert has_element?(view, "p", "No call has a time to draw.")
     end
 
     test "are cut, and the page says so" do
