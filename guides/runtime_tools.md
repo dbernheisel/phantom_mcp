@@ -684,9 +684,10 @@ What the times mean:
   whose process exited, or that raised and were rescued more than four callers
   up. They're in `calls`, but have no time.
 - A call that was already running when the trace began isn't seen.
-- A function that calls itself counts each of those calls. When it does so
-  before it returns, more than once on one line, some of its times can be
-  wrong, since the trace can't tell which of the calls returned.
+- A function that calls itself counts each of those calls. When it does so in
+  a loop such as `Enum.map/2`, or more than once on one line before it returns,
+  some of its times can be wrong, since the trace can't tell which of the calls
+  returned.
 - Tracing adds 1 to 2 µs to each call, which its own time and its callers'
   times include. So don't rely on times of a few microseconds.
 

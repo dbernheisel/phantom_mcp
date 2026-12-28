@@ -17,6 +17,10 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
     def walk([]), do: []
     def walk([ms | rest]), do: [sleeps(ms) | walk(rest)]
 
+    def above_tree(ms), do: {tree(3), sleeps(ms)}
+    def tree(0), do: :leaf
+    def tree(depth), do: Enum.map([1, 2], fn _ -> tree(depth - 1) end)
+
     def rescued(ms, call) do
       call.(ms)
     rescue
@@ -122,17 +126,9 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
     end
   end
 
-  defp busy(count, start \\ fn -> :ok end) do
-    pids =
-      for _ <- 1..count do
-        spawn(fn ->
-          start.()
-          spin()
-        end)
-      end
-
+  defp busy(count) do
+    pids = for _ <- 1..count, do: spawn(&spin/0)
     on_exit(fn -> Enum.each(pids, &Process.exit(&1, :kill)) end)
-    pids
   end
 
   defp spin do
@@ -190,6 +186,13 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
       assert %{calls: 4, unfinished: 0, p50_us: p50, max_us: max} = rows["walk/1"]
       assert p50 >= 20_000
       assert p50 <= max - 40_000
+    end
+
+    test "a call isn't over when one it made calls itself in a loop" do
+      {rows, above} = durations(fn -> measure(fn -> Timed.above_tree(20) end) end)
+      assert %{calls: 15, unfinished: 0} = rows["tree/1"]
+      assert %{calls: 1, unfinished: 0, max_us: max} = rows["above_tree/1"]
+      assert max in 20_000..above
     end
 
     test "a call that raised ended where it was rescued" do
@@ -333,13 +336,16 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
     end
 
     test "ends its tracer, and the messages that wait, when it gets busy after the check" do
-      pids = busy(16, fn -> receive do: (:go -> :ok) end)
-
-      # Without an event cap, which it could reach first.
-      trace = Task.async(fn -> Runtime.trace(@args, max_events: 1_000_000_000) end)
+      trace = Task.async(fn -> Runtime.trace(@args) end)
       await_timing(Busy, :spin, 1)
-      monitor = trace.pid |> tracer() |> Process.monitor()
-      Enum.each(pids, &send(&1, :go))
+      tracer = tracer(trace.pid)
+      monitor = Process.monitor(tracer)
+
+      # Held back while 16 processes make more calls than may wait.
+      :erlang.suspend_process(tracer)
+      for _ <- 1..16, do: spawn_link(fn -> for _ <- 1..400, do: Busy.spin(1) end)
+      await_waiting(tracer, 6_400)
+      :erlang.resume_process(tracer)
 
       assert_receive {:DOWN, ^monitor, :process, _tracer, :too_busy}, @timeout
       assert {:error, message} = Task.await(trace, @timeout)
@@ -388,6 +394,16 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
   defp tracer(caller) do
     {:monitors, [process: tracer]} = Process.info(caller, :monitors)
     tracer
+  end
+
+  defp await_waiting(pid, count, tries \\ 1_000) do
+    {:message_queue_len, waiting} = Process.info(pid, :message_queue_len)
+
+    cond do
+      waiting >= count -> :ok
+      tries == 0 -> flunk("expected #{count} trace messages, got #{waiting}")
+      true -> Process.sleep(10) && await_waiting(pid, count, tries - 1)
+    end
   end
 
   defp await_messages(pid, count, tries \\ 1_000) do
