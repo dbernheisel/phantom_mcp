@@ -543,11 +543,11 @@ defmodule Phantom.Tools.RuntimeTest do
       assert row.node == local()
     end
 
-    test "shows each process's label with its IDs masked", %{session: session, test: test} do
+    test "shows each process's label", %{session: session, test: test} do
       name = :"#{test}"
       labeled({:import_job, 42}, name)
 
-      assert %{rows: [%{label: "{:import_job, *}"}]} =
+      assert %{rows: [%{label: "{:import_job, 42}"}]} =
                session
                |> call_tool(:runtime_processes, %{registered_name: inspect(name)})
                |> structured()
@@ -566,7 +566,7 @@ defmodule Phantom.Tools.RuntimeTest do
                |> structured()
 
       assert row.registered_name == inspect(:"#{test} shop")
-      assert row.label == "{Phoenix.LiveView, ShopWeb.HomeLive, *}"
+      assert row.label == ~s({Phoenix.LiveView, ShopWeb.HomeLive, "lv:phx-1"})
     end
 
     test "ranks by heap size, in words as runtime_process has it", ctx do
@@ -621,7 +621,7 @@ defmodule Phantom.Tools.RuntimeTest do
       assert waiting.(Map.merge(args, %{"direction" => "asc", "limit" => 2})) == [9, 10]
     end
 
-    test "answers a node on 0.10.0-rc.1, which sends no label or direction", %{test: test} do
+    test "answers a node on 0.10.0-rc.1, which sends no live_view or direction", %{test: test} do
       labeled(:rc_1, :"#{test}")
 
       opts = %{
@@ -700,7 +700,7 @@ defmodule Phantom.Tools.RuntimeTest do
       assert %{rows: [row]} =
                session |> call_tool(:runtime_process, %{process: inspect(pid)}) |> structured()
 
-      assert row.label == "{:import_job, *}"
+      assert row.label == "{:import_job, 42}"
       assert row.group_leader == inspect(Process.group_leader())
       assert is_integer(row.stack_size)
 
@@ -730,25 +730,39 @@ defmodule Phantom.Tools.RuntimeTest do
                Enum.sort([inspect(port), inspect({:"#{test} process", node()})])
     end
 
-    test "keeps the atoms and modules of a label and masks the rest",
+    test "shows a label as Elixir writes it, and cuts a long one",
          %{session: session, test: test} do
       labels = [
         {:idle, ":idle"},
         {MyApp.Importer, "MyApp.Importer"},
-        {{MyApp.Importer, :run, {:page, 7}}, "{MyApp.Importer, :run, {:page, *}}"},
-        {"user@example.com", "*"},
-        {42, "*"},
-        {%{id: 42}, "*"},
-        {[:queue, "secret"], "*"},
-        {{:job, "s3cr3t", ~c"s3cr3t", self()}, "{:job, *, *, *}"},
-        {{:a, {:b, {:c, {:d, :e}}}}, "{:a, {:b, {:c, *}}}"},
-        {List.to_tuple(Enum.to_list(1..20)), "{*, *, *, *, *, *, *, *, ...}"}
+        {{MyApp.Importer, :run, {:page, 7}}, "{MyApp.Importer, :run, {:page, 7}}"},
+        {"import 42", ~s("import 42")},
+        {%{id: 42}, "%{id: 42}"},
+        {<<255>>, "<<255>>"},
+        {Enum.to_list(1..1_000), inspect(Enum.to_list(1..1_000), limit: 20)},
+        {String.duplicate("a", 1_000),
+         inspect(String.duplicate("a", 1_000), printable_limit: 200)}
       ]
 
-      for {{label, masked}, index} <- Enum.with_index(labels) do
+      for {{label, shown}, index} <- Enum.with_index(labels) do
         pid = labeled(label, :"#{test} #{index}")
 
-        assert %{rows: [%{label: ^masked}]} =
+        assert %{rows: [%{label: ^shown}]} =
+                 session |> call_tool(:runtime_process, %{process: inspect(pid)}) |> structured()
+      end
+    end
+
+    test "masks the ID of a Phoenix socket, which can be a login token",
+         %{session: session, test: test} do
+      for {id, shown} <- [
+            {"users_sessions:c3VwZXItc2VjcmV0LXRva2Vu", ~s("users_sessions:*")},
+            {"users_socket:42", ~s("users_socket:*")},
+            {nil, "nil"}
+          ] do
+        pid = labeled({Phoenix.Socket, MyApp.UserSocket, id}, :"#{test} #{shown}")
+        label = "{Phoenix.Socket, MyApp.UserSocket, #{shown}}"
+
+        assert %{rows: [%{label: ^label}]} =
                  session |> call_tool(:runtime_process, %{process: inspect(pid)}) |> structured()
       end
     end
@@ -1037,6 +1051,25 @@ defmodule Phantom.Tools.RuntimeTest do
       assert linked.module == "Phantom.Tools.RuntimeTest.Holder"
     end
 
+    test "has the label of a child and of a helper", context do
+      labeled = fn label -> fn -> Process.set_label({label, 42}) end end
+
+      start_app(context, [
+        Supervisor.child_spec({Agent, labeled.(:import_job)}, id: :labeled),
+        Supervisor.child_spec({Holder, nil}, id: :unlabeled),
+        {Linker, {:worker, fn -> Agent.start_link(labeled.(:helper)) end}}
+      ])
+
+      assert %{rows: rows} = tree(context)
+
+      assert Enum.sort(for row <- rows, do: {row.id, row.label}) == [
+               {nil, "{:helper, 42}"},
+               {":labeled", "{:import_job, 42}"},
+               {":unlabeled", nil},
+               {":worker", nil}
+             ]
+    end
+
     test "follows a helper to its own helpers and a linked supervisor to its children",
          context do
       parent = self()
@@ -1190,6 +1223,7 @@ defmodule Phantom.Tools.RuntimeTest do
                      status: nil,
                      type: nil,
                      module: nil,
+                     label: nil,
                      linked_to: nil,
                      error: "timed out listing children"
                    }
@@ -1322,25 +1356,6 @@ defmodule Phantom.Tools.RuntimeTest do
   end
 
   describe "secrets" do
-    test "no tool shows the IDs in a process's label", %{session: session, test: test} do
-      secret = "s3cr3t-#{System.unique_integer([:positive])}"
-      name = :"#{test}"
-      pid = labeled({:import_job, 987_654_321, secret}, name)
-
-      calls = [
-        {:runtime_processes, %{registered_name: inspect(name)}},
-        {:runtime_process, %{process: inspect(pid)}},
-        {:runtime_supervisors, %{}},
-        {:runtime_trace, %{mode: "messages_to", process: inspect(pid), window_ms: 10}}
-      ]
-
-      for {tool, args} <- calls do
-        json = JSON.encode!(call_tool(session, tool, args))
-        refute json =~ secret, "#{tool} leaked"
-        refute json =~ "987654321", "#{tool} leaked"
-      end
-    end
-
     test "no read-only tool shows process state, dictionaries or table contents",
          %{session: session, test: test} do
       secret = "s3cr3t-#{System.unique_integer([:positive])}"
@@ -1536,6 +1551,23 @@ defmodule Phantom.Tools.RuntimeTest do
 
       assert {first, second} == {inspect(busy), inspect(idle)}
       assert total >= 60_000
+    end
+
+    test "has a caller's label", %{session: session} do
+      server = start_supervised!({Latency, nil})
+
+      caller =
+        start_supervised!({Agent, fn -> Process.set_label({:checkout, 42}) end})
+
+      rows =
+        trace_latency(session, server, fn ->
+          Agent.get(caller, fn _state -> GenServer.call(server, {:work, 0}) end)
+        end)
+
+      assert [%{caller: pid, label: "{:checkout, 42}"}] =
+               Enum.filter(rows, &(&1.section == "callers"))
+
+      assert pid == inspect(caller)
     end
 
     test "counts what was queued before the trace without misattributing it",

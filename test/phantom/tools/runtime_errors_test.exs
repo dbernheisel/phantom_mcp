@@ -110,11 +110,11 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
       assert row.count == 1
     end
 
-    test "names a labeled process by its label, with the IDs masked",
+    test "names a labeled process by its label, the latest of those that differ in an ID only",
          %{session: session, test: test} do
       start_supervised!({ErrorBuffer, name: test})
 
-      for id <- [987_654_321, "SECRET"] do
+      for id <- [41, "42"] do
         Task.await(
           Task.async(fn ->
             Process.set_label({test, id})
@@ -124,9 +124,25 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
       end
 
       result = errors(%{}, session, buffer: test)
-      who = "{#{inspect(test)}, *}"
-      assert [%{count: 2}] = Enum.filter(result.rows, &(&1.who == who))
-      refute JSON.encode!(result) =~ ~r/987654321|SECRET/
+      assert [row] = Enum.filter(result.rows, &(&1.who =~ inspect(test)))
+      assert %{count: 2, processes: 2} = row
+      assert row.who == ~s({#{inspect(test)}, "42"})
+    end
+
+    test "masks the ID of a Phoenix socket that failed", %{session: session, test: test} do
+      start_supervised!({ErrorBuffer, name: test})
+
+      Task.await(
+        Task.async(fn ->
+          Process.set_label({Phoenix.Socket, test, "users_sessions:SECRET"})
+          Logger.error("failed")
+        end)
+      )
+
+      result = errors(%{}, session, buffer: test)
+      who = ~s({Phoenix.Socket, #{inspect(test)}, "users_sessions:*"})
+      assert [_row] = Enum.filter(result.rows, &(&1.who == who))
+      refute JSON.encode!(result) =~ "SECRET"
     end
 
     test "groups a logged error by where it was logged, without its message",

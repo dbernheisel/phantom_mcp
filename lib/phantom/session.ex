@@ -739,7 +739,7 @@ defmodule Phantom.Session do
     session = Keyword.fetch!(opts, :session)
     opts = Keyword.put_new(opts, :log_level, 5)
     {cb, opts} = Keyword.pop(opts, :continue_fun)
-    Process.set_label({__MODULE__, session.id})
+    Process.set_label({__MODULE__, "…" <> end_of_id(session.id)})
 
     :gen_server.enter_loop(
       __MODULE__,
@@ -749,6 +749,10 @@ defmodule Phantom.Session do
       {:continue, cb}
     )
   end
+
+  # Whoever has a whole ID can act as that client, and tools and logs show labels.
+  defp end_of_id(id) when byte_size(id) > 8, do: binary_part(id, byte_size(id), -8)
+  defp end_of_id(_short), do: ""
 
   @doc false
   def handle_continue(cb, state) do

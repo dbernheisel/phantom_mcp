@@ -3,8 +3,7 @@ defmodule Phantom.Dashboard.Processes do
   The dashboard's Processes page: the busiest processes, and any one of them in
   detail. A process with a registered name is shown on every node side by side.
 
-  It never shows a process's state or messages. Of a label it shows only the
-  atoms and module names, with `*` for the rest.
+  It never shows a process's state or messages. It shows a label as it is.
 
   Show it in a LiveView of your own with only an `id`. That LiveView decides
   who may see it:
@@ -150,7 +149,6 @@ defmodule Phantom.Dashboard.Processes do
           <thead>
             <tr>
               <th>Process</th>
-              <th>Label</th>
               <th>Application</th>
               <th :if={@selected == "all"}>Node</th>
               <.sort_header
@@ -171,14 +169,13 @@ defmodule Phantom.Dashboard.Processes do
                   type="button"
                   class="link"
                   phx-click="open_process"
-                  phx-value-process={ref(row)}
+                  phx-value-process={ProcessReader.ref(row)}
                   phx-value-node={row.node}
                   phx-target={@picker_target}
                 >
-                  <code>{ref(row)}</code>
+                  <code>{ProcessReader.label_first(row, ProcessReader.ref(row))}</code>
                 </button>
               </td>
-              <td class="wrap"><code :if={row.label}>{row.label}</code></td>
               <td>{row.application}</td>
               <td :if={@selected == "all"}>{row.node}</td>
               <td class={["num", queue_level(row.message_queue_len)]}>
@@ -191,7 +188,6 @@ defmodule Phantom.Dashboard.Processes do
           </tbody>
         </table>
       </div>
-      <.masked />
     </.page>
     """
   end
@@ -215,12 +211,6 @@ defmodule Phantom.Dashboard.Processes do
     """
   end
 
-  defp masked(assigns) do
-    ~H"""
-    <p class="mute">Labels keep atoms and module names. Other values show as *.</p>
-    """
-  end
-
   defp orders, do: @orders
 
   for {by, _title, noun, fewest} <- @orders do
@@ -228,8 +218,6 @@ defmodule Phantom.Dashboard.Processes do
     defp first({unquote(by), :asc}), do: unquote("#{fewest} #{noun}")
     defp first({unquote(by), :desc}), do: unquote("most #{noun}")
   end
-
-  defp ref(row), do: row.registered_name || ProcessReader.local_pid(row.pid)
 
   ## The map
 
@@ -278,7 +266,7 @@ defmodule Phantom.Dashboard.Processes do
     <.page
       :let={result}
       id={@id}
-      title={@process}
+      title={process_title(@process, @detail)}
       nodes={@nodes}
       selected={@selected}
       picker_target={@picker_target}
@@ -340,7 +328,6 @@ defmodule Phantom.Dashboard.Processes do
           </tbody>
         </table>
       </div>
-      <.masked />
       <.around
         :if={result.drawn}
         id={@id}
@@ -354,6 +341,16 @@ defmodule Phantom.Dashboard.Processes do
     </.page>
     """
   end
+
+  # Processes of one name can have another label on each node.
+  defp process_title(process, %{ok?: true, result: %{rows: rows}}) do
+    case Enum.uniq_by(rows, & &1[:label]) do
+      [%{label: "" <> _} = row] -> ProcessReader.name(row)
+      _unlabeled_or_different -> process
+    end
+  end
+
+  defp process_title(process, _unread), do: process
 
   defp drawn?(result, node), do: match?(%{node: ^node}, result.drawn)
 
@@ -484,7 +481,7 @@ defmodule Phantom.Dashboard.Processes do
   defp boxes(row, id, order_by, group, base_path) do
     box = %{
       id: id,
-      lines: [ProcessReader.name(row), measure(row, order_by)],
+      lines: ProcessReader.name_lines(row) ++ [measure(row, order_by)],
       level: queue_level(row.message_queue_len),
       group: group
     }
@@ -521,6 +518,7 @@ defmodule Phantom.Dashboard.Processes do
   defp edge(:monitored_by, process, other), do: {other, :monitors, process}
   defp edge(relation, process, other), do: {process, relation, other}
 
+  defp lines(%{only: %{lines: lines}}), do: lines
   defp lines(%{kind: :named, name: name}), do: [name]
   defp lines(%{kind: :unnamed, only: %{id: id}} = group), do: [group.name, id]
   defp lines(%{kind: :port, only: %{id: id}}), do: [id]
@@ -560,8 +558,11 @@ defmodule Phantom.Dashboard.Processes do
   defp in_words(%{around: around}) do
     for {relation, words} <- @relations,
         [_ | _] = groups <- [Enum.filter(around, &(relation in &1.relations))] do
-      "#{words} #{Enum.map_join(groups, ", ", &Enum.join(lines(&1), ", "))}."
+      "#{words} #{Enum.map_join(groups, ", ", &words/1)}."
     end
     |> Enum.join(" ")
   end
+
+  defp words(%{only: %{lines: _lines, label: label}}), do: label
+  defp words(group), do: group |> lines() |> Enum.join(", ")
 end

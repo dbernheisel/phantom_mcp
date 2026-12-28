@@ -5,9 +5,10 @@
 - Security: `Phantom.Event.Webhook.DETSStore` creates its file's folder so that only
   the application's user can enter it. A folder that exists isn't changed: the store
   logs a warning when others have access to it, and `chmod 700` closes it.
-- Security: `runtime_ports` shows only the program of a port that runs a command, and
-  `runtime_errors` only the atoms and module names of a process's label. The rest can
-  hold a secret.
+- Security: `runtime_ports` shows only the program of a port that runs a command. The
+  rest can hold a secret.
+- Security: the label of a session's process has only the last 8 characters of the
+  session's ID. Whoever has a whole one can act as that client.
 - New: five runtime tools. The [Runtime Tools](guides/runtime_tools.md) guide describes
   each.
   - `runtime_system`: the OTP, Elixir, Phoenix and app versions, and every loaded
@@ -24,8 +25,11 @@
 - New: the earlier runtime tools read more. `runtime_ports` lists the sockets of Erlang's
   `socket` backend, and measures bytes per second with `window_ms`. `runtime_processes`
   takes `live_view`, ranks by `total_heap_size` and shows labels. `runtime_supervisors`
-  lists the processes linked to a worker. `runtime_memory` has I/O, run queues and
-  allocators. `runtime_oban` has each queue's jobs per minute with Oban Met.
+  lists the processes linked to a worker, and shows labels. `runtime_call_latency` shows the
+  labels of callers. Labels reach the model as they are, so don't put a secret in one.
+  Only the ID in a Phoenix socket's label is masked.
+  `runtime_memory` has I/O, run queues and allocators. `runtime_oban` has
+  each queue's jobs per minute with Oban Met.
 - New: `mount_runtime_tools` and `mount_dev_tools` take `:except`, which mounts every tool
   but those named.
 - New: read what the read-only runtime tools read from your own code, without an MCP

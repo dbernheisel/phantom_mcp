@@ -11,6 +11,7 @@ defmodule Phantom.Tools.Runtime.Collect do
   # rows already filtered, sorted and cut to `limit`.
 
   alias Phantom.Tools.Runtime.ErrorBuffer
+  alias Phantom.Tools.Runtime.PhoenixCollect
 
   # The drivers of the default backend's sockets.
   @inet_drivers ~w[tcp_inet udp_inet sctp_inet]
@@ -410,13 +411,20 @@ defmodule Phantom.Tools.Runtime.Collect do
     end
   end
 
-  # A node on 0.10.0-rc.1 or earlier sends no `:label`.
+  # A node on 0.10.0-rc.1 or earlier sends no `:live_view`.
   defp process_match?(row, opts) do
     contains?(row.registered_name, opts.registered_name) and
       contains?(row.initial_call, opts.initial_call) and
       opts.application in [nil, row.application] and
-      opts[:label] in [nil, row.label]
+      runs_live_view?(row.label, opts[:live_view])
   end
+
+  # LiveView labels its processes `{Phoenix.LiveView, view, topic}`.
+  defp runs_live_view?(_label, nil), do: true
+  defp runs_live_view?(nil, _live_view), do: false
+
+  defp runs_live_view?(label, live_view),
+    do: String.starts_with?(label, "{Phoenix.LiveView, #{live_view}, ")
 
   defp applications_by_master do
     for {app, _, _} <- Application.started_applications(),
@@ -446,14 +454,31 @@ defmodule Phantom.Tools.Runtime.Collect do
   defp label(%{{:dictionary, :"$process_label"} => label}) when label in [:undefined, nil],
     do: nil
 
-  defp label(%{{:dictionary, :"$process_label"} => label}), do: mask_label(label)
+  defp label(%{{:dictionary, :"$process_label"} => label}), do: format_label(label)
+
+  @doc "A process's label as text. It can be any term, so a long one is cut."
+  # The ID of a LiveView's socket holds the login token of `phx.gen.auth`.
+  def format_label({Phoenix.Socket, handler, "" <> id}),
+    do: inspect({Phoenix.Socket, handler, PhoenixCollect.mask_topic(id)})
+
+  def format_label(label), do: inspect(label, limit: 20, printable_limit: 200)
+
+  @doc "The label of a process of this node, or nil."
+  def label_of(pid) when is_pid(pid) and node(pid) == node() do
+    case Process.info(pid, [{:dictionary, :"$process_label"}]) do
+      nil -> nil
+      info -> info |> Map.new() |> label()
+    end
+  end
+
+  def label_of(_not_here), do: nil
 
   # Tuples nested deeper than this, and elements past this many, aren't shown.
   @label_depth 3
   @label_size 8
 
-  # A label can be any term and hold an ID or an email address. Fails closed:
-  # only atoms, module names among them, and the tuples around them stay.
+  # What labels that differ only in an ID have in common, to group them by:
+  # their atoms, module names among them, and the tuples around those.
   def mask_label(label, depth \\ 0)
   def mask_label(label, _depth) when is_atom(label), do: inspect(label)
 
@@ -757,7 +782,7 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   defp group_errors(%{errors: errors}, opts, notes) do
     errors
-    |> Enum.group_by(&{&1.who, &1.where, &1.why_key})
+    |> Enum.group_by(&{&1.who_key, &1.where, &1.why_key})
     |> Enum.map(fn {_key, [first | _] = group} ->
       latest = List.last(group)
 
@@ -805,6 +830,7 @@ defmodule Phantom.Tools.Runtime.Collect do
             status: child_status(child),
             type: type,
             module: child_module(modules),
+            label: label_of(child),
             linked_to: nil,
             error: nil
           }
@@ -827,6 +853,7 @@ defmodule Phantom.Tools.Runtime.Collect do
             status: nil,
             type: nil,
             module: nil,
+            label: nil,
             linked_to: nil,
             error: reason
           }
@@ -902,6 +929,7 @@ defmodule Phantom.Tools.Runtime.Collect do
       status: child_status(pid),
       type: :linked,
       module: initial_module(pid),
+      label: label_of(pid),
       linked_to: linked_to,
       error: nil
     }

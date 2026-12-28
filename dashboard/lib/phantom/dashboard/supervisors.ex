@@ -202,7 +202,7 @@ defmodule Phantom.Dashboard.Supervisors do
                 member={member(row, row.name, @node)}
                 base_path={@base_path}
               />
-              {" "}<code :if={row.module not in [nil, row.name]} class="mute">{row.module}</code>
+              {" "}<code :if={row.module} class="mute">{row.module}</code>
             </td>
             <td>
               {kind(row.kind)}

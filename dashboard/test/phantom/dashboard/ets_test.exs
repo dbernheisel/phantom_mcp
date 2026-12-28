@@ -36,6 +36,21 @@ defmodule Phantom.Dashboard.ETSTest do
     refute has_element?(view, "th", "Node")
   end
 
+  test "has the label of a table's owner first", %{test: test} do
+    owner =
+      start_supervised!(
+        {Agent,
+         fn ->
+           Process.set_label({:cache, 42})
+           :ets.new(test, [:named_table, :public])
+         end}
+      )
+
+    :ets.insert(test, for(number <- 1..50_000, do: {number, number}))
+    view = open("/runtime/ets")
+    assert has_element?(view, "tbody tr", "{:cache, 42} (#{inspect(owner)})")
+  end
+
   test "names each table's node while it shows all of them" do
     view = open("/runtime/ets?node=all")
     assert has_element?(view, "th", "Node")

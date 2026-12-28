@@ -11,6 +11,8 @@
   - System: versions, loaded applications, and the environment variables you name in `:env_keys`.
   - OS: the machine's CPU, memory, swap and disks. It needs `os_mon`.
   - Processes: the busiest processes, and any one in detail, with a map of those around it.
+    One with a label shows the label first, with its name or pid in parentheses. Labels
+    show as they are, but for the ID in a Phoenix socket's label.
   - Supervisors: each application's supervision tree, as a table or a map.
   - ETS: the tables with their memory and owners, and any one in detail, never its contents.
   - Ports: ports and sockets, any one in detail, and on request their bytes per second.

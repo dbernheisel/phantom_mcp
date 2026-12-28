@@ -71,6 +71,19 @@ defmodule Phantom.Dashboard.CallLatencyTest do
     assert has_element?(view, "input[name=target][value='MyApp.Billing']")
   end
 
+  test "has the label of a caller first" do
+    start_supervised!({Billing, MyApp.LabeledBilling})
+
+    Traffic.repeat(fn ->
+      Process.set_label({:checkout, 42})
+      Billing.charge(MyApp.LabeledBilling)
+    end)
+
+    view = measure(open_with_traffic(), "MyApp.LabeledBilling")
+    assert [[caller | _times]] = rows(view, "Callers")
+    assert caller =~ ~r/^{:checkout, 42} \(#PID<[\d.]+>\)$/
+  end
+
   test "says when the GenServer handled nothing" do
     start_supervised!({Billing, MyApp.Idle})
     view = measure(open(), "MyApp.Idle")

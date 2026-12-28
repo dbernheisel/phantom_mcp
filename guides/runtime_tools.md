@@ -249,21 +249,21 @@ and without CPU and memory limits. It wasn't tested on Kubernetes, on Linux
 outside a container, under runtimes that replace `/proc` such as LXCFS or
 gVisor, or on Windows, where `os_mon` has no CPU readings.
 
-A process's label, set with `Process.set_label/1`, can hold an ID or an email
-address. `runtime_processes`, `runtime_process` and `runtime_errors` read that
-one key of the process dictionary and keep only the label's atoms, module
-names among them, and the tuples around them. Everything else shows as `*`,
-strings, numbers, lists and maps included:
+A process's label, set with `Process.set_label/1`, is returned as Elixir writes
+it, such as `{:import_job, 42}`, by `runtime_processes`, `runtime_process`,
+`runtime_supervisors`, `runtime_call_latency` (for `callers`) and
+`runtime_errors`. They read that one key of the process dictionary, and cut a
+long label. `runtime_errors` puts errors whose labels differ only in a value,
+such as an ID, in one row, with the label of the latest.
 
-| Label | Shown as |
-| --- | --- |
-| `MyApp.Importer` | `MyApp.Importer` |
-| `{:import_job, 42}` | `{:import_job, *}` |
-| `{MyApp.Importer, {:page, 7}}` | `{MyApp.Importer, {:page, *}}` |
-| `"user@example.com"` | `*` |
-
-Tuples nested more than three deep show as `*`, and elements past the eighth
-as `...`. Don't make atoms from IDs or addresses: atoms always show.
+> #### Labels reach the model as they are {: .warning}
+>
+> A label can hold an ID, an email address or a token, and each tool that shows
+> it sends it to the model and whoever reads its output. Phoenix labels a channel
+> with its topic, such as `"room:42"`. Don't put a secret in a label.
+>
+> Only the ID in the label of a Phoenix socket is masked, such as
+> `"users_sessions:*"`, since `phx.gen.auth` puts the session token in it.
 
 `runtime_process` also reports a process's `group_leader`, `stack_size` in
 words, `garbage_collection` settings with the minor collections since the last
