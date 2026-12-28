@@ -8,7 +8,8 @@ defmodule Phantom.Dashboard.Flowchart do
     supervises: "-->",
     linked: "---",
     linked_only: "-.-",
-    monitors: "-. monitors .->"
+    monitors: "-. monitors .->",
+    sends: "-->"
   }
 
   @longest_line 60

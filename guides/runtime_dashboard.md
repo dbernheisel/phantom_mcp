@@ -106,6 +106,7 @@ shows.
 | DB pool | Each database connection pool as a box, with its connections checked out, idle or not connected, and the callers that wait for one outside it |
 | DB stats | One of the statistics the database of an Ecto repo keeps at a time, such as cache hits, index use, table sizes or locks |
 | Oban | Each queue with its available, executing and retryable jobs, how much of its limit it uses, and its oldest job's wait, never a job's args. With Oban Met, also its last ten minutes |
+| Broadway | Each pipeline with its processes and messages waiting, and the stages of one with their options, as a table or a map, never a message. With a buffer, also what each stage handled and failed in the last 10 minutes, how long it took and how busy it was. See [Broadway](#broadway) |
 
 A page reads when it opens, when you pick a node, when you [sort](#sort-a-table) it and when
 you pick **Refresh**. It never refreshes on its own, and its header says when it was read.
@@ -131,6 +132,8 @@ add when picked:
 - **Oban** needs `oban`. Add `oban_met` too for how many jobs finish and fail
   per minute, how long they run and wait, and the jobs available over the last
   ten minutes.
+- **Broadway** needs `broadway`. Add a [buffer](#broadway) too for what each stage
+  handles and fails, how long it takes and how busy it is.
 
 **Errors** is never dimmed, but needs a `Phantom.Tools.Runtime.ErrorBuffer` in
 your supervision tree, which keeps the latest 500 errors. Without one, the page
@@ -169,6 +172,7 @@ table of a page has its own sort:
 | Phoenix | The most processes first | Every column of channels and LiveViews |
 | DB stats | In the order the database returned them | Every column |
 | Oban | The most available jobs first | Every column |
+| Broadway | The pipelines that fail most first, or without a buffer those with the most messages waiting, and the stages in the order messages go through them | Every column |
 
 The page sorts all the rows before it cuts them, so the ones it shows are the first of all
 of them. A row without a value in the column, such as a port without a peer, is last in both
@@ -176,7 +180,8 @@ directions. IP addresses and the numbers in a client's version sort as numbers. 
 one that only asked questions counts as 0% in **Failed**.
 
 Some tables open in an order that no column has: A2A's requests, Supervisors, Metrics, Call
-latency's messages, what a process did on Trace, and many statistics on DB stats. A line above
+latency's messages, what a process did on Trace, a pipeline's stages on Broadway, and many
+statistics on DB stats. A line above
 them says so. To get that order back after you sort them, open the page again, or on DB stats
 pick another statistic. By **State**, tasks go from stuck to
 cancelled, and not from A to Z. By **Received**, Session trace has the latest 20 in both
@@ -193,13 +198,14 @@ sorted by **Router** when there is only one.
   before 1.2 MB. On Metrics, sizes come before durations, and both before other units.
 - On **Oban**, **Limit used** sorts by the share, and **Available, 10 min** by the most there
   were in one of those minutes.
+- On **Broadway**, **Busiest stage** sorts by how busy that stage is.
 - A table of one row has nothing to pick on Overview, System, OS, Supervisors, Call latency,
-  Metrics, Trace, Phoenix, DB stats and Oban. On the other pages its headers can still be picked.
-- With all nodes picked, Metrics, Trace, Phoenix, DB stats and Oban show the first 100 of all
+  Metrics, Trace, Phoenix, DB stats, Oban and Broadway. On the other pages its headers can still be picked.
+- With all nodes picked, Metrics, Trace, Phoenix, DB stats, Oban and Broadway show the first 100 of all
   nodes together, and not of each. Call latency has its own tables for each node.
 - **DB pool** has no table to sort, and neither has **Worth a look**, which has the worst first.
 
-Metrics, Call latency, Trace, Phoenix, DB stats and Oban read up to 5,000 rows and show the
+Metrics, Call latency, Trace, Phoenix, DB stats, Oban and Broadway read up to 5,000 rows and show the
 first 100 of them. When there are more than 5,000, the page says that a sort leaves out the
 rest. Supervisors sorts the children it read, 1,000 on each node.
 
@@ -775,6 +781,40 @@ highlight it too, add [Lumis](https://lumis.sh) and its SQL parser in `mix.exs`:
 Nodes that share a database return the same statistics and jobs, so with all of
 them picked, each is listed once for each node.
 
+## Broadway
+
+The page lists the [Broadway](https://hexdocs.pm/broadway) pipelines on the node
+picked. Pick one to see its stages: its producers, its processors, and each batcher
+with its batch processors. It needs neither `broadway_dashboard` nor
+`phoenix_live_dashboard`.
+
+Broadway doesn't count what a pipeline does. To see that, add a buffer to your
+supervision tree, before your pipelines:
+
+```elixir
+children = [
+  # ...
+  Phantom.Tools.Runtime.BroadwayBuffer,
+  MyApp.Pipeline
+]
+```
+
+It counts the last 10 minutes of the pipelines on its own node, or since it started, so
+each node needs one. If yours has another name, give it as `:broadway_buffer` in
+`:runtime_opts`.
+
+- **Failed/min** counts a message that raised or that your code marked as failed. The
+  ones a batch processor failed count for the pipeline too.
+- **p95 time** is for one message in the processors, and for one batch in the batch
+  processors.
+- **Busy** is the share of their time that a stage's processes worked. Give a stage near
+  100% a higher `:concurrency`, or make its work shorter.
+- **Processes** says **3 of 5** while some of a stage's processes don't run.
+
+Producers have no such figures, because Broadway has no telemetry for them. The page
+changes nothing, and never shows a message, its data or its metadata, or the options of a
+producer's module.
+
 ## Nodes
 
 Each page opens on the node that serves it, except Worth a look, Tasks and Session trace,
@@ -931,7 +971,8 @@ The pages are `Phantom.Dashboard.WorthALook`, `Phantom.Dashboard.Calls`,
 `Phantom.Dashboard.CallLatency`,
 `Phantom.Dashboard.Metrics`, `Phantom.Dashboard.Trace`,
 `Phantom.Dashboard.Phoenix`, `Phantom.Dashboard.DBPool`,
-`Phantom.Dashboard.DBStats` and `Phantom.Dashboard.Oban`. Each takes
+`Phantom.Dashboard.DBStats`, `Phantom.Dashboard.Oban` and
+`Phantom.Dashboard.Broadway`. Each takes
 `runtime_opts` too.
 
 It keeps its node picker and Refresh, and takes your application's styles. The
@@ -941,7 +982,7 @@ colors it.
 
 On Processes, those around a process are text there, not links.
 
-Processes and Supervisors have no maps there, and Session trace no diagram, until your application serves the
+Processes, Supervisors and Broadway have no maps there, and Session trace no diagram, until your application serves the
 script that draws them. Copy
 `deps/phantom_mcp_dashboard/assets/pele.min.js` to `priv/static/assets`, add the
 hook to your `app.js`:

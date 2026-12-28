@@ -65,7 +65,8 @@ defmodule Phantom.Dashboard.LiveTest do
           phoenix: "Phoenix",
           "db-pool": "DB pool",
           "db-stats": "DB stats",
-          oban: "Oban"
+          oban: "Oban",
+          broadway: "Broadway"
         ] do
       {:ok, view, _html} = live(build_conn(), "/runtime/#{path}")
       assert has_element?(view, "##{path} h1", title)
@@ -76,7 +77,7 @@ defmodule Phantom.Dashboard.LiveTest do
   test "only the pages with a map say where the script is that draws one" do
     for path <-
           ~w[worth-a-look calls clients registry tasks a2a auth-failures session-trace overview system os ets ports errors call-latency
-             metrics trace phoenix db-pool db-stats oban] do
+             metrics trace phoenix db-pool db-stats oban broadway] do
       refute has_element?(open("/runtime/#{path}"), "[data-script]")
     end
 

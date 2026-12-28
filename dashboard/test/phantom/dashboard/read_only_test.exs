@@ -33,13 +33,14 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
     Dashboard.Phoenix,
     Dashboard.DBPool,
     Dashboard.DBStats,
-    Dashboard.Oban
+    Dashboard.Oban,
+    Dashboard.Broadway
   ]
 
   # Every event a page's markup can send. Each reads, or changes only what's shown.
   @events ~w[allocators change_target close_port close_process close_table find_calls open_port open_process open_table recount refresh show_caller
-             runtime_open_page select_application select_node select_query select_repo show show_kind show_more show_next show_previous
-             sort sort_callers sort_ended sort_failures sort_history sort_not_here sort_reasons sort_recent sort_requests sort_rows sort_tasks sort_waiting sort_webhooks start_measuring start_trace
+             runtime_open_page select_application select_node select_pipeline select_query select_repo show show_kind show_more show_next show_previous
+             sort sort_callers sort_ended sort_failures sort_history sort_not_here sort_reasons sort_recent sort_requests sort_rows sort_stages sort_tasks sort_waiting sort_webhooks start_measuring start_trace
              stop_measuring toggle_call toggle_failure turn_page]
 
   test "no page handles an event that kills a process" do
@@ -58,7 +59,7 @@ defmodule Phantom.Dashboard.ReadOnlyTest do
   test "no page's markup sends any other event" do
     paths =
       ~w[worth-a-look calls clients registry tasks a2a auth-failures session-trace overview system os processes supervisors ets ports errors
-         call-latency metrics trace phoenix db-pool db-stats oban] ++
+         call-latency metrics trace phoenix db-pool db-stats oban broadway] ++
         [
           "ports?port=%23Port<0.0>",
           "processes?process=Phantom.Dashboard.Supervisor",

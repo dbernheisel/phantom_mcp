@@ -805,6 +805,15 @@ defmodule Phantom.Dashboard.Components do
   def error_level(_rate), do: nil
 
   @doc """
+  How many there were a minute, with a decimal below 100.
+
+      iex> Enum.map([0.0, 99.94, 1_240.0], &Phantom.Dashboard.Components.format_rate/1)
+      ["0.0", "99.9", "1,240"]
+  """
+  def format_rate(rate) when rate < 100, do: :erlang.float_to_binary(rate, decimals: 1)
+  def format_rate(rate), do: rate |> round() |> format_number()
+
+  @doc """
   A share as a percentage.
 
       iex> Enum.map([nil, 0.0, 0.0001, 0.142, 1.0], &Phantom.Dashboard.Components.format_percent/1)

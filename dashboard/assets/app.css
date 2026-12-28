@@ -397,6 +397,12 @@ code {
   margin-left: 8px;
 }
 
+.page button.link[aria-pressed="true"],
+.page button.link[aria-pressed="true"] code {
+  color: var(--ink);
+  font-weight: 650;
+}
+
 .page button.link:disabled {
   color: var(--mute);
   cursor: default;
