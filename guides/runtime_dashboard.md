@@ -555,7 +555,9 @@ session token in it.
 
 Processes and Supervisors each have a **Map** beside the table. On Processes,
 it draws the 5 with the most of the column you sorted by, in either direction, and who
-monitors them. On Supervisors, it draws the tree, with a number in place of the children
+monitors them. The table opens sorted by **Messages waiting**, so the map is empty when no
+process has messages waiting. To fill it, sort the table by **Memory**, **Heap (words)** or
+**Reductions**. On Supervisors, it draws the tree, with a number in place of the children
 where a supervisor has more than 10. The dashboard serves the script that draws them, [Pele](https://pele.run),
 itself, and loads it with the first map or diagram you open.
 

@@ -314,7 +314,7 @@ defmodule Phantom.Dashboard.ProcessesTest do
       running(ShopWeb.HomeLive, :dashboard_shop_idle)
       view = open("/runtime/processes?live_view=ShopWeb.HomeLive")
       click(view, ".seg button", "Map")
-      assert has_element?(view, "#processes p", "No messages are waiting.")
+      assert has_element?(view, "#processes p", "The map is empty because")
       refute has_element?(view, "#processes p", "No process is running this LiveView.")
 
       for order <- ["Messages waiting", "Memory"] do
@@ -324,7 +324,7 @@ defmodule Phantom.Dashboard.ProcessesTest do
         view |> element("#processes-nodes") |> render_change(%{"node" => to_string(other)})
         render_async(view, @timeout)
         assert has_element?(view, "#processes p", "No process is running this LiveView.")
-        refute has_element?(view, "#processes p", "No messages are waiting.")
+        refute has_element?(view, "#processes p", "The map is empty")
       end
     end
 
@@ -674,12 +674,43 @@ defmodule Phantom.Dashboard.ProcessesTest do
              )
     end
 
-    test "says so when no messages are waiting" do
+    test "says why it's empty, and which columns draw it, sorted either way" do
       other = peer(:dashboard_idle)
       view = open("/runtime/processes?node=#{other}")
-      click(view, ".seg button", "Map")
-      assert has_element?(view, "#processes", "No messages are waiting")
-      refute has_element?(view, "[phx-hook]")
+
+      for direction <- ["descending", "ascending"] do
+        assert has_element?(view, "th[aria-sort=#{direction}]", "Messages waiting")
+        click(view, ".seg button", "Map")
+
+        for sentence <- [
+              "The map is empty because no process here has messages waiting.",
+              "the 5 processes with the most of the column the table is sorted by, now Messages waiting.",
+              "To fill the map, sort the table by Memory, Heap (words) or Reductions."
+            ],
+            do: assert(has_element?(view, "#processes p", sentence))
+
+        refute has_element?(view, "[phx-hook]")
+        click(view, ".seg button", "Table")
+        click(view, "th button", "Messages waiting")
+      end
+    end
+
+    test "draws by each column that the empty map names" do
+      other = peer(:dashboard_idle_drawn)
+      view = open("/runtime/processes?node=#{other}")
+
+      for {column, noun} <- [
+            {"Memory", "memory"},
+            {"Heap (words)", "heap"},
+            {"Reductions", "reductions"}
+          ] do
+        click(view, "th button", column)
+        click(view, ".seg button", "Map")
+        assert has_element?(view, "header .meta", "The 5 with the most #{noun}")
+        assert has_element?(view, "[phx-hook=RuntimeMap]")
+        refute has_element?(view, "#processes p", "The map is empty")
+        click(view, ".seg button", "Table")
+      end
     end
 
     test "draws the largest when the table is sorted by memory, least first" do
