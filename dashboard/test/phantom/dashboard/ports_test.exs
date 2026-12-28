@@ -172,6 +172,23 @@ defmodule Phantom.Dashboard.PortsTest do
       assert has_element?(view, "th[aria-sort=descending]", "Queue")
     end
 
+    # The rows stay until they're read without a window, and so do their headers.
+    test "isn't sorted by after it's stopped" do
+      for by <- ~w[input output] do
+        view = open_alone(max_rows: 1, max_window_ms: 20)
+        click(view, "header button", "Measure traffic")
+        view |> element("header button", "Stop measuring") |> render_click()
+        view |> with_target("[data-phx-component]") |> render_click("sort", %{"by" => by})
+
+        for _ <- 1..2 do
+          render_async(view, @timeout)
+          assert has_element?(view, "th[aria-sort=descending]", "Queue")
+          assert has_element?(view, "header .meta", "most bytes waiting first")
+          view |> element("header button", "Refresh") |> render_click()
+        end
+      end
+    end
+
     test "can't be measured when the host allows no window" do
       refute has_element?(open_alone(max_window_ms: 0), "header button", "Measure traffic")
     end

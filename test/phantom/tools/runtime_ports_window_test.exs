@@ -18,14 +18,14 @@ defmodule Phantom.Tools.RuntimePortsWindowTest do
   # With room for the ports of the tests running at the same time.
   @all [max_rows: 10_000, max_bytes: 10_000_000]
 
-  # Both ends of a connection that already carried some bytes each way.
+  # Both ends of a connection that already carried bytes, more from the client.
   defp connected(opts) do
     {:ok, listener} = :gen_tcp.listen(0, opts ++ [ip: @loopback, active: false, mode: :binary])
     {:ok, port} = :inet.port(listener)
     {:ok, client} = :gen_tcp.connect(@loopback, port, opts ++ [active: false, mode: :binary])
     {:ok, server} = :gen_tcp.accept(listener)
     transfer(client, server, 700)
-    transfer(server, client, 700)
+    transfer(server, client, 400)
     {client, server}
   end
 
@@ -118,21 +118,26 @@ defmodule Phantom.Tools.RuntimePortsWindowTest do
       {client, server} = connected(opts)
       transfer(client, server, 300)
       {:ok, %{rows: rows}} = Runtime.ports(args, @all)
-      assert %{input: 700, output: 1_000} = row_of(rows, client)
-      assert %{input: 1_000, output: 700} = row_of(rows, server)
+      assert %{input: 400, output: 1_000} = row_of(rows, client)
+      assert %{input: 1_000, output: 400} = row_of(rows, server)
     end
   end
 
   test "has the bytes in and out of a port that isn't a socket" do
-    cat = Port.open({:spawn_executable, System.find_executable("cat")}, [:binary])
+    twice = "while read line; do echo $line$line; done"
+    port = Port.open({:spawn_executable, "/bin/sh"}, [:binary, args: ["-c", twice]])
+    write_twice(port, "123456")
 
-    %{rows: rows} =
-      measure(200, fn ->
-        Port.command(cat, "12345")
-        assert_receive {^cat, {:data, "12345"}}
-      end)
+    %{rows: rows} = measure(200, fn -> write_twice(port, "1234") end)
 
-    assert %{input_delta: 5, output_delta: 5} = Enum.find(rows, &(&1.port == cat))
+    assert %{input_delta: 9, output_delta: 5} = row = Enum.find(rows, &(&1.port == port))
+    assert %{input: 22, output: 12} = row
+  end
+
+  defp write_twice(port, text) do
+    Port.command(port, text <> "\n")
+    answer = text <> text <> "\n"
+    assert_receive {^port, {:data, ^answer}}, 1_000
   end
 
   test "leaves out what opens or closes during the window, on both backends" do
@@ -170,6 +175,31 @@ defmodule Phantom.Tools.RuntimePortsWindowTest do
     assert first == row_of([first], server)
   end
 
+  test "ranks a busy connection above one with a larger total" do
+    {idle_client, idle_server} = connected([])
+    for _ <- 1..20, do: transfer(idle_client, idle_server, 100_000)
+    {client, server} = connected([])
+    start_supervised!({Task, fn -> keep_sending(client, server) end})
+
+    for {by, busy, idle} <- [{"input", server, idle_server}, {"output", client, idle_client}] do
+      {:ok, %{rows: rows}} = Runtime.ports(%{"order_by" => by, "window_ms" => 100}, @all)
+      assert place(rows, busy) < place(rows, idle)
+      {:ok, %{rows: rows}} = Runtime.ports(%{"order_by" => by}, @all)
+      assert place(rows, idle) < place(rows, busy)
+    end
+  end
+
+  defp keep_sending(client, server) do
+    transfer(client, server, 1_000)
+
+    receive do
+    after
+      5 -> keep_sending(client, server)
+    end
+  end
+
+  defp place(rows, socket), do: Enum.find_index(rows, &(&1 == row_of(rows, socket)))
+
   test "input and output are the rates to sort by with a window, and the totals without" do
     {_client, _server} = connected([])
 
@@ -205,6 +235,11 @@ defmodule Phantom.Tools.RuntimePortsWindowTest do
   test "a window is cut to max_window_ms, and says so" do
     assert {:ok, %{notes: notes}} = Runtime.ports(%{"window_ms" => 60_000}, max_window_ms: 5)
     assert "window_ms was cut to 5." in notes
+  end
+
+  test "a window comes on top of the time a node has to answer" do
+    args = %{"window_ms" => 600}
+    assert {:ok, %{rows: [_ | _], errors: []}} = Runtime.ports(args, [timeout: 500] ++ @all)
   end
 
   test "answers a node on 0.10.0-rc.1, which sends no window" do

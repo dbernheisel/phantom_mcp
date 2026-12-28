@@ -49,11 +49,8 @@ defmodule Phantom.Dashboard.Ports do
   def handle_event("start_measuring", _params, socket),
     do: {:noreply, socket |> assign(measuring: true, sort: {"input", :desc}) |> read()}
 
-  def handle_event("stop_measuring", _params, socket) do
-    {by, _direction} = sort = socket.assigns.sort
-    sort = if by in @rates, do: @default_sort, else: sort
-    {:noreply, socket |> assign(measuring: false, sort: sort) |> read()}
-  end
+  def handle_event("stop_measuring", _params, socket),
+    do: {:noreply, socket |> assign(measuring: false) |> read()}
 
   def handle_event("sort", %{"by" => by}, socket)
       when by in ~w[name node type state local_address peer_address queue_size] or by in @rates,
@@ -64,11 +61,18 @@ defmodule Phantom.Dashboard.Ports do
 
   defp read(%{assigns: %{port: nil, measuring: measuring, runtime_opts: opts}} = socket) do
     window_ms = if measuring, do: window_ms(opts), else: 0
-    Page.read_sorted(socket, :ports, &read_ports(&1, &2, window_ms), @default_sort)
+
+    socket
+    |> assign(sort: measured_sort(socket.assigns.sort, window_ms))
+    |> Page.read_sorted(:ports, &read_ports(&1, &2, window_ms), @default_sort)
   end
 
   defp read(%{assigns: %{port: port}} = socket),
     do: Page.read(socket, :detail, &PortReader.on_each_node/2, %{"port" => port})
+
+  # The rates' headers stay until the rows are read without a window, and can be picked.
+  defp measured_sort({by, _direction}, 0) when by in @rates, do: @default_sort
+  defp measured_sort(sort, _window_ms), do: sort
 
   # With its window, for the rows to keep until they're read with another.
   defp read_ports(args, opts, window_ms) do

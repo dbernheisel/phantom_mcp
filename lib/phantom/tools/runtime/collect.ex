@@ -590,7 +590,7 @@ defmodule Phantom.Tools.Runtime.Collect do
   def port_row(port) when is_port(port) do
     with [_ | _] = info <- Port.info(port),
          {:queue_size, queue_size} <- Port.info(port, :queue_size),
-         [{input, output}] <- port_bytes(port) do
+         [{input, output}] <- driver_bytes(port, to_string(info[:name])) do
       name = program(info[:name])
 
       row =
