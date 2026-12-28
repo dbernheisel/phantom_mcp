@@ -1,6 +1,7 @@
 defmodule Phantom.Tools.RuntimeSortTest do
-  # How the reading functions sort from code, before they cut.
-  use ExUnit.Case, async: true
+  # How the reading functions sort from code, before they cut. Not async: the
+  # errors these tests log are heard by every capture_log/1 that's open.
+  use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
 
@@ -231,13 +232,29 @@ defmodule Phantom.Tools.RuntimeSortTest do
         for {name, times, raises} <- [
               {:"#{test} a", 2, &__MODULE__.key_error/0},
               {:"#{test} b", 1, &__MODULE__.argument_error/0},
-              {:"#{test} c", 3, &__MODULE__.key_error/0}
+              {:"#{test} c", 3, &__MODULE__.key_error/0},
+              {:"another test's", 1, &__MODULE__.key_error/0}
             ],
             _time <- 1..times,
             do: crash(name, raises)
       end)
 
-      %{opts: [buffer: test]}
+      %{opts: [buffer: own_errors(test)]}
+    end
+
+    # The buffer hears every error on the node, also those of the tests that run at
+    # the same time, which would be the latest, or take a limited read's only row.
+    defp own_errors(test) do
+      own = :ets.new(:"#{test} own", [:named_table])
+
+      rows =
+        Enum.filter(:ets.tab2list(test), fn
+          {:counter, _counter, _max} -> true
+          {_slot, %{who: who}} -> who in for(name <- ~w[a b c], do: inspect(:"#{test} #{name}"))
+        end)
+
+      :ets.insert(own, rows)
+      own
     end
 
     def key_error, do: raise(KeyError, key: :a, term: %{})
@@ -251,7 +268,7 @@ defmodule Phantom.Tools.RuntimeSortTest do
         end)
 
       ref = Process.monitor(pid)
-      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+      receive do: ({:DOWN, ^ref, :process, ^pid, _reason} -> :ok)
     end
 
     defp who(rows), do: Enum.map_join(rows, &String.at(&1.who, -2))

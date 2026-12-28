@@ -2493,6 +2493,13 @@ defmodule Phantom.Router do
   defp handler_raised(kind, reason, stacktrace, params, %{request: request} = session) do
     request_id = Process.get(:phantom_tool_request_id)
     answered = %{request | id: request_id, call: Process.get(:phantom_tool_call)}
+    adopter = Process.get(:phantom_adopter)
+
+    # The session hears it before the event is out: a stream that closes in between
+    # would end the request twice. As it closes, the session stops this process,
+    # which waits until the event is out.
+    trap_exit = Process.flag(:trap_exit, true)
+    send(adopter, {:phantom_ended, request_id})
 
     Telemetry.exception(answered, session, kind, reason, stacktrace, %{
       params: redact_handler_params(request.spec, params, request),
@@ -2500,7 +2507,15 @@ defmodule Phantom.Router do
       session: session
     })
 
-    send(Process.get(:phantom_adopter), {:phantom_ended, request_id})
+    Process.flag(:trap_exit, trap_exit)
+
+    # Never answer once stopped: the adopter may be a connection's process, which
+    # serves the next request.
+    receive do
+      {:EXIT, ^adopter, reason} -> exit(reason)
+    after
+      0 -> :ok
+    end
   end
 
   # An elicitation's answer is masked before it's merged in, as in the request:

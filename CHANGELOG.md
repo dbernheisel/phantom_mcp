@@ -65,6 +65,9 @@
   handler had run. A request that raises emits only
   `[:phantom, :dispatch, :exception]`, now with a `duration`, and one whose handler
   throws or exits emits it too.
+- Fix: a stream that closes after a tool or prompt emitted `[:phantom, :dispatch, :exception]`
+  no longer emits `[:phantom, :dispatch, :stop]` for the same call, with the outcome
+  `:cancelled`.
 - Fix: a tool or prompt called in an HTTP batch is answered when another request
   follows it. The next request made Phantom forget it, and its response never came.
 
