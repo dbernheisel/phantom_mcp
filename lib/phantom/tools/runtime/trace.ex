@@ -8,6 +8,7 @@ defmodule Phantom.Tools.Runtime.Trace do
   # message kinds, function names, exit reason classes. Never message contents.
 
   alias Phantom.Tools.Runtime.CallLatency
+  alias Phantom.Tools.Runtime.Durations
 
   @session_name :phantom_runtime_trace
 
@@ -63,21 +64,8 @@ defmodule Phantom.Tools.Runtime.Trace do
     Process.sleep(window_ms)
 
     rows =
-      for {function, arity} <- module.module_info(:functions),
-          {:call_time, [_ | _] = per_process} <-
-            [:trace.info(session, {module, function, arity}, :call_time)] do
-        {calls, time_us} =
-          Enum.reduce(per_process, {0, 0}, fn {_pid, count, s, us}, {calls, time} ->
-            {calls + count, time + s * 1_000_000 + us}
-          end)
-
-        %{
-          node: node(),
-          function: Exception.format_mfa(module, function, arity),
-          calls: calls,
-          time_us: time_us
-        }
-      end
+      for {function, calls, time_us} <- call_times(session, module),
+          do: %{node: node(), function: function, calls: calls, time_us: time_us}
 
     {:ok, %{rows: Enum.sort_by(rows, & &1.time_us, :desc), capped: false}}
   end
@@ -85,10 +73,28 @@ defmodule Phantom.Tools.Runtime.Trace do
   defp trace("call_latency", session, target, window_ms, max_events),
     do: CallLatency.trace(session, target, window_ms, max_events)
 
+  defp trace("durations", session, target, window_ms, max_events),
+    do: Durations.trace(session, target, window_ms, max_events)
+
   defp trace("exits", session, target, window_ms, max_events) do
     :trace.process(session, target, true, [:procs])
     {events, capped} = collect(deadline(window_ms), max_events, &exit_of?(&1, target))
     {:ok, %{rows: Enum.map(events, &event_row/1), capped: capped}}
+  end
+
+  @doc false
+  # The calls and time of each function called since its `call_time` trace began.
+  def call_times(session, module) do
+    for {function, arity} <- module.module_info(:functions),
+        {:call_time, [_ | _] = per_process} <-
+          [:trace.info(session, {module, function, arity}, :call_time)] do
+      {calls, time_us} =
+        Enum.reduce(per_process, {0, 0}, fn {_pid, count, s, us}, {calls, time} ->
+          {calls + count, time + s * 1_000_000 + us}
+        end)
+
+      {Exception.format_mfa(module, function, arity), calls, time_us}
+    end
   end
 
   defp deadline(window_ms), do: System.monotonic_time(:millisecond) + window_ms
