@@ -7,6 +7,7 @@ defmodule Phantom.Dashboard.SortTest do
   import Phoenix.LiveViewTest
 
   alias Phantom.DashboardTest.Peer
+  alias Phantom.Tools.Runtime
 
   @endpoint Phantom.DashboardTest.Endpoint
   @timeout to_timeout(second: 5)
@@ -138,18 +139,43 @@ defmodule Phantom.Dashboard.SortTest do
   end
 
   describe "Ports" do
-    # More ports than a page has. The last ones opened aren't among the first 100, as no
-    # port has bytes waiting.
+    # More ports than a page has.
     setup do
-      for _ <- 1..110, do: {:ok, _} = :gen_udp.open(0, ip: {127, 0, 0, 1})
-      {:ok, any} = :gen_udp.open(0, ip: {0, 0, 0, 0})
-      {:ok, _socket} = :gen_udp.open(0, inet_backend: :socket, ip: {127, 0, 0, 1})
-      {:ok, listener} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
+      {:ok, listener} = :gen_tcp.listen(0, ip: {127, 0, 0, 1}, active: false, recbuf: 1_024)
       {:ok, at} = :inet.port(listener)
       {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, at, [])
+      {:ok, _server} = :gen_tcp.accept(listener)
       {:ok, client} = :inet.port(client)
+      for _ <- 1..110, do: open_udp([ip: {127, 0, 0, 1}], client)
+      open_udp([inet_backend: :socket, ip: {127, 0, 0, 1}], client)
+      {:ok, any} = :gen_udp.open(0, ip: {0, 0, 0, 0})
       {:ok, any} = :inet.port(any)
-      %{client: "127.0.0.1:#{client}", any: "0.0.0.0:#{any}"}
+      %{client: "127.0.0.1:#{client}", any: "0.0.0.0:#{any}", listener: listener}
+    end
+
+    # A UDP socket can get the number of a TCP one, and then has the same address in the
+    # table. It stays open until another is, so that one can't get the same number.
+    defp open_udp(opts, taken) do
+      {:ok, socket} = :gen_udp.open(0, opts)
+
+      if :inet.port(socket) == {:ok, taken} do
+        open_udp(opts, taken)
+        :gen_udp.close(socket)
+      end
+    end
+
+    # Connections with more bytes waiting than their buffers hold, as nobody reads them. Only
+    # clients of the same listener are sure to have other numbers than the first one's.
+    defp open_waiting(listener, count) do
+      {:ok, at} = :inet.port(listener)
+      opts = [active: false, sndbuf: 1_024, linger: {true, 0}]
+      sent = String.duplicate("a", 1_000_000)
+
+      for _ <- 1..count do
+        {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, at, opts)
+        {:ok, _server} = :gen_tcp.accept(listener)
+        :ok = :gen_tcp.send(client, sent)
+      end
     end
 
     defp address(text) do
@@ -158,7 +184,9 @@ defmodule Phantom.Dashboard.SortTest do
       {tuple_size(ip), ip, String.to_integer(port)}
     end
 
-    test "opens with the most bytes waiting first, which its header marks", %{client: client} do
+    test "opens with the most bytes waiting first, which its header marks", context do
+      # A whole page, so the order of those without doesn't matter.
+      open_waiting(context.listener, 100)
       view = open("/runtime/ports")
       assert has_element?(view, "th.num[aria-sort=descending]", "Queue")
 
@@ -169,7 +197,8 @@ defmodule Phantom.Dashboard.SortTest do
              )
 
       assert_sorted(cells(view, 6), :desc, &bytes/1)
-      refute client in cells(view, 4)
+      assert Enum.all?(cells(view, 6), &(bytes(&1) > 0))
+      refute context.client in cells(view, 4)
     end
 
     test "sorts by each column before it cuts to 100", %{client: client, any: any} do
@@ -222,9 +251,18 @@ defmodule Phantom.Dashboard.SortTest do
     end
   end
 
-  test "stays on Refresh and on another node" do
-    {peer, other} = Peer.start(:dashboard_sorted)
+  # A new node loads each module when it's first called, which can take seconds on a busy
+  # machine. It reads once before a page waits for it.
+  defp start_peer(name) do
+    {peer, other} = Peer.start(name)
     on_exit(fn -> Peer.stop(peer, other) end)
+    opts = [timeout: to_timeout(minute: 1)]
+    for read <- [:ets, :ports], do: {:ok, _} = :erpc.call(other, Runtime, read, [%{}, opts])
+    other
+  end
+
+  test "stays on Refresh and on another node" do
+    other = start_peer(:dashboard_sorted)
 
     for {page, column} <- [{"ets", 3}, {"ports", 2}] do
       view = open("/runtime/#{page}")
@@ -244,8 +282,7 @@ defmodule Phantom.Dashboard.SortTest do
   end
 
   test "by node is only for all of them, and one opens in its own order again" do
-    {peer, other} = Peer.start(:dashboard_a_sorted)
-    on_exit(fn -> Peer.stop(peer, other) end)
+    other = start_peer(:dashboard_a_sorted)
     # The other's tables are first, and this one's when it's the other way.
     [first, last] = Enum.sort([to_string(node()), to_string(other)])
 

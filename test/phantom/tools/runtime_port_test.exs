@@ -19,12 +19,18 @@ defmodule Phantom.Tools.RuntimePortTest do
     row
   end
 
-  # With room for the ports of the tests running at the same time.
+  # With room for the ports of the tests running at the same time. One of them can have the
+  # same address, since TCP and UDP number their ports apart.
   defp listed(socket) do
     {:ok, port} = :inet.port(socket)
     {:ok, %{rows: rows}} = Runtime.ports(%{}, max_rows: 10_000, max_bytes: 10_000_000)
-    Enum.find(rows, &(&1.local_address == "127.0.0.1:#{port}"))
+    row = Enum.find(rows, &(ref(socket) in [&1.port, &1.socket]))
+    assert row.local_address == "127.0.0.1:#{port}"
+    row
   end
+
+  defp ref({:"$inet", _module, {_server, socket}}), do: to_string(:socket.to_list(socket))
+  defp ref(port), do: inspect(port)
 
   # A client that sent "hello" to its server, and got "hi" back.
   defp connected(opts) do
@@ -74,7 +80,7 @@ defmodule Phantom.Tools.RuntimePortTest do
     assert_receive :received
     {:ok, {_ip, client_port}} = :ssl.sockname(socket)
     keys = for config <- [server, client], {_type, der} <- [config[:key]], do: der
-    %{client: at_port(client_port), server: at_peer(client_port), keys: keys}
+    %{client: find_port(client_port, port), server: find_port(port, client_port), keys: keys}
   end
 
   # The client that gets it doesn't check who signed it.
@@ -86,11 +92,13 @@ defmodule Phantom.Tools.RuntimePortTest do
     Keyword.put(config, :cert, :public_key.pkix_sign(certificate, key))
   end
 
-  defp at_port(port), do: find_port(&(:inet.sockname(&1) == {:ok, {@loopback, port}}))
-  defp at_peer(port), do: find_port(&(:inet.peername(&1) == {:ok, {@loopback, port}}))
-
-  defp find_port(match?) do
-    Enum.find(Port.list(), &(Port.info(&1, :name) == {:name, ~c"tcp_inet"} and match?.(&1)))
+  # By both ends, since Linux gives clients of different servers the same number.
+  defp find_port(local, peer) do
+    Enum.find(Port.list(), fn port ->
+      Port.info(port, :name) == {:name, ~c"tcp_inet"} and
+        :inet.sockname(port) == {:ok, {@loopback, local}} and
+        :inet.peername(port) == {:ok, {@loopback, peer}}
+    end)
   end
 
   defp owner(port), do: port |> Port.info(:connected) |> elem(1)
