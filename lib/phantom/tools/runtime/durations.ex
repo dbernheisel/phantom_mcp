@@ -19,9 +19,9 @@ defmodule Phantom.Tools.Runtime.Durations do
   # any reader empties it. So calls are first counted, without messages, and the
   # trace doesn't start when there are too many. In case they come later, the
   # tracer is a process of its own that looks at its mailbox before each message
-  # and exits when it's too long, as redbug's and recon's do. A process that
-  # exited gets no more messages, while ending the session takes long enough on
-  # a busy node for millions more to arrive.
+  # and exits when it's too long, as redbug's does. A process that exited gets no
+  # more messages, while ending the session takes long enough on a busy node for
+  # millions more to arrive.
 
   alias Phantom.Tools.Runtime.CallLatency
   alias Phantom.Tools.Runtime.Trace
