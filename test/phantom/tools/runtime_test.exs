@@ -1037,6 +1037,25 @@ defmodule Phantom.Tools.RuntimeTest do
       assert linked.module == "Phantom.Tools.RuntimeTest.Holder"
     end
 
+    test "has the masked label of a child and of a helper", context do
+      labeled = fn label -> fn -> Process.set_label({label, "ada@example.com"}) end end
+
+      start_app(context, [
+        Supervisor.child_spec({Agent, labeled.(:import_job)}, id: :labeled),
+        Supervisor.child_spec({Holder, nil}, id: :unlabeled),
+        {Linker, {:worker, fn -> Agent.start_link(labeled.(:helper)) end}}
+      ])
+
+      assert %{rows: rows} = tree(context)
+
+      assert Enum.sort(for row <- rows, do: {row.id, row.label}) == [
+               {nil, "{:helper, *}"},
+               {":labeled", "{:import_job, *}"},
+               {":unlabeled", nil},
+               {":worker", nil}
+             ]
+    end
+
     test "follows a helper to its own helpers and a linked supervisor to its children",
          context do
       parent = self()
@@ -1190,6 +1209,7 @@ defmodule Phantom.Tools.RuntimeTest do
                      status: nil,
                      type: nil,
                      module: nil,
+                     label: nil,
                      linked_to: nil,
                      error: "timed out listing children"
                    }
@@ -1536,6 +1556,23 @@ defmodule Phantom.Tools.RuntimeTest do
 
       assert {first, second} == {inspect(busy), inspect(idle)}
       assert total >= 60_000
+    end
+
+    test "has a caller's masked label", %{session: session} do
+      server = start_supervised!({Latency, nil})
+
+      caller =
+        start_supervised!({Agent, fn -> Process.set_label({:checkout, "ada@example.com"}) end})
+
+      rows =
+        trace_latency(session, server, fn ->
+          Agent.get(caller, fn _state -> GenServer.call(server, {:work, 0}) end)
+        end)
+
+      assert [%{caller: pid, label: "{:checkout, *}"}] =
+               Enum.filter(rows, &(&1.section == "callers"))
+
+      assert pid == inspect(caller)
     end
 
     test "counts what was queued before the trace without misattributing it",

@@ -448,6 +448,16 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   defp label(%{{:dictionary, :"$process_label"} => label}), do: mask_label(label)
 
+  @doc "The masked label of a process of this node, or nil."
+  def label_of(pid) when is_pid(pid) and node(pid) == node() do
+    case Process.info(pid, [{:dictionary, :"$process_label"}]) do
+      nil -> nil
+      info -> info |> Map.new() |> label()
+    end
+  end
+
+  def label_of(_not_here), do: nil
+
   # Tuples nested deeper than this, and elements past this many, aren't shown.
   @label_depth 3
   @label_size 8
@@ -805,6 +815,7 @@ defmodule Phantom.Tools.Runtime.Collect do
             status: child_status(child),
             type: type,
             module: child_module(modules),
+            label: label_of(child),
             linked_to: nil,
             error: nil
           }
@@ -827,6 +838,7 @@ defmodule Phantom.Tools.Runtime.Collect do
             status: nil,
             type: nil,
             module: nil,
+            label: nil,
             linked_to: nil,
             error: reason
           }
@@ -902,6 +914,7 @@ defmodule Phantom.Tools.Runtime.Collect do
       status: child_status(pid),
       type: :linked,
       module: initial_module(pid),
+      label: label_of(pid),
       linked_to: linked_to,
       error: nil
     }

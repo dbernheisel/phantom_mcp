@@ -24,8 +24,9 @@
 - New: the earlier runtime tools read more. `runtime_ports` lists the sockets of Erlang's
   `socket` backend, and measures bytes per second with `window_ms`. `runtime_processes`
   takes `live_view`, ranks by `total_heap_size` and shows labels. `runtime_supervisors`
-  lists the processes linked to a worker. `runtime_memory` has I/O, run queues and
-  allocators. `runtime_oban` has each queue's jobs per minute with Oban Met.
+  lists the processes linked to a worker, and shows labels. `runtime_call_latency` shows the
+  labels of callers. `runtime_memory` has I/O, run queues and allocators. `runtime_oban` has
+  each queue's jobs per minute with Oban Met.
 - New: `mount_runtime_tools` and `mount_dev_tools` take `:except`, which mounts every tool
   but those named.
 - New: read what the read-only runtime tools read from your own code, without an MCP

@@ -23,6 +23,7 @@ defmodule Phantom.Tools.Runtime.CallLatency do
   # next callback gen_server starts, or until the process is seen back in
   # gen_server's loop, checked every 10 ms, or else to the window's end.
 
+  alias Phantom.Tools.Runtime.Collect
   alias Phantom.Tools.Runtime.Trace
 
   @callbacks [handle_call: 3, handle_cast: 2, handle_info: 2, handle_continue: 2]
@@ -335,7 +336,7 @@ defmodule Phantom.Tools.Runtime.CallLatency do
         _ -> nil
       end
 
-    %{row | caller: inspect(caller)} |> Map.put(:name, name)
+    Map.merge(row, %{caller: inspect(caller), name: name, label: Collect.label_of(caller)})
   end
 
   defp caller_name(row), do: row

@@ -20,6 +20,7 @@ defmodule Phantom.Dashboard.SupervisorTree do
 
     %{
       name: first.supervisor,
+      lines: [first.supervisor],
       ref: first.supervisor,
       module: nil,
       kind: "supervisor",
@@ -37,10 +38,13 @@ defmodule Phantom.Dashboard.SupervisorTree do
     {below, rest} = Enum.split_while(rows, &(&1.depth > row.depth))
     cut_here? = cut? and rest == []
 
+    known_as = name(row)
+
     child = %{
-      name: name(row),
+      name: ProcessReader.label_first(row, known_as),
+      lines: ProcessReader.label_lines(row, known_as),
       ref: row.pid && ProcessReader.local_pid(row.pid),
-      module: row.module,
+      module: if(row.module != known_as, do: row.module),
       kind: row.type,
       status: row.status,
       error: row.error,
@@ -125,7 +129,7 @@ defmodule Phantom.Dashboard.SupervisorTree do
     restarting = if counted?, do: Enum.count(supervised, &restarting?/1), else: 0
 
     lines =
-      [title(child)] ++
+      title(child) ++
         if(restarting?(child), do: ["restarting"], else: []) ++
         if(counted?, do: ["#{children(child)} children"], else: []) ++
         if(restarting > 0, do: ["#{restarting} restarting"], else: [])
@@ -150,8 +154,9 @@ defmodule Phantom.Dashboard.SupervisorTree do
   end
 
   # An unnamed child is known by what it runs, not by its pid.
-  defp title(%{name: "#PID<" <> _, module: "" <> module}), do: module
-  defp title(child), do: child.name || child.error
+  defp title(%{name: "#PID<" <> _, module: "" <> module}), do: [module]
+  defp title(%{name: nil, error: error}), do: [error]
+  defp title(child), do: child.lines
 
   defp linked_box(child, id) do
     case child |> linked() |> Enum.flat_map(&rows/1) |> length() do

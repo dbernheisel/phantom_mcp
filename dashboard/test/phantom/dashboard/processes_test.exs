@@ -7,9 +7,12 @@ defmodule Phantom.Dashboard.ProcessesTest do
 
   alias Phantom.Dashboard.Components
   alias Phantom.Dashboard.Processes
+  alias Phantom.Dashboard.ProcessReader
   alias Phantom.DashboardTest.Busy
   alias Phantom.DashboardTest.PageLive
   alias Phantom.DashboardTest.Peer
+
+  doctest ProcessReader
 
   @endpoint Phantom.DashboardTest.Endpoint
   @timeout to_timeout(second: 5)
@@ -165,16 +168,58 @@ defmodule Phantom.Dashboard.ProcessesTest do
       assert source(view) =~ "#{Components.format_rounded(words)} words of heap"
     end
 
-    test "masks what a label holds, and says so" do
-      pid =
-        start_supervised!({Agent, fn -> Process.set_label({:import_job, "ada@example.com"}) end})
+    # A process labeled `{:import_job, *}`, which is what's left of its label once masked.
+    defp importing(name, waiting \\ 0, node \\ node()) do
+      labeled(name, {:import_job, "ada@example.com"}, waiting, node)
+    end
 
-      Busy.pile_up(pid, 2_000)
+    defp labeled(name, label, waiting, node \\ node()) do
+      opts = if name, do: [name: name], else: []
+      {:ok, pid} = :erpc.call(node, Agent, :start, [Map, :new, [], opts])
+      :ok = Agent.update(pid, Busy, :label, [label])
+      on_exit(fn -> if node == node(), do: Busy.kill(pid) end)
+      Busy.pile_up(pid, waiting)
+    end
+
+    defp first_button(view) do
+      view |> element("tbody tr:nth-child(1) button") |> render() |> text()
+    end
+
+    defp heading(view), do: view |> element("h1") |> render() |> text()
+    defp text(html), do: html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim()
+
+    test "shows a label first, with the name or the pid in parentheses" do
+      importing(:dashboard_importer, 3_000)
+      view = open("/runtime/processes")
+      assert first_button(view) == "{:import_job, *} (:dashboard_importer)"
+
+      pid = importing(nil, 4_000)
+      click(view, "header button", "Refresh")
+      assert first_button(view) == "{:import_job, *} (#{inspect(pid)})"
+    end
+
+    test "shows only the name or the pid without a label" do
+      busy(:dashboard_unlabeled, 3_000)
+      view = open("/runtime/processes")
+      assert first_button(view) == ":dashboard_unlabeled"
+
+      {:ok, pid} = Agent.start(Map, :new, [])
+      on_exit(fn -> Busy.kill(pid) end)
+      Busy.pile_up(pid, 4_000)
+      click(view, "header button", "Refresh")
+      assert first_button(view) == inspect(pid)
+    end
+
+    test "masks what a label holds, says so, and has no column for it" do
+      importing(:dashboard_masked, 2_000)
       view = open("/runtime/processes")
       assert has_element?(view, "tbody tr:nth-child(1)", "{:import_job, *}")
       assert has_element?(view, "#processes", "Labels keep atoms and module names")
+      refute has_element?(view, "th", "Label")
+      refute render(view) =~ "ada@example.com"
 
       click(view, "tbody tr:nth-child(1) button")
+      assert heading(view) == "{:import_job, *} (:dashboard_masked)"
       assert cells(view, "Label") == ["{:import_job, *}"]
       refute render(view) =~ "ada@example.com"
     end
@@ -252,7 +297,7 @@ defmodule Phantom.Dashboard.ProcessesTest do
       view
       |> render()
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query("tbody td:nth-child(5)")
+      |> LazyHTML.query("tbody td:nth-child(4)")
       |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
     end
 
@@ -439,6 +484,24 @@ defmodule Phantom.Dashboard.ProcessesTest do
       refute has_element?(view, "#processes-nodes")
     end
 
+    test "has its label in the title, opened by its name or by its pid" do
+      pid = importing(:dashboard_titled)
+
+      for ref <- [":dashboard_titled", inspect(pid)] do
+        view = open("/runtime/processes?#{URI.encode_query(process: ref)}")
+        assert heading(view) == "{:import_job, *} (:dashboard_titled)"
+      end
+    end
+
+    test "has only its name in the title when its label differs between nodes" do
+      other = peer(:dashboard_roles)
+      labeled(:dashboard_role, :leader, 0)
+      labeled(:dashboard_role, :follower, 0, other)
+      view = open("/runtime/processes?process=:dashboard_role")
+      assert heading(view) == ":dashboard_role"
+      assert cells(view, "Label") == [":leader", ":follower"]
+    end
+
     test "says when it's gone, and goes back to the list" do
       view = open("/runtime/processes?process=%23PID<0.999999.0>")
       assert has_element?(view, "#processes", "isn't running")
@@ -573,6 +636,25 @@ defmodule Phantom.Dashboard.ProcessesTest do
       assert source =~ ~r/warn_\w+\["#58;dashboard_mapped<br\/>900 messages waiting"\]/
       assert source =~ "-. monitors .->"
       assert length(Regex.scan(~r/messages waiting/, source)) == 5
+    end
+
+    test "has the label over the name, and groups those of one label" do
+      pid = importing(:dashboard_labeled_on_map, 900)
+
+      for _watcher <- 1..2 do
+        watcher = importing(nil)
+        :sys.resume(watcher)
+        Agent.update(watcher, fn state -> Process.monitor(pid) && state end)
+      end
+
+      view = open("/runtime/processes")
+      click(view, ".seg button", "Map")
+      label = "#123;#58;import_job, #42;#125;"
+      assert source(view) =~ "#{label}<br/>#40;#58;dashboard_labeled_on_map#41;<br/>900 messages"
+      assert source(view) =~ "#{label}<br/>2 processes"
+
+      words = "{:import_job, *} (:dashboard_labeled_on_map) on #{node()}: Monitored by"
+      assert has_element?(view, ~s([data-label*="#{words} {:import_job, *}, 2 processes."]))
     end
 
     test "counts a caller that couldn't be read" do

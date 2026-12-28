@@ -543,6 +543,12 @@ On the Phoenix page, pick a LiveView to list only the processes that run it, on
 that row's node. You can sort them, draw their map and pick another node, and
 **All processes** lists every process again. A channel has no link.
 
+A process with a label, set with `Process.set_label/1`, shows the label first, with its
+registered name or pid in parentheses, such as `{:import_job, *} (MyApp.Importer)`. It has the
+same name on Worth a look, ETS and Ports, and as a caller on Call latency. On Supervisors, a
+child's ID is in the parentheses when it has one. The map draws many processes of one label as
+one box.
+
 The page never shows a process's state or messages. Of a label it shows atoms
 and module names, with `*` for any other value.
 

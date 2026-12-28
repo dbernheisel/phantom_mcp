@@ -1112,9 +1112,9 @@ defmodule Phantom.Tools.Runtime do
           tool :runtime_supervisors,
             description: """
             The running applications' supervision trees: each supervisor's children \
-            with their id, pid, type, status and depth. Under a worker, the processes \
-            linked to it that no supervisor started, with type linked and the \
-            worker's pid in linked_to.\
+            with their id, pid, masked process label, type, status and depth. Under a \
+            worker, the processes linked to it that no supervisor started, with type \
+            linked and the worker's pid in linked_to.\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do

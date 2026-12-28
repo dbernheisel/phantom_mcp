@@ -163,6 +163,24 @@ defmodule Phantom.Dashboard.FindingsTest do
       # As its own node writes it.
       assert %{process: "#PID<0.7.0>"} = unnamed
     end
+
+    test "name a process by its label first" do
+      assert [named, unnamed] =
+               findings(
+                 processes:
+                   result([
+                     process(2_120, label: "{:import_job, *}"),
+                     process(1_000,
+                       label: "{:import_job, *}",
+                       registered_name: nil,
+                       pid: "#PID<2123.7.0>"
+                     )
+                   ])
+               )
+
+      assert text(named) =~ "waiting for {:import_job, *} (MyApp.Pricing)"
+      assert text(unnamed) =~ "waiting for {:import_job, *} (#PID<0.7.0>)"
+    end
   end
 
   describe "limits" do

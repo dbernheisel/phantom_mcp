@@ -17,6 +17,7 @@ defmodule Phantom.Dashboard.CallLatency do
   import Phantom.Dashboard.Components
 
   alias Phantom.Dashboard.Page
+  alias Phantom.Dashboard.ProcessReader
   alias Phantom.Dashboard.Tracing
 
   @messages [
@@ -113,7 +114,9 @@ defmodule Phantom.Dashboard.CallLatency do
   defp waiting(count), do: format_number(count)
 
   # A caller's name is there when it has one.
-  defp value(row, {"caller", _direction}), do: row[:name] || row.caller
+  defp caller(row), do: ProcessReader.label_first(row, row[:name] || row.caller)
+
+  defp value(row, {"caller", _direction}), do: caller(row)
   defp value(row, {by, _direction}), do: row[String.to_existing_atom(by)]
 
   defp sorted(rows, sort, shown),
@@ -202,7 +205,7 @@ defmodule Phantom.Dashboard.CallLatency do
             </thead>
             <tbody>
               <tr :for={caller <- sorted(@callers, @sorts.callers, @shown)}>
-                <td class="wrap"><code>{caller[:name] || caller.caller}</code></td>
+                <td class="wrap"><code>{caller(caller)}</code></td>
                 <td class="num">{format_number(caller.calls)}</td>
                 <td class="num"><.quantity text={format_microseconds(caller.blocked_total_us)} /></td>
                 <td class="num"><.quantity text={format_microseconds(caller.blocked_max_us)} /></td>

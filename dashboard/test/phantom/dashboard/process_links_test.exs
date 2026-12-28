@@ -309,6 +309,33 @@ defmodule Phantom.Dashboard.ProcessLinksTest do
       for path <- paths, do: assert(path in drawn_links(view))
     end
 
+    test "has the label of one first, on this node and on another" do
+      other = peer(:dashboard_labeled_around)
+      {:ok, away} = :erpc.call(other, Agent, :start, [Map, :new, []])
+      pid = agent()
+      here = agent()
+      named = agent(:dashboard_labeled_link)
+
+      for labeled <- [here, named, away] do
+        :ok = Agent.update(labeled, Busy, :label, [{:import_job, 42}])
+        in_process(pid, fn -> Process.monitor(labeled) end)
+      end
+
+      view = open_process(pid)
+      local = :erpc.call(other, Kernel, :inspect, [away])
+
+      assert view |> links(@around, "Monitors") |> Enum.sort() ==
+               Enum.sort([
+                 {path(here), "{:import_job, *} (#{inspect(here)})"},
+                 {path(":dashboard_labeled_link"), "{:import_job, *} (:dashboard_labeled_link)"},
+                 {path(local, other), "{:import_job, *} (#{local}) on #{other}"}
+               ])
+
+      label = "#123;#58;import_job, #42;#125;"
+      assert source(view) =~ "#{label}<br/>#40;#58;dashboard_labeled_link#41;"
+      assert has_element?(view, "[data-label*='{:import_job, *} (:dashboard_labeled_link)']")
+    end
+
     test "lists the first 250 of a kind, and how many more there are" do
       pid = agent()
       watchers = for _ <- 1..260, do: Busy.watch(pid)

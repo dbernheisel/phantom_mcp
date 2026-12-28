@@ -250,9 +250,10 @@ outside a container, under runtimes that replace `/proc` such as LXCFS or
 gVisor, or on Windows, where `os_mon` has no CPU readings.
 
 A process's label, set with `Process.set_label/1`, can hold an ID or an email
-address. `runtime_processes`, `runtime_process` and `runtime_errors` read that
-one key of the process dictionary and keep only the label's atoms, module
-names among them, and the tuples around them. Everything else shows as `*`,
+address. `runtime_processes`, `runtime_process`, `runtime_supervisors`,
+`runtime_call_latency` (for `callers`) and `runtime_errors` read that one key of
+the process dictionary and keep only the label's atoms, module names among
+them, and the tuples around them. Everything else shows as `*`,
 strings, numbers, lists and maps included:
 
 | Label | Shown as |

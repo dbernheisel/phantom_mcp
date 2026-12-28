@@ -31,9 +31,9 @@ defmodule Phantom.Dashboard.ProcessReader do
   messages waiting.
 
   Each row has its group leader as `leader`, and the one drawn has those around it as
-  `members`, each as a map of its `label`, what opens it as `open` (`{:process, ref}`,
-  `{:port, ref}`, or nil when nothing does) and the `node` it's on. Its `drawn` has a group
-  for each of them, for the map.
+  `members`, each as a map of its text as `label`, what opens it as `open` (`{:process, ref}`,
+  `{:port, ref}`, or nil when nothing does) and the `node` it's on. One with a process label
+  has that text as `lines` too. Its `drawn` has a group for each of them, for the map.
   """
   def on_each_node(%{"process" => ref, "nodes" => [picked]}, opts) do
     nodes = nodes_of(ref, picked)
@@ -170,7 +170,14 @@ defmodule Phantom.Dashboard.ProcessReader do
   def local_pid(pid), do: String.replace(pid, ~r/^#PID<\d+\./, "#PID<0.")
 
   @doc """
-  What to call a process: its registered name, or what it runs.
+  What to call a process: its label, with its registered name or its pid in parentheses.
+  Without a label, its registered name, or what it runs.
+
+      iex> Phantom.Dashboard.ProcessReader.name(%{label: "{:import_job, *}", registered_name: "MyApp.Importer"})
+      "{:import_job, *} (MyApp.Importer)"
+
+      iex> Phantom.Dashboard.ProcessReader.name(%{label: "{:import_job, *}", registered_name: nil, pid: "#PID<21234.598.0>"})
+      "{:import_job, *} (#PID<0.598.0>)"
 
       iex> Phantom.Dashboard.ProcessReader.name(%{registered_name: "MyApp.Pricing", initial_call: nil})
       "MyApp.Pricing"
@@ -184,13 +191,38 @@ defmodule Phantom.Dashboard.ProcessReader do
       iex> Phantom.Dashboard.ProcessReader.name(%{registered_name: nil, initial_call: ":erlang.apply/2"})
       ":erlang.apply/2"
   """
-  def name(%{registered_name: nil, initial_call: call}) do
+  def name(process), do: process |> name_lines() |> Enum.join(" ")
+
+  @doc "The same for a box of a map, which has what's in parentheses on a line of its own."
+  def name_lines(%{label: "" <> _} = process), do: label_lines(process, ref(process))
+  def name_lines(%{registered_name: nil, initial_call: call}), do: [runs(call)]
+  def name_lines(%{registered_name: name}), do: [name]
+
+  defp runs(call) do
     call
     |> String.replace(~r/^:supervisor\.("Elixir\.)?(.+?)"?\/1$/, "\\2")
     |> String.replace(~r/\.(init|mount)\/\d$/, "")
   end
 
-  def name(%{registered_name: name}), do: name
+  @doc """
+  The label of what has one, with `known_as` in parentheses, or else only `known_as`.
+
+      iex> Phantom.Dashboard.ProcessReader.label_first(%{label: "{:import_job, *}"}, "#PID<0.598.0>")
+      "{:import_job, *} (#PID<0.598.0>)"
+
+      iex> Phantom.Dashboard.ProcessReader.label_first(%{label: nil}, "#PID<0.598.0>")
+      "#PID<0.598.0>"
+  """
+  def label_first(%{label: "" <> label}, known_as), do: "#{label} (#{known_as})"
+  # A node on an earlier phantom_mcp can send a row without `:label`.
+  def label_first(_row, known_as), do: known_as
+
+  @doc "The same for a box of a map."
+  def label_lines(%{label: "" <> label}, known_as), do: [label, "(#{known_as})"]
+  def label_lines(_row, known_as), do: [known_as]
+
+  @doc "What opens a process: its registered name, or its pid as its own node writes it."
+  def ref(row), do: row.registered_name || local_pid(row.pid)
 
   ## Around a process
 
@@ -339,17 +371,32 @@ defmodule Phantom.Dashboard.ProcessReader do
     end
   end
 
-  defp process(process, row) do
-    pid = local_pid(process.pid)
-    id = if kind(process) == :unnamed, do: pid
-    where = if process.node != row.node, do: "on #{process.node}"
+  defp process(%{label: "" <> label} = process, row) do
+    [_label, known_as] = name_lines(process)
+    lines = [label, from(known_as, process, row)]
 
     %{
       kind: kind(process),
-      name: name_from(process, row),
+      name:
+        if(kind(process) == :named, do: Enum.join(lines, " "), else: from(label, process, row)),
+      id: nil,
+      label: Enum.join(lines, " "),
+      lines: lines,
+      open: {:process, ref(process)},
+      node: process.node
+    }
+  end
+
+  defp process(process, row) do
+    id = if kind(process) == :unnamed, do: local_pid(process.pid)
+    name = name(process)
+
+    %{
+      kind: kind(process),
+      name: from(name, process, row),
       id: id,
-      label: [name(process), id, where] |> Enum.reject(&is_nil/1) |> Enum.join(" "),
-      open: {:process, process.registered_name || pid},
+      label: [name, id] |> Enum.reject(&is_nil/1) |> Enum.join(" ") |> from(process, row),
+      open: {:process, ref(process)},
       node: process.node
     }
   end
@@ -386,8 +433,9 @@ defmodule Phantom.Dashboard.ProcessReader do
   defp kind(%{registered_name: nil}), do: :unnamed
   defp kind(_process), do: :named
 
-  defp name_from(%{node: node} = process, %{node: node}), do: name(process)
-  defp name_from(process, _row), do: "#{name(process)} on #{process.node}"
+  # With the node of one that's on another than `row` is.
+  defp from(text, %{node: node}, %{node: node}), do: text
+  defp from(text, process, _row), do: "#{text} on #{process.node}"
 
   ## Reading
 
