@@ -73,7 +73,7 @@ defmodule Phantom.Dashboard.Tracing do
     window_ms = window_ms(opts)
     args = Map.put(args, "window_ms", window_ms)
     timeout = (opts[:timeout] || @timeout) + window_ms
-    opts = Page.whole_opts(opts)
+    opts = opts |> Page.whole_opts() |> Keyword.put(:calls, true)
     started_at = DateTime.utc_now()
 
     assign_async(

@@ -7,6 +7,7 @@ defmodule Phantom.Dashboard.TraceTest do
 
   alias Phantom.Dashboard.Trace
   alias Phantom.DashboardTest.Billing
+  alias Phantom.DashboardTest.Checkout
   alias Phantom.DashboardTest.PageLive
   alias Phantom.DashboardTest.Peer
   alias Phantom.DashboardTest.Traffic
@@ -107,6 +108,178 @@ defmodule Phantom.Dashboard.TraceTest do
     Traffic.repeat(fn -> spawn(fn -> Billing.charge(MyApp.Stuck) end) end)
     view = run_trace(open_with_traffic(), "durations", "Phantom.DashboardTest.Billing")
     assert [[_charge, calls, "–", "–", "–", calls]] = rows(view)
+  end
+
+  describe "the calls of a module's functions, one by one" do
+    @module "Phantom.DashboardTest.Checkout"
+    @only "Only the functions of Phantom.DashboardTest.Checkout appear. " <>
+            "Time in other functions counts for the function that called them."
+
+    test "are a sequence, each below its caller" do
+      Traffic.repeat(fn -> Checkout.run("s3cr3t card") end)
+      view = open_with_traffic() |> run_trace("durations", @module) |> show("sequence")
+
+      for title <- ["Function", "Called by", "Process", "Started", "Time", "When it ran"],
+          do: assert(has_element?(view, "th", title))
+
+      assert has_element?(view, "p", @only)
+      # The first can be of a call that began before the trace.
+      assert [run, quoted, slept, charged, slept_too] =
+               view |> rows() |> Enum.drop_while(&(hd(&1) != "run/1")) |> Enum.take(5)
+
+      assert ["run/1", "–", "#PID<" <> _, _started, run_time, ""] = run
+      assert ["quote_for/1", "run/1", "", _, quote_time, ""] = quoted
+      assert ["sleep/1", "quote_for/1", "", _, _, ""] = slept
+      assert ["charge/1", "run/1", "", _, charge_time, ""] = charged
+      assert ["sleep/1", "charge/1", "", _, _, ""] = slept_too
+
+      assert ms(quote_time) >= 10
+      assert ms(charge_time) >= 30
+      assert ms(run_time) >= 40
+      refute_secrets_or_styles(view)
+    end
+
+    test "are a flame graph, as wide as their time" do
+      Traffic.repeat(fn -> Checkout.run("s3cr3t card") end)
+      view = open_with_traffic() |> run_trace("durations", @module) |> show("flame")
+      assert has_element?(view, "p", @only)
+      assert has_element?(view, "svg.flame[role=img][aria-label='Flame graph of #{@module}']")
+
+      bars = bars(view)
+      assert {0, run_x, run_width, run} = bars["run/1"]
+      assert run =~ ~r/^run\/1: \d+ calls?, .+ in all/
+      assert {24, quote_x, quote_width, quoted} = bars["quote_for/1"]
+      assert quoted =~ ~r/^quote_for\/1, called by run\/1: /
+      assert {24, charge_x, charge_width, _charged} = bars["charge/1"]
+
+      assert quote_width < charge_width
+      assert quote_x >= run_x
+      assert charge_x >= quote_x + quote_width - 0.01
+      assert charge_x + charge_width <= run_x + run_width + 0.01
+      refute_secrets_or_styles(view)
+    end
+
+    test "have no time when they didn't finish" do
+      Traffic.repeat(fn -> spawn(fn -> Checkout.wait("s3cr3t card") end) end)
+      view = open_with_traffic() |> run_trace("durations", @module) |> show("sequence")
+
+      assert ["wait/1", "–", _pid, _started, "–", "Not finished"] =
+               Enum.find(rows(view), &(hd(&1) == "wait/1"))
+
+      show(view, "flame")
+      assert has_element?(view, "svg.flame .untimed title", ~r/^wait\/1: .+ not finished$/)
+      refute has_element?(view, "svg.flame .untimed text", ~r/wait\/1 ·/)
+    end
+
+    test "say so when no bar can be drawn" do
+      server = start_supervised!({Billing, MyApp.Stuck})
+      :sys.suspend(server)
+      Traffic.repeat(fn -> spawn(fn -> Billing.charge(MyApp.Stuck) end) end)
+      view = open_with_traffic() |> run_trace("durations", "Phantom.DashboardTest.Billing")
+      show(view, "flame")
+      refute has_element?(view, "svg.flame")
+      assert has_element?(view, "p", ~r/[\d,]+ calls? did not finish and (has|have) no bar\./)
+      assert has_element?(view, "p", "No call took long enough to draw.")
+    end
+
+    test "are cut, and the page says so" do
+      Traffic.repeat(fn -> Checkout.countdown(20) end)
+      opts = [max_window_ms: 5_000, max_events: 400, max_rows: 7]
+      session = %{"page" => Trace, "runtime_opts" => opts}
+      {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: session)
+      render_async(view, @timeout)
+
+      view |> run_trace("durations", @module) |> show("sequence")
+      assert has_element?(view, "li", "Stopped after 400 events.")
+      assert has_element?(view, "p", ~r/Showing 7 of \d+\./)
+      assert length(rows(view)) == 7
+
+      show(view, "flame")
+      assert has_element?(view, "li", "Stopped after 400 events.")
+      assert has_element?(view, "p", ~r/Showing the 7 widest bars of \d+\./)
+
+      assert view
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query("svg.flame svg")
+             |> Enum.count() == 7
+    end
+
+    test "are of a trace of how long calls take, and keep their view for the next one" do
+      Traffic.repeat(fn -> Checkout.run("s3cr3t card") end)
+      view = open_with_traffic() |> run_trace("calls", @module)
+      refute has_element?(view, "button", "Call sequence")
+
+      run_trace(view, "durations", @module)
+      assert has_element?(view, "button[aria-pressed=true]", "Functions")
+      show(view, "sequence")
+      assert has_element?(view, "button[aria-pressed=true]", "Call sequence")
+      run_trace(view, "durations", @module)
+      assert has_element?(view, "th", "Called by")
+      view |> show("functions")
+      assert has_element?(view, "th", "p95")
+    end
+
+    test "are apart for each node" do
+      {peer, other} = Peer.start(:dashboard_trace_calls)
+      on_exit(fn -> Peer.stop(peer, other) end)
+      {:module, Checkout} = :erpc.call(other, Code, :ensure_loaded, [Checkout])
+      # Loads the code there first, which is slow on a busy machine.
+      {:ok, _} =
+        :erpc.call(other, Runtime, :trace, [
+          %{"mode" => "durations", "module" => @module, "window_ms" => 1}
+        ])
+
+      Traffic.repeat(fn -> Checkout.run("s3cr3t card") end)
+
+      session = %{"page" => Trace, "runtime_opts" => [max_window_ms: 300]}
+      {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: session)
+      render_async(view, @timeout)
+      view |> element("#page-nodes") |> render_change(%{"node" => "all"})
+      render_async(view, @timeout)
+      view |> run_trace("durations", @module) |> show("sequence")
+      assert has_element?(view, "h3", to_string(node()))
+      refute has_element?(view, "h3", to_string(other))
+      show(view, "flame")
+      assert has_element?(view, "h3", to_string(node()))
+    end
+  end
+
+  defp show(view, name) do
+    view |> element("button[phx-value-view=#{name}]") |> render_click()
+    view
+  end
+
+  defp ms(time) do
+    [number, unit] = Regex.run(~r/^([\d.]+) (µs|ms|s)$/, time, capture: :all_but_first)
+    {number, ""} = Float.parse(number)
+    number * %{"µs" => 0.001, "ms" => 1, "s" => 1_000}[unit]
+  end
+
+  # The widest bar of each function: its top, x, width and title.
+  defp bars(view) do
+    for bar <- view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("svg.flame svg"),
+        reduce: %{} do
+      bars ->
+        [title] = bar |> LazyHTML.query("title") |> Enum.map(&LazyHTML.text/1)
+        [x, width] = for name <- ["x", "width"], do: percent(bar, name)
+        [y] = LazyHTML.attribute(bar, "y")
+        [function] = Regex.run(~r/^[^:,]+/, title)
+        Map.put_new(bars, function, {String.to_integer(y), x, width, title})
+    end
+  end
+
+  defp percent(bar, name) do
+    [value] = LazyHTML.attribute(bar, name)
+    {number, "%"} = Float.parse(value)
+    number
+  end
+
+  # A policy of `default-src 'self'` blocks style attributes and scripts in the page.
+  defp refute_secrets_or_styles(view) do
+    html = render(view)
+    refute html =~ ~r/s3cr3t|secret/
+    refute html =~ ~r/\sstyle=|<script|<style|\son\w+=/
   end
 
   test "times the calls of one process alone" do

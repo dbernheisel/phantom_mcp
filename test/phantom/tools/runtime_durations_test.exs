@@ -361,6 +361,155 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
     end
   end
 
+  # With the option `calls: true`, which the dashboard's Trace page has.
+  describe "each call of durations" do
+    test "names its caller and its time, in call order" do
+      {calls, measured} = calls(fn -> measure(fn -> Timed.each([10, 30]) end) end)
+
+      assert [
+               {"each/1", nil},
+               {"anonymous fn/1 in each/1", "each/1"},
+               {"inner/1", "anonymous fn/1 in each/1"},
+               {"anonymous fn/1 in inner/1", "inner/1"},
+               {"sleeps/1", "anonymous fn/1 in inner/1"},
+               {"anonymous fn/1 in inner/1", "inner/1"},
+               {"sleeps/1", "anonymous fn/1 in inner/1"},
+               {"anonymous fn/1 in each/1", "each/1"},
+               {"inner/1", "anonymous fn/1 in each/1"} | _
+             ] = callers(calls)
+
+      assert [each | _] = calls
+      assert [short, short_too, long, long_too] = for(%{function: "sleeps/1"} = c <- calls, do: c)
+      for call <- [short, short_too], do: assert(call.time_us >= 10_000)
+      for call <- [long, long_too], do: assert(call.time_us >= 30_000)
+      assert each.time_us in 80_000..measured
+      assert long.started_us >= short_too.started_us + short_too.time_us
+      assert Enum.uniq(for call <- calls, do: call.process) == [inspect(self())]
+    end
+
+    test "has the function that ended in a call to another as that one's caller" do
+      {calls, _returned} = calls(fn -> Timed.tail(1) end)
+      assert callers(calls) == [{"tail/1", nil}, {"sleeps/1", "tail/1"}]
+    end
+
+    test "is made by no call of another process, or one that's over" do
+      {calls, _returned} =
+        calls(fn ->
+          Timed.sleeps(1)
+          Task.await(Task.async(fn -> Timed.outer(1) end))
+          Timed.sleeps(1)
+        end)
+
+      assert callers(calls) == [
+               {"sleeps/1", nil},
+               {"outer/1", nil},
+               {"sleeps/1", "outer/1"},
+               {"sleeps/1", nil}
+             ]
+    end
+
+    test "is made by no call that waits for it in another process" do
+      in_a_task = fn ms -> Task.await(Task.async(fn -> Timed.sleeps(ms) end)) end
+      {calls, _returned} = calls(fn -> Timed.rescued(1, in_a_task) end)
+      assert callers(calls) == [{"rescued/2", nil}, {"sleeps/1", nil}]
+      assert [%{process: waits}, %{process: sleeps}] = calls
+      assert waits != sleeps
+    end
+
+    test "is made by a function that rescued, and not by the one that raised" do
+      {calls, _returned} = calls(fn -> Timed.rescued(1, &Timed.raises/1) end)
+
+      assert callers(calls) == [
+               {"rescued/2", nil},
+               {"raises/1", "rescued/2"},
+               {"sleeps/1", "raises/1"},
+               {"boom/0", "raises/1"},
+               {"sleeps/1", "rescued/2"}
+             ]
+    end
+
+    test "has no time, and no calls after, when the trace can't tell its end" do
+      {calls, _returned} =
+        calls(fn ->
+          Rescuer.far(fn -> {Timed.maybe_raises(1, true), :ok} end)
+          Timed.sleeps(1)
+        end)
+
+      assert callers(calls) ==
+               [{"maybe_raises/2", nil}, {"sleeps/1", "maybe_raises/2"}, {"sleeps/1", nil}]
+
+      assert [%{time_us: nil}, %{time_us: _}, %{time_us: _}] = calls
+    end
+
+    test "has a time only when the function's row has it too" do
+      parent = self()
+
+      {result, _returned} =
+        trace_calls(fn ->
+          pid = spawn(fn -> Timed.wait(parent) end)
+          on_exit(fn -> Process.exit(pid, :kill) end)
+          assert_receive :waiting, @timeout
+          Timed.walk([1, 1])
+          Rescuer.far(fn -> {Timed.maybe_raises(1, true), :ok} end)
+          Timed.outer(1)
+        end)
+
+      by_function = Enum.group_by(result.calls, & &1.function, & &1.time_us)
+
+      for row <- result.rows do
+        times = by_function[row.function]
+        assert length(times) == row.calls
+        assert Enum.count(times, &is_nil/1) == row.unfinished
+        assert times |> Enum.reject(&is_nil/1) |> Enum.max(fn -> nil end) == row.max_us
+      end
+    end
+
+    test "holds no argument and no result" do
+      {result, _returned} = trace_calls(fn -> Timed.echo("s3cr3t") end)
+      assert Enum.any?(result.calls, &(&1.function =~ "echo/1"))
+      refute inspect(result, limit: :infinity, printable_limit: :infinity) =~ ~r/s3cr3t|echoed/
+    end
+
+    test "is left out without the option, and never reaches an agent" do
+      args = %{"mode" => "durations", "module" => inspect(Timed), "window_ms" => 1}
+      assert {:ok, result} = Runtime.trace(args)
+      refute is_map_key(result, :calls)
+      assert {:ok, %{calls: []}} = Runtime.trace(args, calls: true)
+
+      assert {:reply, reply, _session} =
+               Runtime.runtime_trace(args, %Phantom.Session{id: "s"}, calls: true)
+
+      refute is_map_key(reply.structuredContent, :calls)
+    end
+  end
+
+  defp trace_calls(fun) do
+    trace = start_trace(%{}, calls: true)
+    await_timing(Timed, :sleeps, 1)
+    returned = fun.()
+    end_trace()
+    {:ok, result} = Task.await(trace, @timeout)
+    {result, returned}
+  end
+
+  # Without those that `end_trace/0` made, and the module's name.
+  defp calls(fun) do
+    {result, returned} = trace_calls(fun)
+
+    calls =
+      for call <- result.calls,
+          function = String.replace(call.function, "#{inspect(Timed)}.", ""),
+          function != "fill/0",
+          do: %{call | function: function}
+
+    {calls, returned}
+  end
+
+  defp callers(calls) do
+    functions = Map.new(calls, &{&1.id, &1.function})
+    for call <- calls, do: {call.function, functions[call.caller]}
+  end
+
   describe "durations of a module that's too busy" do
     @args %{"mode" => "durations", "module" => inspect(Busy), "window_ms" => 10_000}
 

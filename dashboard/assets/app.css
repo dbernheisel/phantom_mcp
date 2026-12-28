@@ -480,6 +480,12 @@ code {
   margin: 0;
 }
 
+.page h2.title > span:not(.seg) {
+  margin: 0;
+  color: var(--mute);
+  font-size: 0.8125rem;
+}
+
 .page h3 {
   margin: 14px 0 6px;
   font-size: 0.875rem;
@@ -539,6 +545,61 @@ code {
   border-radius: 3px;
   background: var(--track);
   fill: var(--accent);
+}
+
+/* Calls in order. A line starts each one from outside the module. */
+.page .sequence td {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  border-bottom: 0;
+}
+
+.page .sequence .outermost td {
+  border-top: 1px solid var(--line);
+}
+
+.page .ran {
+  width: 34%;
+  min-width: 180px;
+}
+
+.page .ran svg {
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 2px;
+  background: var(--track);
+  fill: var(--accent);
+}
+
+/* Each bar is an SVG in the graph's, which cuts off the text that doesn't fit. */
+.page .flame {
+  display: block;
+  width: 100%;
+  min-width: 640px;
+}
+
+.page .flame rect {
+  fill: var(--sel);
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+
+.page .flame svg:hover rect {
+  stroke: var(--accent);
+}
+
+.page .flame .untimed rect {
+  fill: var(--panel);
+  stroke: var(--mute);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.page .flame text {
+  fill: var(--ink);
+  font: 0.75rem ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 /* A row that opens to more about it. */

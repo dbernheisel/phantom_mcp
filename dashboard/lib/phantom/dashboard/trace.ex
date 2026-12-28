@@ -2,7 +2,8 @@ defmodule Phantom.Dashboard.Trace do
   @moduledoc """
   The dashboard's Trace page: the calls to a module's functions, how long each
   call takes, who sends messages to a process, or what a process starts, links
-  to and how it exits.
+  to and how it exits. How long calls take is by function, in the order of the
+  calls, or as a flame graph.
   It traces only when its button is picked, for 5 seconds, one trace at a time
   on a node. It never shows a message or an argument.
 
@@ -18,6 +19,7 @@ defmodule Phantom.Dashboard.Trace do
 
   import Phantom.Dashboard.Components
 
+  alias Phantom.Dashboard.CallTree
   alias Phantom.Dashboard.Page
   alias Phantom.Dashboard.Tracing
 
@@ -30,8 +32,11 @@ defmodule Phantom.Dashboard.Trace do
   ]
   @module_modes ["calls", "durations"]
 
+  # Of how long a module's calls take, all from one trace.
+  @views [{"functions", "Functions"}, {"sequence", "Call sequence"}, {"flame", "Flame graph"}]
+
   @impl true
-  def mount(socket), do: {:ok, assign(socket, sort: nil)}
+  def mount(socket), do: {:ok, assign(socket, sort: nil, view: "functions")}
 
   @impl true
   def update(assigns, socket) do
@@ -45,6 +50,9 @@ defmodule Phantom.Dashboard.Trace do
     mode = if trace.ok?, do: trace.result.form["mode"], else: mode
     {:noreply, assign(socket, sort: mode |> sort_now(sort, true) |> toggle_sort(by))}
   end
+
+  def handle_event("show", %{"view" => view}, socket) when view in ~w[functions sequence flame],
+    do: {:noreply, assign(socket, view: view)}
 
   def handle_event(event, params, socket),
     do: {:noreply, Tracing.handle_event(event, params, socket, &prepare/1)}
@@ -119,6 +127,7 @@ defmodule Phantom.Dashboard.Trace do
             mode={trace.form["mode"]}
             rows={Enum.flat_map(trace.results, & &1.rows)}
             sort={@sort}
+            view={@view}
             shown={Page.max_rows(@runtime_opts)}
             myself={@myself}
           />
@@ -132,7 +141,48 @@ defmodule Phantom.Dashboard.Trace do
     """
   end
 
+  defp traced(%{mode: "durations"} = assigns) do
+    assigns = assign(assigns, views: @views, module: assigns.trace.form["target"])
+
+    ~H"""
+    <h2 class="title">
+      {heading(@trace.form)} <span>{Tracing.span(@trace)}</span>
+      <.view_picker :if={@rows != []} view={@view} views={@views} myself={@myself} />
+    </h2>
+    <%= if @view == "functions" or @rows == [] do %>
+      <.traced_rows {assigns} />
+      <p :if={@rows != []} class="mute">
+        A call's time includes the calls it makes and what it waits for. A call that did not finish
+        during the trace has no time.
+      </p>
+    <% else %>
+      <%= for %{calls: [_ | _]} = result <- @trace.results do %>
+        <h3 :if={@trace.selected == "all"}>{result.node}</h3>
+        <CallTree.sequence_table
+          :if={@view == "sequence"}
+          calls={result.calls}
+          module={@module}
+          shown={@shown}
+        />
+        <CallTree.flame_graph
+          :if={@view == "flame"}
+          calls={result.calls}
+          module={@module}
+          shown={@shown}
+        />
+      <% end %>
+    <% end %>
+    """
+  end
+
   defp traced(assigns) do
+    ~H"""
+    <h2>{heading(@trace.form)} <span>{Tracing.span(@trace)}</span></h2>
+    <.traced_rows {assigns} />
+    """
+  end
+
+  defp traced_rows(assigns) do
     %{mode: mode, rows: rows, shown: shown, trace: trace} = assigns
     all_nodes? = trace.selected == "all"
     sort = sort_now(mode, assigns.sort, all_nodes?)
@@ -147,7 +197,6 @@ defmodule Phantom.Dashboard.Trace do
       )
 
     ~H"""
-    <h2>{heading(@trace.form)} <span>{Tracing.span(@trace)}</span></h2>
     <p :if={@rows == []}>Nothing happened in that time.</p>
     <p :if={@sort == nil and match?([_, _ | _], @rows)} class="mute">
       In the order it happened{if @trace.selected == "all", do: " on each node"}.
@@ -174,10 +223,6 @@ defmodule Phantom.Dashboard.Trace do
         </tbody>
       </table>
     </div>
-    <p :if={@mode == "durations" and @rows != []} class="mute">
-      A call's time includes the calls it makes and what it waits for. A call that did not finish
-      during the trace has no time.
-    </p>
     """
   end
 
