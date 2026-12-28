@@ -5,8 +5,8 @@ defmodule Phantom.Tools.Runtime do
   processes, ETS, DETS and Mnesia tables, ports, supervision trees, database
   connection pools and statistics, short traces, recent errors, a Phoenix application's
   endpoints, routes, LiveViews, channels and PubSub topics, timings from
-  telemetry, your own `Telemetry.Metrics`, Oban's queues and jobs, and code
-  evaluation. Mount them in your router with
+  telemetry, your own `Telemetry.Metrics`, Oban's queues and jobs, Broadway's
+  pipelines, and code evaluation. Mount them in your router with
   `Phantom.Router.mount_runtime_tools/1`:
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes]
@@ -22,7 +22,8 @@ defmodule Phantom.Tools.Runtime do
   who waits for a DBConnection pool's connections, how many it has, and
   the pool's connection module, never the connections' state.
   `runtime_oban` queries Oban's jobs table, but never returns a job's args,
-  meta or error messages. `runtime_db_stats` queries the statistics your
+  meta or error messages. `runtime_broadway` never returns a message, its data or
+  its metadata, or a pipeline's context. `runtime_db_stats` queries the statistics your
   database keeps, and leaves out the SQL in them unless you set `:sql_text`.
   A process's label is returned as it is, so don't put a secret in one. Only the ID
   in the label of a Phoenix socket is masked, as it can be a login token.
@@ -71,6 +72,9 @@ defmodule Phantom.Tools.Runtime do
     so it reaches other nodes.
   - `:oban` - for `runtime_oban`, the name of the Oban instance. Default
     `Oban`.
+  - `:broadway_buffer` - for `runtime_broadway`, the name of the
+    `Phantom.Tools.Runtime.BroadwayBuffer`, which has to run on each node for its
+    pipelines' figures to be read. Default `Phantom.Tools.Runtime.BroadwayBuffer`.
   - `:env_keys` - for `runtime_system`, the names of the environment
     variables to return, such as `["PHX_HOST", "POOL_SIZE"]`. Default `[]`,
     none. Their values reach the model as they are, so never name a secret.
@@ -129,6 +133,8 @@ defmodule Phantom.Tools.Runtime do
   @compile {:no_warn_undefined, Phoenix.CodeReloader}
 
   alias Phantom.Tools.Dev.LogBuffer
+  alias Phantom.Tools.Runtime.BroadwayBuffer
+  alias Phantom.Tools.Runtime.BroadwayCollect
   alias Phantom.Tools.Runtime.Collect
   alias Phantom.Tools.Runtime.DbStatsCollect
   alias Phantom.Tools.Runtime.ErrorBuffer
@@ -896,6 +902,34 @@ defmodule Phantom.Tools.Runtime do
     |> result(opts, [])
   end
 
+  @doc "Broadway's pipelines, with each stage's processes, options, throughput, failures and times."
+  def runtime_broadway(args, session, opts \\ []), do: args |> broadway(opts) |> reply(session)
+
+  @doc group: "Reading from code"
+  @doc """
+  Reads what `runtime_broadway` returns: the Broadway pipelines, those that fail most
+  first, each with its `stages` in the order messages go through them.
+
+  Arguments: `"pipeline"`, `"limit"` and `"nodes"`.
+
+  A stage's `messages`, `failed`, times and `busy` are over the last 10 minutes, from
+  each node's `Phantom.Tools.Runtime.BroadwayBuffer`. Without one they're nil, and a
+  note says so. They're always nil for producers, which Broadway has no events for.
+  """
+  def broadway(args \\ %{}, opts \\ []) do
+    opts = merge(opts, args)
+
+    collect_opts = %{
+      buffer: Keyword.get(opts, :broadway_buffer, BroadwayBuffer),
+      pipeline: args["pipeline"],
+      limit: limit(args, opts),
+      timeout: opts[:timeout]
+    }
+
+    result = on_nodes(args, opts, {BroadwayCollect, :pipelines}, [collect_opts], 0)
+    result(%{result | rows: BroadwayCollect.rank(result.rows)}, opts, [])
+  end
+
   @doc """
   Masks the IDs and tokens in a PubSub topic, as `runtime_phoenix` shows it.
 
@@ -1450,6 +1484,29 @@ defmodule Phantom.Tools.Runtime do
             field :older_than_s, :integer,
               minimum: 0,
               description: "For stuck: seconds a job has been executing at least. Default 600."
+
+            unquote(limit)
+            unquote(nodes)
+          end
+        end,
+      runtime_broadway:
+        quote do
+          tool :runtime_broadway,
+            description: """
+            Broadway's pipelines, those that fail most first, to find the stage that \
+            fails messages, is slow or holds the others up. Each has its stages in the \
+            order messages go through them (producers, processors, and each batcher with \
+            its batch processors), with their options, how many processes run of the \
+            concurrency set, and the messages waiting in their mailboxes. With \
+            Phantom.Tools.Runtime.BroadwayBuffer running, also over the last 10 minutes: \
+            messages and failures, p50 and p95 for one message or, for batch processors, \
+            one batch, and busy, the share of their time the processes worked, from 0 to \
+            1. Never a message, its data or its metadata.\
+            """,
+            read_only: true,
+            output_schema: unquote(rows_schema) do
+            field :pipeline, :string,
+              description: "Only pipelines whose name contains this, such as MyApp.Orders."
 
             unquote(limit)
             unquote(nodes)

@@ -313,13 +313,13 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
   defp figures("last_value", buckets, _count), do: %{last: List.last(buckets).last}
 
   defp figures(_summary_or_distribution, buckets, count) do
-    samples = weighted_samples(buckets)
+    [p50, p95] = Bucket.percentiles(buckets, [50, 95])
 
     %{
       min: buckets |> Enum.map(& &1.min) |> Enum.min(),
       avg: total(buckets, :sum) / count,
-      p50: percentile(samples, 50),
-      p95: percentile(samples, 95),
+      p50: p50,
+      p95: p95,
       max: buckets |> Enum.map(& &1.max) |> Enum.max()
     }
   end
@@ -327,28 +327,6 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
   defp percentiles?(%{type: type}), do: type in ["summary", "distribution"]
 
   defp total(buckets, figure), do: buckets |> Enum.map(&Map.fetch!(&1, figure)) |> Enum.sum()
-
-  # A busy minute's sample stands for more events than a quiet one's.
-  defp weighted_samples(buckets) do
-    samples =
-      for %{samples: [_ | _] = samples, count: count} <- buckets,
-          weight = count / length(samples),
-          sample <- samples,
-          do: {sample, weight}
-
-    List.keysort(samples, 0)
-  end
-
-  # Nearest rank.
-  defp percentile([], _p), do: nil
-
-  defp percentile(samples, p) do
-    rank = (samples |> Enum.map(&elem(&1, 1)) |> Enum.sum()) * p / 100
-
-    Enum.reduce_while(samples, 0, fn {sample, weight}, passed ->
-      if passed + weight >= rank, do: {:halt, sample}, else: {:cont, passed + weight}
-    end)
-  end
 
   defp missed(table, metrics, minutes) do
     counts =

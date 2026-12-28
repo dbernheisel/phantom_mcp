@@ -68,6 +68,7 @@ defmodule Phantom.MixProject do
       {:phoenix_live_reload, "~> 1.5", only: [:dev, :test, :stdio]},
       {:bandit, "~> 1.0", only: [:dev, :test]},
       {:db_connection, "~> 2.0", only: :test},
+      {:broadway, "~> 1.0", only: :test},
       {:oban, "~> 2.20", only: :test},
       {:oban_met, "~> 1.0", only: :test},
       {:ecto_sqlite3, "~> 0.22", only: :test},

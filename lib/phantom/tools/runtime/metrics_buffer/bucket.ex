@@ -69,6 +69,29 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer.Bucket do
     end
   end
 
+  @doc "The nearest-rank percentiles `ps` of what `read/1` has of some buckets, or nil without samples."
+  # A busy minute's sample stands for more events than a quiet one's.
+  def percentiles(buckets, ps) do
+    samples =
+      for %{samples: [_ | _] = samples, count: count} <- buckets,
+          weight = count / length(samples),
+          sample <- samples,
+          do: {sample, weight}
+
+    sorted = List.keysort(samples, 0)
+    Enum.map(ps, &percentile(sorted, &1))
+  end
+
+  defp percentile([], _p), do: nil
+
+  defp percentile(samples, p) do
+    rank = (samples |> Enum.map(&elem(&1, 1)) |> Enum.sum()) * p / 100
+
+    Enum.reduce_while(samples, 0, fn {sample, weight}, passed ->
+      if passed + weight >= rank, do: {:halt, sample}, else: {:cont, passed + weight}
+    end)
+  end
+
   # Reservoir sampling: every value of the minute is as likely to be kept. The
   # hash stands in for `:rand`, whose seed would be left in the process that
   # emitted the event, or taken from it.
