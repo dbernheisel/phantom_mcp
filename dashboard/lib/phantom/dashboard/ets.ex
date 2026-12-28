@@ -145,7 +145,7 @@ defmodule Phantom.Dashboard.ETS do
           <td class="wrap"><code :if={table[:owner_name]}>{table.owner_name}</code></td>
           <td>{table.type}</td>
           <%= if table[:error] do %>
-            <td colspan="2" class="num bad">{String.capitalize(table.error)}</td>
+            <td colspan="2" class="num bad">{:string.titlecase(table.error)}</td>
           <% else %>
             <td class="num">{format_number(table.size)}</td>
             <td class="num">

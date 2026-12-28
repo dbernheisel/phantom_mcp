@@ -376,7 +376,8 @@ defmodule Phantom.Tools.Runtime do
 
   Each DETS and Mnesia table has a tenth of `:timeout` to answer. One that doesn't
   has a row with the reason in `error`, as does one whose file fails during this read, but
-  not in later reads. Those come first, whatever the order. `"window_ms"` measures ETS tables only.
+  not in later reads. Those come first, whatever the order. `"window_ms"` only measures with
+  the kind `"ets"`.
 
   With `"all"`, each row has its `kind` and its `bytes`: its memory, or the size of its
   file, which `"memory"` ranks by. A table that Mnesia keeps is listed once, as Mnesia's.
@@ -419,7 +420,7 @@ defmodule Phantom.Tools.Runtime do
   defp table_window(_kind, args, opts) do
     case window(args, opts) do
       {0, notes} -> {0, notes}
-      {_window, _notes} -> {0, ["window_ms measures ETS tables only."]}
+      {_window, _notes} -> {0, ["window_ms only measures with kind ets."]}
     end
   end
 

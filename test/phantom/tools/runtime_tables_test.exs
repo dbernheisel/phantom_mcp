@@ -388,13 +388,19 @@ defmodule Phantom.Tools.RuntimeTablesTest do
                call_tool(session, :runtime_ets, %{name: ":ac_tab"}).structuredContent
     end
 
-    test "says that a window measures ETS tables only", %{test: test, tmp_dir: tmp_dir} do
-      name = open_dets(test, tmp_dir)
+    test "says that a window only measures with the kind ets", %{test: test, tmp_dir: tmp_dir} do
+      name = inspect(open_dets(test, tmp_dir))
+      :ets.new(test, [:named_table])
+      args = %{"name" => name, "window_ms" => 1}
 
-      assert %{rows: [row], notes: ["window_ms measures ETS tables only."]} =
-               tables("dets", %{"name" => inspect(name), "window_ms" => 1})
+      for {kind, count} <- [{"dets", 1}, {"all", 2}] do
+        assert %{rows: rows, notes: notes} = tables(kind, args)
+        assert "window_ms only measures with kind ets." in notes
+        assert length(rows) == count
+        refute Enum.any?(rows, &Map.has_key?(&1, :size_delta))
+      end
 
-      refute Map.has_key?(row, :size_delta)
+      assert %{rows: [%{size_delta: 0}], notes: []} = tables("ets", args)
     end
 
     test "doesn't read a kind that it doesn't know" do
