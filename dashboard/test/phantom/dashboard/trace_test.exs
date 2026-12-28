@@ -29,9 +29,10 @@ defmodule Phantom.Dashboard.TraceTest do
     view
   end
 
-  defp run_trace(view, mode, target) do
+  defp run_trace(view, mode, target, fields \\ %{}) do
+    params = Map.merge(%{"mode" => mode, "target" => target}, fields)
     view |> element("form.start") |> render_change(%{"mode" => mode})
-    view |> element("form.start") |> render_submit(%{"mode" => mode, "target" => target})
+    view |> element("form.start") |> render_submit(params)
     render_async(view, @timeout)
     view
   end
@@ -41,6 +42,8 @@ defmodule Phantom.Dashboard.TraceTest do
       row |> LazyHTML.query("td") |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
     end
   end
+
+  defp number(text), do: text |> String.replace(",", "") |> String.to_integer()
 
   # Calls a GenServer named MyApp.Billing again and again, and returns who does.
   defp busy_billing do
@@ -67,6 +70,82 @@ defmodule Phantom.Dashboard.TraceTest do
 
     assert String.to_integer(calls) > 0
     assert time =~ ~r/^[\d.]+ (µs|ms)$/
+  end
+
+  test "times each call to a module's functions" do
+    busy_billing()
+    server = start_supervised!({Billing, MyApp.Stuck}, id: :stuck)
+    :sys.suspend(server)
+    Traffic.repeat(fn -> spawn(fn -> Billing.charge(MyApp.Stuck) end) end)
+
+    view = run_trace(open_with_traffic(), "durations", "Phantom.DashboardTest.Billing")
+
+    assert has_element?(
+             view,
+             "h2",
+             ~r/How long calls to Phantom.DashboardTest.Billing take\s+300 ms from/
+           )
+
+    for title <- ["Function", "Calls", "p50", "p95", "Max", "Not finished"],
+        do: assert(has_element?(view, "th", title))
+
+    assert has_element?(view, "th[aria-sort=descending]", "p95")
+    assert has_element?(view, "p", "A call that did not finish during the trace has no time.")
+
+    assert [_, calls, p50, p95, max, unfinished] =
+             Enum.find(rows(view), &(hd(&1) =~ "Billing.charge/1"))
+
+    assert number(calls) > number(unfinished)
+    assert number(unfinished) > 0
+    for time <- [p50, p95, max], do: assert(time =~ ~r/^[\d.]+ (µs|ms)$/)
+    refute render(view) =~ "secret"
+  end
+
+  test "has no time for a function whose calls didn't finish" do
+    server = start_supervised!({Billing, MyApp.Stuck})
+    :sys.suspend(server)
+    Traffic.repeat(fn -> spawn(fn -> Billing.charge(MyApp.Stuck) end) end)
+    view = run_trace(open_with_traffic(), "durations", "Phantom.DashboardTest.Billing")
+    assert [[_charge, calls, "–", "–", "–", calls]] = rows(view)
+  end
+
+  test "times the calls of one process alone" do
+    busy_billing()
+    view = open_with_traffic()
+    refute has_element?(view, "label", "Process, if only one")
+
+    run_trace(view, "durations", "Phantom.DashboardTest.Billing", %{
+      "process" => " MyApp.Billing "
+    })
+
+    assert has_element?(view, "label", "Process, if only one")
+
+    assert has_element?(
+             view,
+             "h2",
+             "How long calls to Phantom.DashboardTest.Billing take in MyApp.Billing"
+           )
+
+    # The caller's `charge/1` is in another process.
+    assert [["Phantom.DashboardTest.Billing.handle_call/3" | _]] = rows(view)
+  end
+
+  test "says what to pick when a module is too busy to time" do
+    for _ <- 1..4 do
+      Traffic.repeat(fn ->
+        for _ <- 1..100_000, do: Billing.handle_call({:charge, :secret}, self(), nil)
+      end)
+    end
+
+    view = run_trace(open_with_traffic(), "durations", "Phantom.DashboardTest.Billing")
+
+    assert has_element?(
+             view,
+             "[role=alert]",
+             "gets more than 100,000 calls a second. Pick one process with fewer calls"
+           )
+
+    refute has_element?(view, "table")
   end
 
   test "counts who sends messages to a process, and of what kind" do
@@ -101,6 +180,10 @@ defmodule Phantom.Dashboard.TraceTest do
     assert has_element?(view, "[role=alert]", "No module MyApp.NoSuchModule is loaded.")
     run_trace(view, "calls", "")
     assert has_element?(view, "[role=alert]", "Name a module.")
+    run_trace(view, "durations", " ")
+    assert has_element?(view, "[role=alert]", "Name a module.")
+    run_trace(view, "durations", "Agent", %{"process" => "MyApp.NoSuchProcess"})
+    assert has_element?(view, "[role=alert]", "MyApp.NoSuchProcess")
     run_trace(view, "exits", "")
     assert has_element?(view, "[role=alert]", "Name a process, or give its pid.")
   end
@@ -112,7 +195,8 @@ defmodule Phantom.Dashboard.TraceTest do
     for params <- [
           %{"mode" => "bogus", "target" => "Phantom.DashboardTest.Billing"},
           %{"mode" => ["calls"], "target" => "Phantom.DashboardTest.Billing"},
-          %{"mode" => "calls", "target" => %{"a" => "b"}}
+          %{"mode" => "calls", "target" => %{"a" => "b"}},
+          %{"mode" => "durations", "target" => "", "process" => %{"a" => "b"}}
         ],
         event <- ~w[change_target start_trace] do
       form = element(view, "form.start")

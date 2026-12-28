@@ -1,7 +1,8 @@
 defmodule Phantom.Dashboard.Trace do
   @moduledoc """
-  The dashboard's Trace page: the calls to a module's functions, who sends
-  messages to a process, or what a process starts, links to and how it exits.
+  The dashboard's Trace page: the calls to a module's functions, how long each
+  call takes, who sends messages to a process, or what a process starts, links
+  to and how it exits.
   It traces only when its button is picked, for 5 seconds, one trace at a time
   on a node. It never shows a message or an argument.
 
@@ -23,16 +24,20 @@ defmodule Phantom.Dashboard.Trace do
   # As the runtime names them.
   @modes [
     {"calls", "Calls to a module"},
+    {"durations", "How long a module's calls take"},
     {"messages_to", "Messages sent to a process"},
     {"exits", "What a process starts, links to and how it exits"}
   ]
+  @module_modes ["calls", "durations"]
 
   @impl true
   def mount(socket), do: {:ok, assign(socket, sort: nil)}
 
   @impl true
-  def update(assigns, socket),
-    do: {:ok, Tracing.update(assigns, socket, %{"mode" => "calls", "target" => ""})}
+  def update(assigns, socket) do
+    form = %{"mode" => "calls", "target" => "", "process" => ""}
+    {:ok, Tracing.update(assigns, socket, form)}
+  end
 
   @impl true
   def handle_event("sort", %{"by" => "" <> by}, socket) do
@@ -44,11 +49,19 @@ defmodule Phantom.Dashboard.Trace do
   def handle_event(event, params, socket),
     do: {:noreply, Tracing.handle_event(event, params, socket, &prepare/1)}
 
-  defp prepare(%{"mode" => "calls", "target" => ""}), do: {:error, "Name a module."}
+  defp prepare(%{"mode" => mode, "target" => ""}) when mode in @module_modes,
+    do: {:error, "Name a module."}
+
   defp prepare(%{"target" => ""}), do: {:error, "Name a process, or give its pid."}
 
   defp prepare(%{"mode" => "calls", "target" => module}),
     do: {:ok, :trace, %{"mode" => "calls", "module" => module}}
+
+  defp prepare(%{"mode" => "durations", "target" => module, "process" => ""}),
+    do: {:ok, :trace, %{"mode" => "durations", "module" => module}}
+
+  defp prepare(%{"mode" => "durations", "target" => module, "process" => process}),
+    do: {:ok, :trace, %{"mode" => "durations", "module" => module, "process" => process}}
 
   defp prepare(%{"mode" => mode, "target" => process}) when mode in ["messages_to", "exits"],
     do: {:ok, :trace, %{"mode" => mode, "process" => process}}
@@ -57,7 +70,7 @@ defmodule Phantom.Dashboard.Trace do
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, :modes, @modes)
+    assigns = assign(assigns, modes: @modes, module_modes: @module_modes)
 
     ~H"""
     <div>
@@ -80,7 +93,7 @@ defmodule Phantom.Dashboard.Trace do
         <Tracing.trace_form
           id={@id}
           form={@form}
-          label={if @form["mode"] == "calls", do: "Module", else: "Process"}
+          label={if @form["mode"] in @module_modes, do: "Module", else: "Process"}
           trace={@trace}
           runtime_opts={@runtime_opts}
           start={&"Start #{&1} trace"}
@@ -95,6 +108,9 @@ defmodule Phantom.Dashboard.Trace do
               </option>
             </select>
           </label>
+          <:after_target :if={@form["mode"] == "durations"}>
+            <Tracing.target_input label="Process, if only one" name="process" form={@form} />
+          </:after_target>
         </Tracing.trace_form>
         <Tracing.outcome :let={trace} trace={@trace} problem={@problem} selected={@selected}>
           <.traced
@@ -131,7 +147,7 @@ defmodule Phantom.Dashboard.Trace do
       )
 
     ~H"""
-    <h2>{heading(@mode, @trace.form["target"])} <span>{Tracing.span(@trace)}</span></h2>
+    <h2>{heading(@trace.form)} <span>{Tracing.span(@trace)}</span></h2>
     <p :if={@rows == []}>Nothing happened in that time.</p>
     <p :if={@sort == nil and match?([_, _ | _], @rows)} class="mute">
       In the order it happened{if @trace.selected == "all", do: " on each node"}.
@@ -158,18 +174,43 @@ defmodule Phantom.Dashboard.Trace do
         </tbody>
       </table>
     </div>
+    <p :if={@mode == "durations" and @rows != []} class="mute">
+      A call's time includes the calls it makes and what it waits for. A call that did not finish
+      during the trace has no time.
+    </p>
     """
   end
 
-  defp heading("calls", module), do: "Calls to #{module}"
-  defp heading("messages_to", process), do: "Messages sent to #{process}"
-  defp heading("exits", process), do: "What #{process} starts, links to and how it exits"
+  defp heading(%{"mode" => "calls", "target" => module}), do: "Calls to #{module}"
+
+  defp heading(%{"mode" => "durations", "target" => module, "process" => ""}),
+    do: "How long calls to #{module} take"
+
+  defp heading(%{"mode" => "durations", "target" => module, "process" => process}),
+    do: "How long calls to #{module} take in #{process}"
+
+  defp heading(%{"mode" => "messages_to", "target" => process}),
+    do: "Messages sent to #{process}"
+
+  defp heading(%{"mode" => "exits", "target" => process}),
+    do: "What #{process} starts, links to and how it exits"
 
   defp columns("calls") do
     [
       {"function", "Function", nil, & &1.function},
       {"calls", "Calls", "num", &format_number(&1.calls)},
-      {"time_us", "Time", "num", &time/1}
+      {"time_us", "Time", "num", &time(&1.time_us)}
+    ]
+  end
+
+  defp columns("durations") do
+    [
+      {"function", "Function", nil, & &1.function},
+      {"calls", "Calls", "num", &format_number(&1.calls)},
+      {"p50_us", "p50", "num", &time(&1.p50_us)},
+      {"p95_us", "p95", "num", &time(&1.p95_us)},
+      {"max_us", "Max", "num", &time(&1.max_us)},
+      {"unfinished", "Not finished", "num", &format_number(&1.unfinished)}
     ]
   end
 
@@ -189,8 +230,10 @@ defmodule Phantom.Dashboard.Trace do
     ]
   end
 
-  defp time(row) do
-    assigns = %{text: format_microseconds(row.time_us)}
+  defp time(nil), do: "–"
+
+  defp time(us) do
+    assigns = %{text: format_microseconds(us)}
     ~H"<.quantity text={@text} />"
   end
 
@@ -202,7 +245,11 @@ defmodule Phantom.Dashboard.Trace do
   defp value(row, {by, _direction}), do: row[String.to_existing_atom(by)]
 
   # What a process does opens in its order, node by node.
-  @default_sorts %{"calls" => {"time_us", :desc}, "messages_to" => {"count", :desc}}
+  @default_sorts %{
+    "calls" => {"time_us", :desc},
+    "durations" => {"p95_us", :desc},
+    "messages_to" => {"count", :desc}
+  }
 
   defp sort_now(mode, sort, all_nodes?),
     do: shown_sort(sort, headers(mode, all_nodes?), @default_sorts[mode])

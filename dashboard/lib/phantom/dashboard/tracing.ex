@@ -39,7 +39,7 @@ defmodule Phantom.Dashboard.Tracing do
 
   def handle_event("start_trace", params, socket, prepare) do
     socket = put_form(socket, params)
-    form = %{socket.assigns.form | "target" => String.trim(socket.assigns.form["target"])}
+    form = Map.new(socket.assigns.form, fn {name, value} -> {name, String.trim(value)} end)
 
     case prepare.(form) do
       {:ok, function, args} -> socket |> assign(problem: nil) |> start(function, args, form)
@@ -144,6 +144,7 @@ defmodule Phantom.Dashboard.Tracing do
   attr :busy, :string, required: true, doc: "the button's text while it traces"
   attr :myself, :any, required: true
   slot :inner_block, doc: "what comes before the target"
+  slot :after_target
 
   def trace_form(assigns) do
     ~H"""
@@ -155,23 +156,35 @@ defmodule Phantom.Dashboard.Tracing do
       phx-target={@myself}
     >
       {render_slot(@inner_block)}
-      <label>
-        {@label}
-        <input
-          type="text"
-          name="target"
-          value={@form["target"]}
-          placeholder={if @label == "Module", do: "MyApp.Billing", else: "MyApp.Cache or <0.123.0>"}
-          autocomplete="off"
-          autocapitalize="off"
-          spellcheck="false"
-          phx-debounce="300"
-        />
-      </label>
+      <.target_input label={@label} name="target" form={@form} />
+      {render_slot(@after_target)}
       <button type="submit" disabled={!!@trace.loading}>
         {if @trace.loading, do: @busy, else: @start.(format_duration(window_ms(@runtime_opts)))}
       </button>
     </form>
+    """
+  end
+
+  @doc "A field for a module, or for a process."
+  attr :label, :string, required: true
+  attr :name, :string, required: true
+  attr :form, :map, required: true
+
+  def target_input(assigns) do
+    ~H"""
+    <label>
+      {@label}
+      <input
+        type="text"
+        name={@name}
+        value={@form[@name]}
+        placeholder={if @label == "Module", do: "MyApp.Billing", else: "MyApp.Cache or <0.123.0>"}
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        phx-debounce="300"
+      />
+    </label>
     """
   end
 
