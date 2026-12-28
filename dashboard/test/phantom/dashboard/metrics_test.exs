@@ -1,5 +1,5 @@
 defmodule Phantom.Dashboard.MetricsTest do
-  # Not async: a node listens for one reader at a time.
+  # Not async: the sidebar looks for the buffer by its default name.
   use ExUnit.Case, async: false
 
   import Phoenix.ConnTest
@@ -7,19 +7,24 @@ defmodule Phantom.Dashboard.MetricsTest do
 
   alias Phantom.Dashboard.Metrics
   alias Phantom.DashboardTest.PageLive
-  alias Phantom.DashboardTest.Traffic
   alias Phantom.Tools.Runtime.MetricsBuffer
 
   @endpoint Phantom.DashboardTest.Endpoint
-  @timeout to_timeout(second: 5)
   @app Phantom.DashboardTest.Metrics
+  @named "runtime_opts: [metrics: MyAppWeb.Telemetry]"
+
+  # Fails when a read takes as long as it once listened for.
+  @timeout to_timeout(second: 5)
 
   defp open(runtime_opts) do
-    session = %{"page" => Metrics, "runtime_opts" => [max_window_ms: 300] ++ runtime_opts}
+    session = %{"page" => Metrics, "runtime_opts" => runtime_opts}
     {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: session)
     render_async(view, @timeout)
     view
   end
+
+  defp start_buffer(opts \\ []),
+    do: start_supervised!({MetricsBuffer, Keyword.merge([metrics: @app], opts)})
 
   defp rows(view, table \\ "table") do
     for row <- view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("#{table} tbody tr") do
@@ -27,32 +32,14 @@ defmodule Phantom.Dashboard.MetricsTest do
     end
   end
 
-  test "shows each metric with the values its kind has, in its unit" do
-    Traffic.repeat(&@app.checkout/0)
+  test "shows each metric with the values its kind has, in its unit, at once" do
+    start_buffer()
+    for _ <- 1..2, do: @app.checkout()
     view = open(metrics: @app)
 
     assert has_element?(view, "header .meta", "Phantom.DashboardTest.Metrics.metrics/0")
-    assert has_element?(view, "header .meta", "measured for 300 ms")
-
-    assert [
-             ["dashboard_test.checkout.count", "method=post", n, "–", "–", "–", "–"],
-             ["dashboard_test.checkout.duration", "method=post", n, "–", "–", "105 ms", "105 ms"],
-             ["dashboard_test.checkout.items", "method=post", n, sum, "–", "–", "–"],
-             ["dashboard_test.checkout.memory", "", n, "–", "2.0 MB", "–", "–"]
-           ] = view |> rows() |> Enum.sort()
-
-    assert sum == Phantom.Dashboard.Components.format_number(String.to_integer(n) * 1_500)
-    refute has_element?(view, "h2", "History")
-    refute has_element?(view, "th", "Node")
-  end
-
-  test "shows what a MetricsBuffer keeps, with the history", %{test: buffer} do
-    start_supervised!({MetricsBuffer, name: buffer, metrics: @app})
-    for _ <- 1..2, do: @app.checkout()
-    view = open(metrics: @app, metrics_buffer: buffer, metrics_history: {@app, :history, []})
-
     assert has_element?(view, "header .meta", "the last 10 minutes")
-    refute has_element?(view, "header .meta", "measured for")
+    refute has_element?(view, ".notes")
 
     assert [
              ["dashboard_test.checkout.count", "method=post", "2", "–", "–", "–", "–"],
@@ -69,6 +56,28 @@ defmodule Phantom.Dashboard.MetricsTest do
              ["dashboard_test.checkout.memory", "", "2", "–", "2.0 MB", "–", "–"]
            ] = view |> rows("#page-window table") |> Enum.sort()
 
+    refute has_element?(view, "h2", "History")
+    refute has_element?(view, "th", "Node")
+  end
+
+  test "Refresh reads what the buffer kept since" do
+    start_buffer()
+    @app.checkout()
+    view = open(metrics: @app)
+    assert Enum.all?(rows(view), &(Enum.at(&1, 2) == "1"))
+
+    @app.checkout()
+    view |> element("header button", "Refresh") |> render_click()
+    render_async(view, @timeout)
+    assert [_, _, _, _] = rows(view)
+    assert Enum.all?(rows(view), &(Enum.at(&1, 2) == "2"))
+  end
+
+  test "reads a MetricsBuffer of another name, with the history", %{test: buffer} do
+    start_buffer(name: buffer)
+    @app.checkout()
+    view = open(metrics: @app, metrics_buffer: buffer, metrics_history: {@app, :history, []})
+    assert [_, _, _, _] = rows(view, "#page-window table")
     assert [["dashboard_test.checkout.memory" | _]] = rows(view, "#page-history table")
   end
 
@@ -82,24 +91,17 @@ defmodule Phantom.Dashboard.MetricsTest do
     assert mean == "34m 46s"
   end
 
-  test "doesn't say how long it measured when a MetricsBuffer has no events", %{test: buffer} do
-    start_supervised!({MetricsBuffer, name: buffer, metrics: @app})
-    view = open(metrics: @app, metrics_buffer: buffer)
-    assert has_element?(view, ".notes", "No events to measure")
-    refute has_element?(view, "header .meta", "measured for")
-  end
-
-  test "says that it listens, and for how long, while it does" do
-    session = %{"page" => Metrics, "runtime_opts" => [metrics: @app, max_window_ms: 300]}
-    {:ok, view, html} = live_isolated(build_conn(), PageLive, session: session)
-
-    assert html =~ "Without a MetricsBuffer for them, this listens for 300 ms first."
-    render_async(view, @timeout)
-    refute has_element?(view, "[role=status]")
+  test "says how to add a MetricsBuffer to a node without one, and never listens" do
+    view = open(metrics: @app)
+    assert has_element?(view, ".notes", "MetricsBuffer runs on #{node()}")
+    assert has_element?(view, ".notes", "Add Phantom.Tools.Runtime.MetricsBuffer")
+    refute has_element?(view, "header .meta", "the last 10 minutes")
+    refute has_element?(view, "table")
   end
 
   test "names the node of each row while it shows all of them" do
-    Traffic.repeat(&@app.checkout/0)
+    start_buffer()
+    @app.checkout()
     view = open(metrics: @app)
     view |> element("#page-nodes") |> render_change(%{"node" => "all"})
     render_async(view, @timeout)
@@ -118,6 +120,7 @@ defmodule Phantom.Dashboard.MetricsTest do
   end
 
   test "says which metrics had no events" do
+    start_buffer()
     view = open(metrics: @app)
     assert has_element?(view, ".notes", "No events to measure")
     refute has_element?(view, "table")
@@ -129,22 +132,34 @@ defmodule Phantom.Dashboard.MetricsTest do
     assert has_element?(view, "[role=alert]", "raised RuntimeError")
   end
 
-  test "is dimmed until the router names the metrics, and says how" do
+  test "is dimmed until the router names the metrics and their buffer runs, and says how" do
     open = fn path -> with {:ok, view, _html} <- live(build_conn(), path), do: view end
+
+    dimmed = fn path ->
+      view = open.(path)
+      refute has_element?(view, "nav a", ~r/^\s*Metrics\s*$/)
+      assert has_element?(view, "nav button[popovertarget=unavailable-metrics]", "Metrics")
+
+      for step <- ["{Phantom.Tools.Runtime.MetricsBuffer, metrics: MyAppWeb.Telemetry}", @named],
+          do: assert(has_element?(view, "#unavailable-metrics", step))
+    end
+
+    dimmed.("/hosting")
+    dimmed.("/runtime")
+    start_buffer()
     assert has_element?(open.("/hosting"), "nav a", ~r/^\s*Metrics\s*$/)
+    dimmed.("/runtime")
+  end
 
-    view = open.("/runtime")
-    refute has_element?(view, "nav a", "Metrics")
-    assert has_element?(view, "nav button[popovertarget=unavailable-metrics]", "Metrics")
+  test "is dimmed while only a MetricsBuffer of another name runs", %{test: buffer} do
+    start_buffer(name: buffer)
+    refute Metrics.available?(metrics: @app)
+    assert Metrics.available?(metrics: @app, metrics_buffer: buffer)
+  end
 
-    assert has_element?(
-             view,
-             "#unavailable-metrics",
-             "runtime_opts: [metrics: MyAppWeb.Telemetry]"
-           )
-
+  test "says how to show the metrics when opened without them" do
     view = open([])
-    assert has_element?(view, "#page p", "runtime_opts: [metrics: MyAppWeb.Telemetry]")
+    assert has_element?(view, "#page p", @named)
     refute has_element?(view, ".notes")
   end
 end

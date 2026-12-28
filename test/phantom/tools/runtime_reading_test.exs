@@ -1,6 +1,6 @@
 defmodule Phantom.Tools.RuntimeReadingTest do
   # Reading the runtime from code, without an MCP session. Not async: only one
-  # call at a time may listen for telemetry, metrics or errors on a node.
+  # call at a time may listen for telemetry or errors on a node.
   use ExUnit.Case, async: false
 
   alias Phantom.Tools.Runtime
@@ -25,7 +25,7 @@ defmodule Phantom.Tools.RuntimeReadingTest do
           errors: %{"window_ms" => 1},
           phoenix: %{"show" => "endpoints"},
           telemetry: %{"window_ms" => 1},
-          metrics: %{"window_ms" => 1},
+          metrics: %{},
           oban: %{"show" => "queues"}
         ] do
       test "#{name} returns capped rows" do

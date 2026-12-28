@@ -1,8 +1,8 @@
 defmodule Phantom.Dashboard.Metrics do
   @moduledoc """
-  The dashboard's Metrics page: the application's own `Telemetry.Metrics`, over
-  the last 10 minutes with a `Phantom.Tools.Runtime.MetricsBuffer` for them in
-  your supervision tree, or else measured for 10 seconds each time it reads.
+  The dashboard's Metrics page: the application's own `Telemetry.Metrics` over
+  the last 10 minutes, from a `Phantom.Tools.Runtime.MetricsBuffer` for them in
+  your supervision tree. Without one, it has no figures and says how to add it.
 
   Show it in a LiveView of your own. That LiveView decides who may see it:
 
@@ -23,8 +23,7 @@ defmodule Phantom.Dashboard.Metrics do
 
   alias Phantom.Dashboard.Page
   alias Phantom.Tools.Runtime
-
-  @window_ms to_timeout(second: 10)
+  alias Phantom.Tools.Runtime.MetricsBuffer
 
   # Units, which the runtime returns as text, in microseconds and in bytes.
   @times %{
@@ -48,12 +47,19 @@ defmodule Phantom.Dashboard.Metrics do
   ]
 
   @doc false
-  def available?(runtime_opts), do: runtime_opts[:metrics] != nil
+  def available?(runtime_opts), do: named?(runtime_opts) and buffered?(runtime_opts)
+
+  defp named?(runtime_opts), do: runtime_opts[:metrics] != nil
+
+  defp buffered?(runtime_opts) do
+    runtime_opts |> Keyword.get(:metrics_buffer, MetricsBuffer) |> Process.whereis() |> is_pid()
+  end
 
   @doc false
   def how_to_add do
-    "The Metrics page measures the application's own Telemetry.Metrics. Name the module that " <>
-      "lists them in your router: runtime_opts: [metrics: MyAppWeb.Telemetry]."
+    "The Metrics page shows the application's own Telemetry.Metrics. Add a buffer for them to " <>
+      "your supervision tree: {Phantom.Tools.Runtime.MetricsBuffer, metrics: MyAppWeb.Telemetry}. " <>
+      "Name the same module in your router: runtime_opts: [metrics: MyAppWeb.Telemetry]."
   end
 
   @impl true
@@ -72,18 +78,12 @@ defmodule Phantom.Dashboard.Metrics do
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
 
-  defp read(socket) do
-    window_ms = Page.window_ms(socket.assigns.runtime_opts, @window_ms)
-    Page.read(socket, :metrics, &read_metrics/2, %{"window_ms" => window_ms})
-  end
+  defp read(socket), do: Page.read(socket, :metrics, &read_metrics/2)
 
   defp read_metrics(args, opts) do
-    if available?(opts) do
-      with {:ok, result} <- Page.read_whole(&Runtime.metrics/2, args, opts),
-           do: {:ok, Map.put(result, :window_ms, args["window_ms"])}
-    else
-      {:ok, %{rows: [], total: 0, notes: [], errors: []}}
-    end
+    if named?(opts),
+      do: Page.read_whole(&Runtime.metrics/2, args, opts),
+      else: {:ok, %{rows: [], total: 0, notes: [], errors: []}}
   end
 
   @impl true
@@ -99,18 +99,12 @@ defmodule Phantom.Dashboard.Metrics do
         picker_target={@picker_target}
         myself={@myself}
         result={@metrics}
-        loading={if available?(@runtime_opts), do: loading(@runtime_opts)}
       >
         <:meta :let={metrics}>
-          <%= if available?(@runtime_opts) do %>
-            <span>{list_name(@runtime_opts[:metrics])}</span>
-            <span :if={from(metrics, "buffer") != []}>the last 10 minutes</span>
-            <span :if={from(metrics, "window") != []}>
-              measured for {format_duration(metrics.window_ms)}
-            </span>
-          <% end %>
+          <span :if={named?(@runtime_opts)}>{list_name(@runtime_opts[:metrics])}</span>
+          <span :if={from(metrics, "buffer") != []}>the last 10 minutes</span>
         </:meta>
-        <p :if={not available?(@runtime_opts)}>{how_to_add()}</p>
+        <p :if={not named?(@runtime_opts)}>{how_to_add()}</p>
         <.values
           id={"#{@id}-window"}
           rows={Enum.reject(metrics.rows, &(&1.source == "history"))}
@@ -198,12 +192,6 @@ defmodule Phantom.Dashboard.Metrics do
   end
 
   defp from(metrics, source), do: Enum.filter(metrics.rows, &(&1.source == source))
-
-  # Which nodes have a buffer is known only once it has read.
-  defp loading(runtime_opts) do
-    "Reading your metrics. Without a MetricsBuffer for them, this listens for " <>
-      "#{format_duration(Page.window_ms(runtime_opts, @window_ms))} first."
-  end
 
   defp list_name({module, function}), do: "#{inspect(module)}.#{function}/0"
   defp list_name(module), do: list_name({module, :metrics})

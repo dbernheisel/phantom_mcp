@@ -9,8 +9,8 @@ defmodule Phantom.Tools.Runtime.MetricsBuffer do
       ]
 
   The `runtime_metrics` tool of `Phantom.Tools.Runtime` and the dashboard's
-  Metrics page read it at once, when their `:metrics` return the same list.
-  Without it, they listen for some seconds each time.
+  Metrics page read it, when their `:metrics` return the same list. Without it,
+  they have no figures of your metrics.
 
   It attaches a `:telemetry` handler for each event of your metrics. The handler
   runs in the process that emitted the event, and adds each measurement to the

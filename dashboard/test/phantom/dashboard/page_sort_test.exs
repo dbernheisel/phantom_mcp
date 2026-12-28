@@ -706,8 +706,7 @@ defmodule Phantom.Dashboard.PageSortTest do
     defp open_metrics(node, runtime_opts \\ []) do
       session = %{
         "page" => Phantom.Dashboard.Metrics,
-        "runtime_opts" =>
-          [metrics: Phantom.DashboardTest.Metrics, max_window_ms: 20] ++ runtime_opts
+        "runtime_opts" => [metrics: Phantom.DashboardTest.Metrics] ++ runtime_opts
       }
 
       {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: session)
@@ -720,11 +719,11 @@ defmodule Phantom.Dashboard.PageSortTest do
       do: click(view, "#page-#{table} th button", exactly(title))
 
     @metrics [
-      {"window", "b", "millisecond", 3, 9, 9},
-      {"window", "a", "second", 1, 1, 1},
-      {"window", "c", "microsecond", 2, 10, 10},
-      {"window", "d", "kilobyte", 5, 900, nil},
-      {"window", "e", "megabyte", 4, 1, nil}
+      {"buffer", "b", "millisecond", 3, 9, 9},
+      {"buffer", "a", "second", 1, 1, 1},
+      {"buffer", "c", "microsecond", 2, 10, 10},
+      {"buffer", "d", "kilobyte", 5, 900, nil},
+      {"buffer", "e", "megabyte", 4, 1, nil}
     ]
 
     test "sorts by each column, durations and sizes by value", %{nodes: [node, _other]} do
@@ -757,7 +756,7 @@ defmodule Phantom.Dashboard.PageSortTest do
 
       rows =
         for {name, tags} <- tags do
-          %{rank: 0, source: "window", name: name, tags: tags, unit: "unit", count: 1, sum: 1}
+          %{rank: 0, source: "buffer", name: name, tags: tags, unit: "unit", count: 1, sum: 1}
         end
 
       Stub.answer(node, MetricsCollect, :metrics, rows)

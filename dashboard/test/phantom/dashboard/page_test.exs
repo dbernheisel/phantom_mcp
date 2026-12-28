@@ -129,15 +129,6 @@ defmodule Phantom.Dashboard.PageTest do
       refute text(page, "header") =~ "read at"
     end
 
-    test "says what it's doing until it has read once, when that takes long" do
-      attrs = %{loading: "This listens for 10 s."}
-      page = render_page(AsyncResult.loading(), attrs)
-      assert text(page, "[role=status] .doing") == "This listens for 10 s."
-
-      page = render_page(AsyncResult.ok(result([])), attrs)
-      refute text(page, "#page") =~ "This listens"
-    end
-
     test "keeps the rows while it reads again" do
       page = render_page(AsyncResult.loading(AsyncResult.ok(result([]))))
       assert text(page, "#page") =~ "the rows"

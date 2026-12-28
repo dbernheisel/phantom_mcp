@@ -122,7 +122,8 @@
   run and wait times in an application that has
   [Oban Met](https://hexdocs.pm/oban_met).
 - New: the Call latency, Metrics and Trace pages. Metrics is dimmed
-  until `:runtime_opts` names your `Telemetry.Metrics` in `:metrics`. Call
+  until `:runtime_opts` names your `Telemetry.Metrics` in `:metrics` and a
+  `Phantom.Tools.Runtime.MetricsBuffer` for them is in your supervision tree. Call
   latency and Trace start a trace only when their button is picked, one at a
   time on a node.
 - New: the dashboard opens on Worth a look, which lists what needs someone on any

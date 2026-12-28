@@ -9,19 +9,16 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
   # Telemetry.Metrics is the application's dependency, not Phantom's: its
   # structs are matched by name.
   #
-  # The figures come from the node's `Phantom.Tools.Runtime.MetricsBuffer`, if it
-  # runs one for the same metrics. Otherwise it listens for a window. A buffer of
-  # other metrics isn't read: they can have tags that the caller left out of its
-  # own list on purpose. The buffer's are those from when it started, so a code
-  # reload can change the caller's.
+  # The figures come from the node's `Phantom.Tools.Runtime.MetricsBuffer`. A
+  # buffer of other metrics isn't read: they can have tags that the caller left
+  # out of its own list on purpose. The buffer's are those from when it started,
+  # so a code reload can change the caller's.
   #
-  # The metrics and their history come first, sharing half the node's timeout,
-  # so no handler is attached while the application's own functions run here.
-  # The functions within a metric (`keep`, `measurement`, `tags`, `tag_values`) run
-  # later, in the process that emitted the event.
+  # The metrics and their history share half the node's timeout. The functions
+  # within a metric (`keep`, `measurement`, `tags`, `tag_values`) run in the
+  # process that emitted the event.
 
   alias Phantom.Tools.Runtime.MetricsBuffer
-  alias Phantom.Tools.Runtime.TelemetryWindow
 
   @types %{
     Telemetry.Metrics.Counter => "counter",
@@ -123,16 +120,23 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
       kept |> buffered(metrics, opts) |> summarize(history, opts)
     else
       :error ->
-        listen(metrics, history, opts)
+        note =
+          "No #{inspect(opts.metrics_buffer)} runs on #{node()}, so nothing measures its " <>
+            "metrics. Add Phantom.Tools.Runtime.MetricsBuffer to your supervision tree, " <>
+            "with the same metrics, to have their last 10 minutes."
+
+        summarize(unread(note), history, opts)
 
       {:ok, _other_metrics} ->
         note =
           "The MetricsBuffer on #{node()} keeps other metrics than the ones asked for, so it " <>
             "wasn't read. If your metrics changed after it started, restart it."
 
-        metrics |> listen(history, opts) |> Map.update!(:notes, &[note | &1])
+        summarize(unread(note), history, opts)
     end
   end
+
+  defp unread(note), do: %{rows: [], notes: [note], truncated: false}
 
   ## The buffer
 
@@ -148,13 +152,18 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
 
     %{
       rows: rows,
-      quiet: list_note("No events to measure on #{node()} in the last 10 minutes for", quiet),
-      failed: missed(missed, :failed),
-      cut:
+      notes: [
         list_note(
           "The :max_tag_sets of the MetricsBuffer on #{node()} left no room for this many events of",
           no_room
         ),
+        list_note("No events to measure on #{node()} in the last 10 minutes for", quiet),
+        list_note(
+          "The metric's own keep, measurement, tags or tag_values failed on #{node()}, or gave " <>
+            "no number, for this many events of",
+          missed(missed, :failed)
+        )
+      ],
       truncated: no_room != []
     }
   end
@@ -168,32 +177,15 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
     |> Map.merge(%{node: node(), source: "buffer", first_at: timestamp(row.first_at)})
   end
 
-  # The buffer keeps floats. A window's whole numbers are integers.
+  # The buffer keeps floats. Whole numbers are returned as integers.
   defp whole(value) when is_float(value) and abs(value) <= @max_whole and trunc(value) == value,
     do: trunc(value)
 
   defp whole(value), do: value
 
-  ## The window
-
-  defp listen(metrics, history, opts) do
-    samplers =
-      for {event, metrics} <- Enum.group_by(metrics, fn {metric, _index} -> metric.event_name end),
-          do: {event, &sample(&1, &2, &3, metrics)}
-
-    case TelemetryWindow.listen(samplers, opts.window_ms, opts.max_events, __MODULE__) do
-      {:ok, samples, stopped_after} ->
-        metrics |> window(samples, stopped_after, opts) |> summarize(history, opts)
-
-      :busy ->
-        note = "runtime_metrics is already listening on #{node()}. Try again when it ends."
-        %{rows: [], total: 0, notes: [note]}
-    end
-  end
-
   @doc false
   # What `metrics`, a list of `{metric, key}`, read from an event, as
-  # `{key, {tags, value}}` or `{key, :failed}`. Also the sampler of
+  # `{key, {tags, value}}` or `{key, :failed}`. The sampler of
   # `Phantom.Tools.Runtime.MetricsBuffer`.
   def sample(_event, measurements, metadata, metrics) do
     for {metric, key} <- metrics,
@@ -306,46 +298,15 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
 
   ## Rows
 
-  defp window(metrics, samples, stopped_after, opts) do
-    readings = Enum.group_by(samples, &elem(&1, 0), &elem(&1, 1))
-
-    quiet =
-      for {metric, index} <- metrics, not is_map_key(readings, index), do: metric_name(metric)
-
-    %{
-      rows: Enum.flat_map(metrics, &window_rows(&1, readings)),
-      quiet: list_note("No events to measure on #{node()} for", quiet),
-      failed:
-        for {metric, index} <- metrics,
-            failed = Enum.count(Map.get(readings, index, []), &(&1 == :failed)),
-            failed > 0 do
-          "#{metric_name(metric)} (#{failed})"
-        end,
-      cut:
-        stopped_after &&
-          "Stopped after #{opts.max_events} measurements, #{stopped_after} ms into the window, " <>
-            "on #{node()}. Pass name to listen to fewer metrics.",
-      truncated: is_integer(stopped_after)
-    }
-  end
-
-  # `read` is what the buffer or the window has: its rows, the metrics that failed
-  # with how often, and notes on those without events and on what was left out.
+  # `read` is what the buffer has, or a note on why it wasn't read.
   defp summarize(read, history, opts) do
     past = for {_name, {:ok, {rows, _cut?}}} <- history, row <- rows, do: row
     cut? = Enum.any?(history, &match?({_name, {:ok, {_rows, true}}}, &1))
     rows = read.rows ++ past
 
     notes = [
-      read.cut,
       cut? &&
         "Read the latest #{opts.max_events} measurements of each metric's history on #{node()}.",
-      read.quiet,
-      list_note(
-        "The metric's own keep, measurement, tags or tag_values failed on #{node()}, or gave no " <>
-          "number, for this many events of",
-        read.failed
-      ),
       list_note(
         "metrics_history failed on #{node()} for",
         for({name, {:error, reason}} <- history, do: "#{name} (#{reason})")
@@ -355,7 +316,7 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
     %{
       rows: rows |> Enum.sort_by(& &1.rank) |> Enum.take(opts.limit),
       total: length(rows),
-      notes: Enum.filter(notes, &is_binary/1),
+      notes: Enum.filter(read.notes ++ notes, &is_binary/1),
       truncated: read.truncated or cut?
     }
   end
@@ -367,15 +328,6 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
     {named, more} = Enum.split(names, @max_named)
     more = if more != [], do: " and #{length(more)} more"
     "#{start}: #{Enum.join(named, ", ")}#{more}."
-  end
-
-  defp window_rows({metric, index}, readings) do
-    readings
-    |> Map.get(index, [])
-    |> Enum.reject(&(&1 == :failed))
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.map(fn {tags, values} -> metric |> row("window", values) |> Map.put(:tags, tags) end)
-    |> rank()
   end
 
   @doc false
