@@ -526,6 +526,26 @@ defmodule Phantom.TelemetryTest do
       end)
     end
 
+    test "a handler that fails as its stream closes, once, and answers no more",
+         %{ref: ref, id: id} do
+      for {name, kind} <- [{"throws", :throw}, {"boom", :error}] do
+        id = "#{name} #{id}"
+        :telemetry.attach(id, @exception, &__MODULE__.close_stream/4, {id, self()})
+        on_exit(fn -> :telemetry.detach(id) end)
+
+        capture_log(fn ->
+          post(id, "tools/call", tool(name))
+          assert %{outcome: :exception, kind: ^kind} = ended(ref, id)
+
+          assert_receive {:stream_closed, ^id, worker}, @wait
+          monitor_ref = Process.monitor(worker)
+          send(worker, :continue)
+          assert_receive {:DOWN, ^monitor_ref, :process, ^worker, :shutdown}, @wait
+          refute_ended(ref, id)
+        end)
+      end
+    end
+
     test "a tool called with Phantom.Test", %{ref: ref} do
       %{id: session_id} = session = Phantom.Test.build_session(Router)
 
@@ -564,6 +584,17 @@ defmodule Phantom.TelemetryTest do
 
   def raise_for(_event, _measurements, %{request_id: id}, id), do: raise("bad handler")
   def raise_for(_event, _measurements, _meta, _id), do: :ok
+
+  # Runs in the tool's process, which must outlive the stream until the event is out.
+  def close_stream(_event, _measurements, %{request_id: id, session: session}, {id, test_pid}) do
+    monitor_ref = Process.monitor(session.pid)
+    Phantom.Session.finish(session)
+    receive do: ({:DOWN, ^monitor_ref, :process, _pid, _reason} -> :ok)
+    send(test_pid, {:stream_closed, id, self()})
+    receive do: (:continue -> :ok)
+  end
+
+  def close_stream(_event, _measurements, _meta, _config), do: :ok
 
   describe "trace" do
     test "comes from the client's traceparent", %{ref: ref, id: id} do
