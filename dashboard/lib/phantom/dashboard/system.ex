@@ -54,7 +54,7 @@ defmodule Phantom.Dashboard.System do
     {:noreply, assign(socket, sort: sort |> shown_sort(counted?(counts)) |> toggle_sort(by))}
   end
 
-  def handle_event("recount", _params, socket), do: {:noreply, count_processes(socket)}
+  def handle_event("recount", _params, socket), do: {:noreply, count_processes_async(socket)}
 
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
@@ -62,22 +62,24 @@ defmodule Phantom.Dashboard.System do
   defp read(socket) do
     socket
     |> Page.read(:system, &Runtime.system(&1, Page.whole_lists(&2)))
-    |> count_processes()
+    |> count_processes_async()
   end
 
-  # Apart from the list, which stays when the processes can't be counted.
-  defp count_processes(socket),
-    do: Page.read(socket, :counts, &processes/2, %{"group_by" => "application"})
+  # `Page.read/5` counts in a process of its own, with `assign_async/4`. When that ends,
+  # LiveView sets `@counts` and the page shows them. The list doesn't wait for it, and stays
+  # when the processes can't be counted.
+  defp count_processes_async(socket),
+    do: Page.read(socket, :counts, &count_by_node/2, %{"group_by" => "application"})
 
   # Each node apart, as one read of them all doesn't say whose processes it cut.
-  defp processes(%{"nodes" => [picked]} = args, opts) do
+  defp count_by_node(%{"nodes" => [picked]} = args, opts) do
     nodes = if picked == "all", do: Page.every_node(picked), else: [picked]
-    by_node = nodes |> Page.read_each(&count_whole/2, args, opts) |> Map.new()
+    by_node = nodes |> Page.read_each(&count_node/2, args, opts) |> Map.new()
     rows = Enum.flat_map(by_node, fn {_node, result} -> result.rows end)
     {:ok, %{by_node: by_node, processes: Enum.sum_by(rows, & &1.count)}}
   end
 
-  defp count_whole(args, opts), do: Page.read_whole(&Runtime.processes/2, args, opts)
+  defp count_node(args, opts), do: Page.read_whole(&Runtime.processes/2, args, opts)
 
   @impl true
   def render(assigns) do
