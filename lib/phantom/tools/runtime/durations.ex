@@ -15,6 +15,9 @@ defmodule Phantom.Tools.Runtime.Durations do
   # it returns has the stack of a tail call. `ended_at` marks such a call: it
   # stands unless another `return_to` shows that the call was still open.
   #
+  # When the trace can't know whether a call ended, the call is `doubtful`. It
+  # has a time only if its own `return_to` comes after all.
+  #
   # A trace has no back-pressure: busy processes fill the mailbox faster than
   # any reader empties it. So calls are first counted, without messages, and the
   # trace doesn't start when there are too many. In case they come later, the
@@ -127,7 +130,8 @@ defmodule Phantom.Tools.Runtime.Durations do
       returns_to: returns_to(return_stack),
       return_stack: return_stack,
       started_at: ts,
-      ended_at: nil
+      ended_at: nil,
+      doubtful: false
     }
 
     %{
@@ -147,35 +151,53 @@ defmodule Phantom.Tools.Runtime.Durations do
 
   # The calls that ended, and those still open, the latest first.
   defp return(open, function, ts) do
-    case Enum.split_while(open, &(&1.returns_to != function and &1.function != function)) do
+    case Enum.split_while(open, &(&1.function != function and not could_return_to?(&1, function))) do
+      # A caller too far up for any return stack rescued an exception, and the
+      # calls it made ended, or a call that counts as ended returned.
       {_open, []} ->
-        rescued(open, function, ts)
+        {[], Enum.map(open, &%{&1 | doubtful: true})}
 
       {above, [%{returns_to: ^function} = call | below]} ->
         {chained, below} = chain(below, call.return_stack, ts)
-        {end_at([%{call | ended_at: nil} | above] ++ chained, ts), below}
+        {end_at([%{call | ended_at: nil, doubtful: false} | above] ++ chained, ts), below}
 
-      {above, open} ->
+      {above, [%{function: ^function} | _] = open} ->
         {end_at(above, ts), open}
-    end
-  end
 
-  # No open call waits for this return, so a caller further up rescued an
-  # exception, which ended every call it made. When it's on no return stack, as
-  # far as they go, the call that returned counts as ended already.
-  defp rescued(open, function, ts) do
-    case Enum.split_while(open, &(not called_by?(&1, function))) do
-      {_open, []} ->
-        {[], open}
-
-      {above, below} ->
-        {ended, open} = Enum.split_while(below, &called_by?(&1, function))
+      # A caller further up rescued an exception, which ended every call it made.
+      {above, [call | _] = open} ->
+        rescuer = Enum.drop_while(call.return_stack, &(not frame_of?(&1, function)))
+        {ended, open} = made_by(rescuer, open)
         {end_at(above ++ ended, ts), open}
     end
   end
 
-  defp called_by?(call, function),
-    do: Enum.any?(call.return_stack, fn {m, f, a, _location} -> {m, f, a} == function end)
+  defp could_return_to?(%{ended_at: nil} = call, function),
+    do: Enum.any?(call.return_stack, &frame_of?(&1, function))
+
+  defp could_return_to?(call, function), do: call.returns_to == function
+
+  defp frame_of?({module, function, arity, _location}, mfa), do: {module, function, arity} == mfa
+
+  # The latest open calls that the rescuer made. The frames after its own tell it
+  # from another use of the same function, and each older call sees more of them.
+  defp made_by(_rescuer, []), do: {[], []}
+
+  defp made_by(rescuer, [call | below] = open) do
+    case from_frame(call.return_stack, rescuer) do
+      [] ->
+        {[], open}
+
+      rescuer ->
+        {ended, open} = made_by(rescuer, below)
+        {[call | ended], open}
+    end
+  end
+
+  defp from_frame([], _rescuer), do: []
+
+  defp from_frame([_ | callers] = stack, rescuer),
+    do: if(List.starts_with?(stack, rescuer), do: stack, else: from_frame(callers, rescuer))
 
   # The calls below that ended in one chain of tail calls with the one that
   # returned. One that calls itself is only marked.
@@ -199,7 +221,9 @@ defmodule Phantom.Tools.Runtime.Durations do
   defp end_at(calls, ts), do: Enum.map(calls, &%{&1 | ended_at: &1.ended_at || ts})
 
   defp times(ended, times) do
-    Enum.reduce(ended, times, fn call, times ->
+    ended
+    |> Enum.reject(& &1.doubtful)
+    |> Enum.reduce(times, fn call, times ->
       time = call.ended_at - call.started_at
       Map.update(times, call.function, [time], &[time | &1])
     end)

@@ -29,6 +29,8 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
 
     def raises(ms), do: {sleeps(ms), boom()}
     def boom, do: raise("boom")
+    def maybe_raises(ms, raises?), do: {sleeps(ms), raises? && raise("boom")}
+    def around(ms, wrap), do: {wrap.(fn -> {raises(ms), :never} end), sleeps(ms)}
 
     def echo(term), do: {:echoed, term}
     def fill, do: :ok
@@ -44,6 +46,26 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
     end
 
     def between(ms), do: {Timed.raises(ms), :never}
+
+    def wrap(fun) do
+      {call(fun), :ok}
+    rescue
+      _ -> :rescued
+    end
+
+    # Five callers up from what `fun` calls: one more than a return stack has.
+    def far(fun) do
+      {a(fun), :ok}
+    rescue
+      _ -> :rescued
+    end
+
+    def deep(ms), do: a(fn -> Timed.raises(ms) end)
+
+    defp a(fun), do: {b(fun), :ok}
+    defp b(fun), do: {c(fun), :ok}
+    defp c(fun), do: {call(fun), :ok}
+    defp call(fun), do: {fun.(), :ok}
   end
 
   defmodule Busy do
@@ -196,8 +218,8 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
     end
 
     test "a call that raised ended where it was rescued" do
-      # Straight from it, and through another module.
-      for call <- [&Timed.raises/1, &Rescuer.between/1] do
+      # Straight from it, and through another module, further than a return stack goes too.
+      for call <- [&Timed.raises/1, &Rescuer.between/1, &Rescuer.deep/1] do
         {rows, _returned} = durations(fn -> Timed.rescued(20, call) end)
 
         assert %{calls: 1, unfinished: 0} = rows["boom/0"]
@@ -214,6 +236,31 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
       assert %{calls: 1, unfinished: 0} = rows["boom/0"]
       assert %{calls: 1, unfinished: 0, max_us: raises} = rows["raises/1"]
       assert raises in 20_000..(rescued - 20_000)//1
+    end
+
+    test "a call isn't over when what rescued one it made is in use around it too" do
+      {rows, measured} =
+        durations(fn ->
+          measure(fn -> Rescuer.wrap(fn -> {Timed.around(20, &Rescuer.wrap/1), :ok} end) end)
+        end)
+
+      assert %{calls: 1, unfinished: 0, max_us: raises} = rows["raises/1"]
+      assert %{calls: 1, unfinished: 0, max_us: around} = rows["around/2"]
+      assert around in 40_000..measured
+      assert raises <= around - 20_000
+    end
+
+    test "has no time for a call that raised too far down, even when it's made again" do
+      call = fn ms, raises? -> Rescuer.far(fn -> {Timed.maybe_raises(ms, raises?), :ok} end) end
+
+      {rows, second} =
+        durations(fn ->
+          :rescued = call.(20, true)
+          measure(fn -> call.(10, false) end)
+        end)
+
+      assert %{calls: 2, unfinished: 1, max_us: max} = rows["maybe_raises/2"]
+      assert max in 10_000..second
     end
 
     test "counts a call that didn't return, without a time" do
