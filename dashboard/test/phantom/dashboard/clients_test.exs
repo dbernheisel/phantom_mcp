@@ -95,10 +95,10 @@ defmodule Phantom.Dashboard.ClientsTest do
 
       assert rows(view) == [
                "acme-support 2.4.1 2026-07-28 Keeps none 4 0% 5 s ago",
-               "acme-support 2.3.0 2025-11-25 0 3 0% 1 min ago",
-               "claude-ai 0.1.0 2025-11-25 0 2 50% 2 min ago",
-               "acme-support 2.4.1 2025-11-25 0 1 100% 1 min ago",
-               "Gave no name – 2025-03-26 0 1 0% 1 min ago"
+               "acme-support 2.3.0 2025-11-25 0 3 0% 1m ago",
+               "claude-ai 0.1.0 2025-11-25 0 2 50% 2m ago",
+               "acme-support 2.4.1 2025-11-25 0 1 100% 1m ago",
+               "Gave no name – 2025-03-26 0 1 0% 1m ago"
              ]
     end
 
@@ -109,7 +109,7 @@ defmodule Phantom.Dashboard.ClientsTest do
       record([])
 
       assert rows(open("/runtime/clients?node=all")) == [
-               "claude-ai 0.1.0 2025-11-25 2 1 0% 1 min ago",
+               "claude-ai 0.1.0 2025-11-25 2 1 0% 1m ago",
                "idle – 2025-11-25 1 0 – –"
              ]
     end
@@ -119,7 +119,7 @@ defmodule Phantom.Dashboard.ClientsTest do
       Sessions.start(id, %{"name" => "claude-ai", "version" => "0.1.0"})
       Sessions.start(Sessions.id(60, "00000002"), %{"name" => "claude-ai", "version" => "0.1.0"})
       record(session_id: id)
-      assert ["claude-ai 0.1.0 2025-11-25 1 1 0% 1 min ago"] = rows(open())
+      assert ["claude-ai 0.1.0 2025-11-25 1 1 0% 1m ago"] = rows(open())
     end
 
     test "aren't given longer sessions by the page" do
@@ -142,7 +142,7 @@ defmodule Phantom.Dashboard.ClientsTest do
       record([])
 
       assert rows(open("/runtime/clients?node=all")) == [
-               "claude-ai 0.1.0 2025-11-25 0 1 0% 1 min ago",
+               "claude-ai 0.1.0 2025-11-25 0 1 0% 1m ago",
                "Gave no name – 2025-11-25 4 0 – –",
                "just-a-name – 2025-11-25 1 0 – –"
              ]
@@ -150,10 +150,10 @@ defmodule Phantom.Dashboard.ClientsTest do
 
     test "leave a call that asked a question out of how many failed" do
       record(outcome: :input_required)
-      assert ["claude-ai 0.1.0 2025-11-25 0 1 – 1 min ago"] = rows(open())
+      assert ["claude-ai 0.1.0 2025-11-25 0 1 – 1m ago"] = rows(open())
       record(outcome: :jsonrpc_error)
       record(outcome: :cancelled)
-      assert ["claude-ai 0.1.0 2025-11-25 0 3 50% 1 min ago"] = rows(open())
+      assert ["claude-ai 0.1.0 2025-11-25 0 3 50% 1m ago"] = rows(open())
     end
 
     test "leave out what isn't a call" do
@@ -177,8 +177,8 @@ defmodule Phantom.Dashboard.ClientsTest do
       record(client_version: " ")
 
       assert rows(open()) == [
-               "Gave no name – 2025-11-25 0 3 0% 1 min ago",
-               "claude-ai – 2025-11-25 0 1 0% 1 min ago"
+               "Gave no name – 2025-11-25 0 3 0% 1m ago",
+               "claude-ai – 2025-11-25 0 1 0% 1m ago"
              ]
     end
 
@@ -186,7 +186,7 @@ defmodule Phantom.Dashboard.ClientsTest do
       for n <- 1..3, do: record(protocol_version: "#{n}" <> String.duplicate("x", 100_000))
       view = open()
 
-      assert rows(view) == ["claude-ai 0.1.0 – 0 3 0% 1 min ago"]
+      assert rows(view) == ["claude-ai 0.1.0 – 0 3 0% 1m ago"]
       assert texts(view, "#clients-protocols li") == ["Not known 3"]
       refute render(view) =~ "xxx"
     end
@@ -294,10 +294,10 @@ defmodule Phantom.Dashboard.ClientsTest do
       :ok = :erpc.call(other, History, :record, [last])
       record(session_id: here)
 
-      assert ["claude-ai 0.1.0 2025-11-25 3 4 0% 1 min ago"] =
+      assert ["claude-ai 0.1.0 2025-11-25 3 4 0% 1m ago"] =
                rows(open("/runtime/clients?node=all"))
 
-      assert ["claude-ai 0.1.0 2025-11-25 2 1 0% 2 min ago"] =
+      assert ["claude-ai 0.1.0 2025-11-25 2 1 0% 2m ago"] =
                rows(open("/runtime/clients?node=#{other}"))
     end
 

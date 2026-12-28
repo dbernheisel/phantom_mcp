@@ -85,6 +85,10 @@ defmodule Phantom.Dashboard.CallsTest do
 
   # Each element's text apart, as LazyHTML.text/1 runs a row's cells together.
   defp words({_tag, _attributes, children}), do: words(children)
+
+  defp words([number, {"span", [{"class", "unit"}], unit} | nodes]) when is_binary(number),
+    do: String.split(number <> Enum.join(unit)) ++ words(nodes)
+
   defp words(nodes) when is_list(nodes), do: Enum.flat_map(nodes, &words/1)
   defp words({:comment, _comment}), do: []
   defp words(text), do: String.split(text)
@@ -110,6 +114,12 @@ defmodule Phantom.Dashboard.CallsTest do
                "resources/read 2 0% – – – 1 ms – – –",
                "greet prompts/get 1 0% – – – 1 ms – – –"
              ] = rows(view)
+    end
+
+    test "show a long duration as the Metrics page does" do
+      record(duration_us: 2_085_600_000)
+      assert [row] = rows(open())
+      assert row =~ "34m 46s"
     end
 
     test "have p95 from 20 calls on, and p99 from 100" do

@@ -105,7 +105,7 @@ defmodule Phantom.Dashboard.RegistryTest do
       assert rows(view) == ["summarize The router 1 5 s ago"]
 
       click(view, "#registry .tabs button", "Resources")
-      assert rows(view) == ["orders://list/{id} The router 1 1 min ago"]
+      assert rows(view) == ["orders://list/{id} The router 1 1m ago"]
     end
 
     test "is what exists when it's read, as the running app adds and removes" do
@@ -124,7 +124,7 @@ defmodule Phantom.Dashboard.RegistryTest do
       assert has_element?(view, "#registry", "This router has no tools.")
 
       assert not_here(view) == [
-               "search_orders 1 1 min ago Removed, or a client has the name wrong"
+               "search_orders 1 1m ago Removed, or a client has the name wrong"
              ]
     end
 
@@ -380,12 +380,12 @@ defmodule Phantom.Dashboard.RegistryTest do
 
       assert not_here(view) == [
                "search_order 1 5 s ago Removed, or a client has the name wrong",
-               "No name 3 1 min ago A client sent none",
-               "find_order 3 22 min ago Removed, or a client has the name wrong"
+               "No name 3 1m ago A client sent none",
+               "find_order 3 22m ago Removed, or a client has the name wrong"
              ]
 
       click(view, "#registry .tabs button", "Resources")
-      assert ["orders:// 1 1 min ago Removed, or a client has the URI wrong"] = not_here(view)
+      assert ["orders:// 1 1m ago Removed, or a client has the URI wrong"] = not_here(view)
     end
 
     test "has only the last 20, and the start of a long name, as a client can send any" do

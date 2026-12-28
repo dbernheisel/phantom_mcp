@@ -177,7 +177,7 @@ defmodule Phantom.Dashboard.CallLatency do
                   }
                   class="num"
                 >
-                  {format_microseconds(message[key])}
+                  <.quantity text={format_microseconds(message[key])} />
                 </td>
               </tr>
             </tbody>
@@ -204,8 +204,8 @@ defmodule Phantom.Dashboard.CallLatency do
               <tr :for={caller <- sorted(@callers, @sorts.callers, @shown)}>
                 <td class="wrap"><code>{caller[:name] || caller.caller}</code></td>
                 <td class="num">{format_number(caller.calls)}</td>
-                <td class="num">{format_microseconds(caller.blocked_total_us)}</td>
-                <td class="num">{format_microseconds(caller.blocked_max_us)}</td>
+                <td class="num"><.quantity text={format_microseconds(caller.blocked_total_us)} /></td>
+                <td class="num"><.quantity text={format_microseconds(caller.blocked_max_us)} /></td>
               </tr>
             </tbody>
           </table>

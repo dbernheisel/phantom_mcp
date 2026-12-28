@@ -184,9 +184,9 @@ defmodule Phantom.Dashboard.Processes do
               <td class={["num", queue_level(row.message_queue_len)]}>
                 {format_number(row.message_queue_len)}
               </td>
-              <td class="num">{format_bytes(row.memory)}</td>
-              <td class="num">{format_rounded(row.total_heap_size)}</td>
-              <td class="num">{format_rounded(row.reductions)}</td>
+              <td class="num"><.quantity text={format_bytes(row.memory)} /></td>
+              <td class="num"><.quantity text={format_rounded(row.total_heap_size)} /></td>
+              <td class="num"><.quantity text={format_rounded(row.reductions)} /></td>
             </tr>
           </tbody>
         </table>

@@ -239,12 +239,12 @@ defmodule Phantom.Dashboard.Tasks do
           <tr :for={question <- @rows}>
             <.asked question={question} trace_path={@trace_path} />
             <td class="num">
-              {format_wait(read_us(@history) - question.requested_at)}
+              <.quantity text={format_wait(read_us(@history) - question.requested_at)} />
               <small>since {format_unix(question.requested_at, @history.read_at)} UTC</small>
             </td>
             <td class="num">
               <%= if question.expires_at do %>
-                {format_wait(question.expires_at - read_us(@history))}
+                <.quantity text={format_wait(question.expires_at - read_us(@history))} />
                 <small>at {format_unix(question.expires_at, @history.read_at)} UTC</small>
               <% else %>
                 Never
@@ -289,7 +289,7 @@ defmodule Phantom.Dashboard.Tasks do
             <.asked question={question} trace_path={@trace_path} />
             <td class={unanswered?(question) && "warn"}>{TaskReader.outcome(question)}</td>
             <td class="num">{format_unix(question.ended_at, @history.read_at)} UTC</td>
-            <td class="num"><.value text={waited(TaskReader.waited_us(question))} /></td>
+            <td class="num"><.quantity text={waited(TaskReader.waited_us(question))} /></td>
           </tr>
         </tbody>
       </table>

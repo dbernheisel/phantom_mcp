@@ -449,7 +449,7 @@ defmodule Phantom.Dashboard.SessionTrace do
             </td>
             <td class={failed?(call) && "hot"}><.value text={CallDetail.outcome(call)} /></td>
             <td class="num">
-              <.value text={call.duration_us && format_microseconds(call.duration_us)} />
+              <.quantity text={call.duration_us && format_microseconds(call.duration_us)} />
             </td>
             <td :if={@all_nodes?} class="after-num"><code>{call.node}</code></td>
             <td :if={@traces?} class={!@all_nodes? && "after-num"}>

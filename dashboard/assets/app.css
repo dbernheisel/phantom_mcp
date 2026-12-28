@@ -305,6 +305,14 @@ code {
   font-variant-numeric: tabular-nums;
 }
 
+/* As wide as the widest unit, so that numbers with different units line up. */
+.page .num .unit {
+  display: inline-block;
+  min-width: 2em;
+  text-align: left;
+  white-space: pre;
+}
+
 .page .wrap {
   min-width: 180px;
   white-space: normal;

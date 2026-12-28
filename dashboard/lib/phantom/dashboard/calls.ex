@@ -232,7 +232,7 @@ defmodule Phantom.Dashboard.Calls do
               <.value text={failed_by(row.failed[kind])} />
             </td>
             <td :for={us <- [row.p50, row.p95, row.p99]} class="num">
-              <.value text={us && format_microseconds(us)} />
+              <.quantity text={us && format_microseconds(us)} />
             </td>
             <td class="last">
               <.value text={row.last_failure && in_short(row.last_failure)} />

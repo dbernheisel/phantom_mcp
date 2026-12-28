@@ -185,7 +185,9 @@ defmodule Phantom.Dashboard.Metrics do
               <td class="wrap"><code>{tags(row)}</code></td>
               <td :if={@all_nodes}>{row.node}</td>
               <td class="num">{format_number(row.count)}</td>
-              <td :for={key <- [:sum, :last, :avg, :p95]} class="num">{value(row[key], row.unit)}</td>
+              <td :for={key <- [:sum, :last, :avg, :p95]} class="num">
+                <.quantity text={value(row[key], row.unit)} />
+              </td>
               <td :if={@history}>{seconds(row.first_at)} to {seconds(row.last_at)}</td>
             </tr>
           </tbody>

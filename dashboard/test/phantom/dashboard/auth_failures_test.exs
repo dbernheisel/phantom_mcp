@@ -88,13 +88,13 @@ defmodule Phantom.Dashboard.AuthFailuresTest do
       assert has_element?(view, "#auth-failures header", "10 requests turned away")
 
       assert reasons(view) == [
-               "Origin not allowed 403 3 1 min ago Phantom",
-               "Not signed in, or token refused 401 2 5 min ago Your router's connect/2",
+               "Origin not allowed 403 3 1m ago Phantom",
+               "Not signed in, or token refused 401 2 5m ago Your router's connect/2",
                "banned – 1 5 s ago Your application",
-               "Host not allowed 403 1 1 min ago Phantom",
-               "Too many requests 429 1 18 min ago Your rate limiter",
-               "Forbidden 403 1 33 min ago Your router's connect/2",
-               "Request too large 413 1 1 h ago Phantom"
+               "Host not allowed 403 1 1m ago Phantom",
+               "Too many requests 429 1 18m ago Your rate limiter",
+               "Forbidden 403 1 33m ago Your router's connect/2",
+               "Request too large 413 1 1h ago Phantom"
              ]
     end
 

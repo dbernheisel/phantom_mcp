@@ -84,7 +84,7 @@ defmodule Phantom.Dashboard.ETS do
                 <td class="wrap"><code>{table.owner_name}</code></td>
                 <td>{table.type}</td>
                 <td class="num">{format_number(table.size)}</td>
-                <td class="num">{format_bytes(table.memory)}</td>
+                <td class="num"><.quantity text={format_bytes(table.memory)} /></td>
               </tr>
             </tbody>
           </table>

@@ -527,9 +527,13 @@ defmodule Phantom.Dashboard.Components do
 
       iex> Phantom.Dashboard.Components.format_duration(5_003)
       "5 s"
+
+      iex> Enum.map([59_499, 59_500, 3_660_000], &Phantom.Dashboard.Components.format_duration/1)
+      ["59 s", "1m", "1h 1m"]
   """
   def format_duration(ms) when ms < 1_000, do: "#{ms} ms"
-  def format_duration(ms), do: "#{round(ms / 1_000)} s"
+  def format_duration(ms) when ms < 59_500, do: "#{round(ms / 1_000)} s"
+  def format_duration(ms), do: format_wait(round(ms / 1_000) * 1_000_000)
 
   @doc """
   Microseconds as people read them.
@@ -539,6 +543,12 @@ defmodule Phantom.Dashboard.Components do
 
       iex> Enum.map([7.4, 4_541], &Phantom.Dashboard.Components.format_microseconds/1)
       ["7 µs", "4.5 ms"]
+
+      iex> Enum.map([59_949_999, 59_950_000, 2_085_600_000], &Phantom.Dashboard.Components.format_microseconds/1)
+      ["59.9 s", "1m", "34m 46s"]
+
+      iex> Enum.map([7_845_000_000, 1_798_412_926_100_000], &Phantom.Dashboard.Components.format_microseconds/1)
+      ["2h 10m", "20,814d 23h"]
   """
   def format_microseconds(us) when us < 1_000, do: "#{round(us)} µs"
 
@@ -546,7 +556,11 @@ defmodule Phantom.Dashboard.Components do
     do: "#{String.trim_trailing(one_decimal(us / 1_000), ".0")} ms"
 
   def format_microseconds(us) when us < 999_500, do: "#{round(us / 1_000)} ms"
-  def format_microseconds(us), do: "#{one_decimal(us / 1_000_000)} s"
+
+  def format_microseconds(us) when us < 59_950_000,
+    do: "#{one_decimal(us / 1_000_000)} s"
+
+  def format_microseconds(us), do: format_wait(round(us / 1_000_000) * 1_000_000)
 
   @doc """
   A time, with its date when that isn't the day the page was read.
@@ -720,6 +734,27 @@ defmodule Phantom.Dashboard.Components do
   def value(assigns), do: ~H"{@text}"
 
   @doc """
+  A number with a unit in a column, or a dash without one. The unit has a width of its own, so
+  that the numbers above each other end at the same place.
+  """
+  attr :text, :any, required: true
+
+  def quantity(assigns) do
+    {number, unit} = unit_apart(assigns.text)
+    assigns = assign(assigns, number: number, unit: unit)
+    ~H|<.value text={@number} /><span class="unit">{@unit}</span>|
+  end
+
+  defp unit_apart(nil), do: {nil, nil}
+
+  defp unit_apart(text) do
+    case Regex.run(~r/^(.*\d)(\D*)$/, text, capture: :all_but_first) do
+      [number, unit] -> {number, unit}
+      nil -> {text, nil}
+    end
+  end
+
+  @doc """
   The class of a share of calls that failed: it needs a look from 10%.
 
       iex> Enum.map([nil, 0.09, 0.1], &Phantom.Dashboard.Components.error_level/1)
@@ -757,7 +792,7 @@ defmodule Phantom.Dashboard.Components do
       ...>   at = DateTime.to_unix(read_at, :microsecond) - seconds * 1_000_000
       ...>   Phantom.Dashboard.Components.format_age(at, read_at)
       ...> end
-      ["0 s", "34 s", "59 min", "2 h 10 min", "4 h", "2 d 3 h"]
+      ["0 s", "34 s", "59m", "2h 10m", "4h", "2d 3h"]
   """
   def format_age(microseconds, read_at),
     do: format_elapsed(DateTime.to_unix(read_at, :microsecond) - microseconds)
@@ -766,37 +801,40 @@ defmodule Phantom.Dashboard.Components do
   A time that can be days long, from microseconds.
 
       iex> Phantom.Dashboard.Components.format_elapsed(183_600_999_000)
-      "2 d 3 h"
+      "2d 3h"
   """
   def format_elapsed(microseconds) do
     seconds = max(0, div(microseconds, 1_000_000))
 
     case {div(seconds, 86_400), rem(div(seconds, 3_600), 24), rem(div(seconds, 60), 60)} do
       {0, 0, 0} -> "#{seconds} s"
-      {0, 0, minutes} -> "#{minutes} min"
-      {0, hours, 0} -> "#{hours} h"
-      {0, hours, minutes} -> "#{hours} h #{minutes} min"
-      {days, 0, _minutes} -> "#{days} d"
-      {days, hours, _minutes} -> "#{days} d #{hours} h"
+      {0, 0, minutes} -> "#{minutes}m"
+      {0, hours, 0} -> "#{hours}h"
+      {0, hours, minutes} -> "#{hours}h #{minutes}m"
+      {days, 0, _minutes} -> "#{format_number(days)}d"
+      {days, hours, _minutes} -> "#{format_number(days)}d #{hours}h"
     end
   end
 
   @doc """
   How long something took that a person can take minutes over, from microseconds.
 
-      iex> for seconds <- [-1, 40, 64, 300, 3_600, 7_845],
+      iex> for seconds <- [-1, 40, 64, 300, 3_600, 7_845, 183_600],
       ...>     do: Phantom.Dashboard.Components.format_wait(seconds * 1_000_000)
-      ["0 s", "40 s", "1 min 4 s", "5 min", "1 h", "2 h 10 min"]
+      ["0 s", "40 s", "1m 4s", "5m", "1h", "2h 10m", "2d 3h"]
   """
+  def format_wait(microseconds) when microseconds >= 86_400_000_000,
+    do: format_elapsed(microseconds)
+
   def format_wait(microseconds) do
     seconds = max(0, div(microseconds, 1_000_000))
 
     case {div(seconds, 3_600), rem(div(seconds, 60), 60), rem(seconds, 60)} do
       {0, 0, seconds} -> "#{seconds} s"
-      {0, minutes, 0} -> "#{minutes} min"
-      {0, minutes, seconds} -> "#{minutes} min #{seconds} s"
-      {hours, 0, _seconds} -> "#{hours} h"
-      {hours, minutes, _seconds} -> "#{hours} h #{minutes} min"
+      {0, minutes, 0} -> "#{minutes}m"
+      {0, minutes, seconds} -> "#{minutes}m #{seconds}s"
+      {hours, 0, _seconds} -> "#{hours}h"
+      {hours, minutes, _seconds} -> "#{hours}h #{minutes}m"
     end
   end
 end

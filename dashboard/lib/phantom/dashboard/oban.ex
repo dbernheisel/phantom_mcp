@@ -167,7 +167,7 @@ defmodule Phantom.Dashboard.Oban do
               {limit_used(queue)}
               <span :if={queue.paused_count > 0} class="warn">{paused(queue)}</span>
             </td>
-            <td class="num">{age(queue.oldest_available_s)}</td>
+            <td class="num"><.quantity text={age(queue.oldest_available_s)} /></td>
             <%= if @met? do %>
               <td><.trend counts={queue.available_by_minute} /></td>
               <td class="num">{rate(queue.finished_per_min)}</td>
@@ -176,8 +176,8 @@ defmodule Phantom.Dashboard.Oban do
                   {rate(queue.failed_per_min)}
                 </span>
               </td>
-              <td class="num">{duration(queue.run_p95_ms)}</td>
-              <td class="num">{duration(queue.wait_p95_ms)}</td>
+              <td class="num"><.quantity text={duration(queue.run_p95_ms)} /></td>
+              <td class="num"><.quantity text={duration(queue.wait_p95_ms)} /></td>
             <% end %>
           </tr>
         </tbody>
@@ -226,10 +226,7 @@ defmodule Phantom.Dashboard.Oban do
   defp rate(rate), do: rate |> round() |> format_number()
 
   defp age(nil), do: "–"
-  defp age(seconds) when seconds < 120, do: "#{seconds} s"
-  defp age(seconds) when seconds < 7_200, do: "#{div(seconds, 60)} min"
-  defp age(seconds) when seconds < 172_800, do: "#{div(seconds, 3_600)} h"
-  defp age(seconds), do: "#{div(seconds, 86_400)} days"
+  defp age(seconds), do: format_wait(seconds * 1_000_000)
 
   defp duration(nil), do: "–"
   defp duration(ms), do: format_duration(ms)

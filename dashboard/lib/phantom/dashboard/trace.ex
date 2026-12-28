@@ -169,7 +169,7 @@ defmodule Phantom.Dashboard.Trace do
     [
       {"function", "Function", nil, & &1.function},
       {"calls", "Calls", "num", &format_number(&1.calls)},
-      {"time_us", "Time", "num", &format_microseconds(&1.time_us)}
+      {"time_us", "Time", "num", &time/1}
     ]
   end
 
@@ -187,6 +187,11 @@ defmodule Phantom.Dashboard.Trace do
       {"other", "With", nil, &(&1.other || "–")},
       {"detail", "Detail", nil, &(&1.detail || "–")}
     ]
+  end
+
+  defp time(row) do
+    assigns = %{text: format_microseconds(row.time_us)}
+    ~H"<.quantity text={@text} />"
   end
 
   defp headers(mode, all_nodes?) do

@@ -68,7 +68,7 @@ defmodule Phantom.Dashboard.OverviewLimitsTest do
   end
 
   test "shows how long the node has been up", %{node: node} do
-    assert %{"Uptime" => "2 d 3 h"} = node |> open_overview(@row) |> shown()
+    assert %{"Uptime" => "2d 3h"} = node |> open_overview(@row) |> shown()
   end
 
   test "shows a count whose limit isn't a number", %{node: node} do
