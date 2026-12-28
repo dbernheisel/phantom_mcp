@@ -337,6 +337,148 @@ defmodule Phantom.Dashboard.ProcessesTest do
     end
   end
 
+  describe "the box that finds processes by a part of their name" do
+    defp find(view, name) do
+      view |> element("#processes-find") |> render_submit(%{"name" => name})
+      render_async(view, @timeout)
+    end
+
+    defp rows(view) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("tbody tr button")
+      |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+    end
+
+    test "finds a registered name that the top 100 doesn't have" do
+      for index <- 1..100, do: busy(:"dashboard_crowd_#{index}", 1)
+      busy(:dashboard_hidden_pricing, 0)
+      view = open("/runtime/processes")
+      assert length(rows(view)) == 100
+      refute has_element?(view, "tbody tr", ":dashboard_hidden_pricing")
+
+      find(view, "Hidden_Pric")
+      assert rows(view) == [":dashboard_hidden_pricing"]
+      assert has_element?(view, "header .meta", ~r/^\s*1 process, most messages waiting first/)
+    end
+
+    test "finds a part of a label" do
+      importing(:dashboard_label_found)
+      view = open("/runtime/processes")
+      find(view, " import_job, 42 ")
+      assert rows(view) == ["{:import_job, 42} (:dashboard_label_found)"]
+    end
+
+    test "finds a part of an initial call" do
+      {:ok, pid} = Agent.start(URI, :new!, ["/"])
+      on_exit(fn -> Busy.kill(pid) end)
+      view = open("/runtime/processes")
+      find(view, "uri.new!")
+      assert rows(view) == [inspect(pid)]
+    end
+
+    test "shows the top 100 again when it's empty" do
+      busy(:dashboard_found_first, 0)
+
+      for empty <- ["", "  "] do
+        view = open("/runtime/processes?name=dashboard_found_first")
+        assert rows(view) == [":dashboard_found_first"]
+
+        find(view, empty)
+        assert_patch(view, "/runtime/processes")
+        assert has_element?(view, "header .meta", ~r/Top 100 of [\d,]+/)
+        refute has_element?(view, "header button", "All processes")
+      end
+    end
+
+    test "is empty for an empty name in the address" do
+      view = open("/runtime/processes?name=")
+      assert has_element?(view, "header .meta", ~r/Top 100 of [\d,]+/)
+    end
+
+    test "keeps the name in the address, and in the box while it reads" do
+      busy(:dashboard_addressed, 0)
+      view = open("/runtime/processes")
+      view |> element("#processes-find") |> render_submit(%{"name" => "dashboard_address"})
+      assert_patch(view, "/runtime/processes?name=dashboard_address")
+      assert has_element?(view, "#processes-find input[value=dashboard_address]")
+      render_async(view, @timeout)
+
+      click(view, "tbody tr:nth-child(1) button")
+      assert has_element?(view, "h1", ":dashboard_addressed")
+      refute has_element?(view, "#processes-find")
+    end
+
+    test "keeps the name on another node, sorted, drawn and on Refresh" do
+      other = peer(:dashboard_found_elsewhere)
+      busy(:dashboard_found_here, 5)
+      busy(:dashboard_found_there, 5, other)
+      view = open("/runtime/processes?name=dashboard_found")
+      assert rows(view) == [":dashboard_found_here"]
+
+      view |> element("#processes-nodes") |> render_change(%{"node" => to_string(other)})
+      path = assert_patch(view)
+      assert URI.decode_query(URI.parse(path).query)["name"] == "dashboard_found"
+      render_async(view, @timeout)
+      assert rows(view) == [":dashboard_found_there"]
+
+      click(view, "th button", "Memory")
+      click(view, "header button", "Refresh")
+      assert rows(view) == [":dashboard_found_there"]
+
+      click(view, ".seg button", "Map")
+      assert has_element?(view, "#processes-find input[value=dashboard_found]")
+      assert source(view) =~ "dashboard_found_there"
+      assert has_element?(view, "header .meta", "The 1 with the most memory")
+    end
+
+    test "says when it finds none, and leads back to all of them" do
+      view = open("/runtime/processes")
+      none = "No process has “dashboard_nowhere” in its label, registered name or initial call."
+
+      for show <- ["Table", "Map"] do
+        click(view, ".seg button", show)
+        find(view, "dashboard_nowhere")
+        assert has_element?(view, "#processes p", none)
+        refute has_element?(view, "#processes p", "The map is empty")
+      end
+
+      click(view, "header button", "All processes")
+      assert_patch(view, "/runtime/processes")
+      refute has_element?(view, "#processes p", none)
+    end
+
+    test "finds only among the processes of a LiveView whose processes are listed" do
+      running(ShopWeb.HomeLive, :dashboard_shop_one)
+      running(ShopWeb.HomeLive, :dashboard_shop_two)
+      busy(:dashboard_shop_two_not_live, 0)
+      view = open("/runtime/processes?live_view=ShopWeb.HomeLive")
+
+      find(view, "shop_two")
+      assert [only] = rows(view)
+      assert only =~ "(:dashboard_shop_two)"
+      assert has_element?(view, "h1", "ShopWeb.HomeLive")
+
+      find(view, "dashboard_nowhere")
+      assert has_element?(view, "#processes p", "No process of this LiveView has “dashboard_now")
+    end
+
+    test "works in a LiveView of the application's own" do
+      busy(:dashboard_found_alone, 0)
+      session = %{"page" => Processes}
+      {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: session)
+      render_async(view, @timeout)
+
+      view |> element("#page-find") |> render_submit(%{"name" => "found_alone"})
+      render_async(view, @timeout)
+      assert rows(view) == [":dashboard_found_alone"]
+
+      click(view, "header button", "All processes")
+      assert has_element?(view, "header .meta", ~r/Top 100 of [\d,]+/)
+    end
+  end
+
   describe "one process" do
     test "a named one has a column for each node, with its health on top" do
       other = peer(:dashboard_column)

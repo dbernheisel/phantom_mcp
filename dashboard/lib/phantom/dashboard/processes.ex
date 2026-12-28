@@ -41,6 +41,7 @@ defmodule Phantom.Dashboard.Processes do
      assign(socket,
        process: nil,
        live_view: nil,
+       name: nil,
        view: "table",
        sort: {hd(@order_names), :desc},
        map_script: nil,
@@ -72,7 +73,11 @@ defmodule Phantom.Dashboard.Processes do
     do: {:noreply, Page.update(%{process: process, selected: node}, socket, &read/1)}
 
   def handle_event("close_process", _params, socket),
-    do: {:noreply, Page.update(%{process: nil, live_view: nil}, socket, &read/1)}
+    do: {:noreply, Page.update(%{process: nil, live_view: nil, name: nil}, socket, &read/1)}
+
+  # Alone in a host's LiveView. The dashboard gets this itself, to keep the name in the address.
+  def handle_event("find_processes", params, socket),
+    do: {:noreply, Page.update(%{name: name(params)}, socket, &read/1)}
 
   def handle_event(event, params, socket),
     do: {:noreply, Page.handle_event(event, params, socket, &read/1)}
@@ -88,15 +93,24 @@ defmodule Phantom.Dashboard.Processes do
 
   # Another column of the same process shows what was read until it's read again.
   defp read(%{assigns: %{process: process, read: read}} = socket) do
-    keep? = match?({_node, ^process, _find, _live_view, _port, _table}, read)
+    keep? = match?(%{process: ^process}, read)
     args = %{"process" => process}
     Page.read(socket, :detail, &ProcessReader.on_each_node/2, args, keep: keep?)
   end
 
-  defp listed(%{sort: {by, _direction}, live_view: nil}), do: %{"order_by" => by}
+  defp listed(%{sort: {by, _direction}, live_view: live_view, name: name}),
+    do: %{"order_by" => by, "live_view" => live_view, "name" => name}
 
-  defp listed(%{sort: {by, _direction}, live_view: live_view}),
-    do: %{"order_by" => by, "live_view" => live_view}
+  @doc false
+  # The part of a name to find, or nil for every process.
+  def name(%{"name" => "" <> name}) do
+    case String.trim(name) do
+      "" -> nil
+      name -> name
+    end
+  end
+
+  def name(_params), do: nil
 
   # With its sort, for the rows to keep until they're read in another.
   defp read_processes(args, opts, sort) do
@@ -140,10 +154,11 @@ defmodule Phantom.Dashboard.Processes do
         </span>
       </:meta>
       <:controls>
-        <.all_processes :if={@live_view} target={@picker_target} />
+        <.all_processes :if={@live_view || @name} target={@picker_target} />
         <.view_picker :if={@map_script} view={@view} myself={@myself} />
       </:controls>
-      <.not_running :if={not_running?(@live_view, result)} />
+      <:filter><.name_form id={@id} name={@name} target={@picker_target} /></:filter>
+      <.none :if={none?(@live_view || @name, result)} live_view={@live_view} name={@name} />
       <div :if={result.rows != []} class="scroll">
         <table>
           <thead>
@@ -195,13 +210,39 @@ defmodule Phantom.Dashboard.Processes do
   defp title(nil), do: "Processes"
   defp title(live_view), do: live_view
 
-  # By the total: the map also has no rows when no messages are waiting.
-  defp not_running?(live_view, result),
-    do: live_view != nil and result.total == 0 and result.errors == []
+  defp name_form(assigns) do
+    ~H"""
+    <form id={"#{@id}-find"} class="find" phx-submit="find_processes" phx-target={@target}>
+      <label for={"#{@id}-find-name"}>Name contains</label>
+      <input
+        id={"#{@id}-find-name"}
+        type="text"
+        name="name"
+        value={@name}
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+      />
+      <button type="submit">Find</button>
+    </form>
+    """
+  end
 
-  defp not_running(assigns) do
+  # By the total: the map also has no rows when no messages are waiting.
+  defp none?(nil, _result), do: false
+  defp none?(_live_view_or_name, result), do: result.total == 0 and result.errors == []
+
+  defp none(%{name: nil} = assigns) do
     ~H"""
     <p>No process is running this LiveView.</p>
+    """
+  end
+
+  defp none(assigns) do
+    ~H"""
+    <p>
+      No process {if @live_view, do: "of this LiveView "}has “{@name}” in its label, registered name or initial call.
+    </p>
     """
   end
 
@@ -239,11 +280,12 @@ defmodule Phantom.Dashboard.Processes do
         </span>
       </:meta>
       <:controls>
-        <.all_processes :if={@live_view} target={@picker_target} />
+        <.all_processes :if={@live_view || @name} target={@picker_target} />
         <.view_picker view={@view} myself={@myself} />
       </:controls>
-      <.not_running :if={not_running?(@live_view, result)} />
-      <p :if={result.rows == [] and result.errors == [] and not not_running?(@live_view, result)}>
+      <:filter><.name_form id={@id} name={@name} target={@picker_target} /></:filter>
+      <.none :if={none?(@live_view || @name, result)} live_view={@live_view} name={@name} />
+      <p :if={result.rows == [] and result.errors == [] and not none?(@live_view || @name, result)}>
         The map is empty because no process here has messages waiting. It draws the 5 processes
         with the most of the column the table is sorted by, now Messages waiting. To fill the
         map, sort the table by Memory, Heap (words) or Reductions.

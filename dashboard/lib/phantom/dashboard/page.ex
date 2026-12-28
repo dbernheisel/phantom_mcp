@@ -27,13 +27,12 @@ defmodule Phantom.Dashboard.Page do
       else: read_all(socket, read)
   end
 
-  # What the page is about: the node picked, on Processes the one opened or the LiveView
-  # whose processes it lists, on Session trace the ID to find, and on Ports and ETS the one
-  # opened.
-  defp shown(assigns) do
-    {assigns.selected, assigns[:process], assigns[:find], assigns[:live_view], assigns[:port],
-     assigns[:table]}
-  end
+  # What the page is about: the node picked, on Processes the one opened, or the LiveView
+  # whose processes it lists and the name to find, on Session trace the ID to find, and on
+  # Ports and ETS the one opened.
+  @shown ~w[selected process find live_view name port table]a
+
+  defp shown(assigns), do: Map.new(@shown, &{&1, assigns[&1]})
 
   defp defaults(%{assigns: %{selected: _node}}, _opens_on), do: %{}
 

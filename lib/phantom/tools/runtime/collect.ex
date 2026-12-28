@@ -425,12 +425,24 @@ defmodule Phantom.Tools.Runtime.Collect do
     end
   end
 
-  # A node on 0.10.0-rc.1 or earlier sends no `:live_view`.
+  # A node on 0.10.0-rc.1 or earlier sends no `:live_view` or `:name`.
   defp process_match?(row, opts) do
     contains?(row.registered_name, opts.registered_name) and
       contains?(row.initial_call, opts.initial_call) and
       opts.application in [nil, row.application] and
-      runs_live_view?(row.label, opts[:live_view])
+      runs_live_view?(row.label, opts[:live_view]) and
+      named?(row, opts[:name])
+  end
+
+  defp named?(_row, nil), do: true
+
+  defp named?(row, name) do
+    name = String.downcase(name)
+
+    Enum.any?(
+      [row.label, row.registered_name, row.initial_call],
+      &(&1 != nil and contains?(String.downcase(&1), name))
+    )
   end
 
   # LiveView labels its processes `{Phoenix.LiveView, view, topic}`.

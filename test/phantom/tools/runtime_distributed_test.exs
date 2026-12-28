@@ -102,6 +102,24 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
     assert Enum.all?(rows, &(&1.node == @node1))
   end
 
+  test "finds a process by a part of its name on its own node, before the cut", %{test: test} do
+    node1 = String.to_atom(@node1)
+    {:ok, pid} = :erpc.call(node1, Agent, :start, [Map, :new, [], [name: test]])
+    on_exit(fn -> :erpc.call(node1, Process, :exit, [pid, :kill]) end)
+
+    assert %{structuredContent: %{rows: [row], truncated: false}} =
+             Router
+             |> build_session()
+             |> call_tool(:runtime_processes, %{
+               nodes: [@node1, @node2],
+               name: "a part of its name on its own",
+               limit: 1
+             })
+
+    assert %{node: @node1, registered_name: name} = row
+    assert name == inspect(test)
+  end
+
   test "runtime_supervisors skips a worker's link to another node", %{test: app} do
     mod = {RemoteLink, String.to_atom(@node1)}
     :ok = :application.load({:application, app, mod: mod, applications: [:kernel, :stdlib]})

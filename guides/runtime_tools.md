@@ -25,7 +25,7 @@ For people rather than agents, see the [Runtime Dashboard](runtime_dashboard.md)
 | `runtime_system` | OTP, Elixir, Phoenix and app versions, architecture, every loaded application, and the environment variables you name |
 | `runtime_memory` | memory by category, counts against their limits, allocators, I/O, CPU and I/O run queues, uptime |
 | `runtime_os` | the machine's CPU load and use, memory, swap and disks, from Erlang's `os_mon` |
-| `runtime_processes` | processes ranked by memory, heap size, reductions or message queue, filtered, such as by LiveView, or grouped |
+| `runtime_processes` | processes ranked by memory, heap size, reductions or message queue, filtered, such as by LiveView or a part of a name, or grouped |
 | `runtime_process` | one process: label, initial call, stacktrace, links, monitors, ancestors, stack size, garbage collection |
 | `runtime_ets` | ETS tables with their size and memory, or the DETS or Mnesia tables |
 | `runtime_ports` | ports and sockets with their addresses, state, type and total bytes in and out, or their bytes per second over a window |
@@ -258,6 +258,10 @@ it, such as `{:import_job, 42}`, by `runtime_processes`, `runtime_process`,
 `runtime_errors`. They read that one key of the process dictionary, and cut a
 long label. `runtime_errors` puts errors whose labels differ only in a value,
 such as an ID, in one row, with the label of the latest.
+
+To find a process, give `runtime_processes` a part of its label, registered name
+or initial call as `name`, in uppercase or lowercase. Each node filters all its
+processes before it cuts them to `limit`.
 
 > #### Labels reach the model as they are {: .warning}
 >
