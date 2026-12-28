@@ -145,12 +145,11 @@ defmodule Phantom.Tools.Runtime.Durations do
   defp returns_to([{module, function, arity, _location} | _]), do: {module, function, arity}
   defp returns_to([]), do: :undefined
 
-  # The calls that ended, and those still open, the latest first. When no open
-  # call waits for this return, the one it's from counts as ended already.
+  # The calls that ended, and those still open, the latest first.
   defp return(open, function, ts) do
     case Enum.split_while(open, &(&1.returns_to != function and &1.function != function)) do
       {_open, []} ->
-        {[], open}
+        rescued(open, function, ts)
 
       {above, [%{returns_to: ^function} = call | below]} ->
         {chained, below} = chain(below, call.return_stack, ts)
@@ -160,6 +159,23 @@ defmodule Phantom.Tools.Runtime.Durations do
         {end_at(above, ts), open}
     end
   end
+
+  # No open call waits for this return, so a caller further up rescued an
+  # exception, which ended every call it made. When it's on no return stack, as
+  # far as they go, the call that returned counts as ended already.
+  defp rescued(open, function, ts) do
+    case Enum.split_while(open, &(not called_by?(&1, function))) do
+      {_open, []} ->
+        {[], open}
+
+      {above, below} ->
+        {ended, open} = Enum.split_while(below, &called_by?(&1, function))
+        {end_at(above ++ ended, ts), open}
+    end
+  end
+
+  defp called_by?(call, function),
+    do: Enum.any?(call.return_stack, fn {m, f, a, _location} -> {m, f, a} == function end)
 
   # The calls below that ended in one chain of tail calls with the one that
   # returned. One that calls itself is only marked.

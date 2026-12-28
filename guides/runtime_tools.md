@@ -680,8 +680,9 @@ What the times mean:
 
 - A call's time includes the calls it makes and what it waits for. A function
   that ends in a call to another includes that one too.
-- `unfinished` counts the calls that hadn't returned when the trace ended, or
-  whose process exited. They're in `calls`, but have no time.
+- `unfinished` counts the calls that hadn't returned when the trace ended,
+  whose process exited, or that raised and were rescued more than four callers
+  up. They're in `calls`, but have no time.
 - A call that was already running when the trace began isn't seen.
 - A function that calls itself counts each of those calls. When it does so
   before it returns, more than once on one line, some of its times can be
