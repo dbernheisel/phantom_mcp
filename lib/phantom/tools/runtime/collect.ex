@@ -11,6 +11,7 @@ defmodule Phantom.Tools.Runtime.Collect do
   # rows already filtered, sorted and cut to `limit`.
 
   alias Phantom.Tools.Runtime.ErrorBuffer
+  alias Phantom.Tools.Runtime.PhoenixCollect
 
   # The drivers of the default backend's sockets.
   @inet_drivers ~w[tcp_inet udp_inet sctp_inet]
@@ -456,6 +457,10 @@ defmodule Phantom.Tools.Runtime.Collect do
   defp label(%{{:dictionary, :"$process_label"} => label}), do: format_label(label)
 
   @doc "A process's label as text. It can be any term, so a long one is cut."
+  # The ID of a LiveView's socket holds the login token of `phx.gen.auth`.
+  def format_label({Phoenix.Socket, handler, "" <> id}),
+    do: inspect({Phoenix.Socket, handler, PhoenixCollect.mask_topic(id)})
+
   def format_label(label), do: inspect(label, limit: 20, printable_limit: 200)
 
   @doc "The label of a process of this node, or nil."

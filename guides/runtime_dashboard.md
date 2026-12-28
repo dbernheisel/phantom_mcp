@@ -549,8 +549,9 @@ same name on Worth a look, ETS and Ports, and as a caller on Call latency. On Su
 child's ID is in the parentheses when it has one.
 
 The page never shows a process's state or messages. It shows a label as it is, so everyone who
-can open the dashboard sees the IDs in it, such as those that Phoenix puts in the label of a
-socket or a channel. Don't put a secret in a label.
+can open the dashboard sees the IDs in it, such as a channel's topic. Don't put a secret in a
+label. Only the ID in the label of a Phoenix socket is masked, since `phx.gen.auth` puts the
+session token in it.
 
 Processes and Supervisors each have a **Map** beside the table. On Processes,
 it draws the 5 with the most of the column you sorted by, in either direction, and who

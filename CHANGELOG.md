@@ -27,6 +27,7 @@
   takes `live_view`, ranks by `total_heap_size` and shows labels. `runtime_supervisors`
   lists the processes linked to a worker, and shows labels. `runtime_call_latency` shows the
   labels of callers. Labels reach the model as they are, so don't put a secret in one.
+  Only the ID in a Phoenix socket's label is masked.
   `runtime_memory` has I/O, run queues and allocators. `runtime_oban` has
   each queue's jobs per minute with Oban Met.
 - New: `mount_runtime_tools` and `mount_dev_tools` take `:except`, which mounts every tool

@@ -259,9 +259,11 @@ such as an ID, in one row, with the label of the latest.
 > #### Labels reach the model as they are {: .warning}
 >
 > A label can hold an ID, an email address or a token, and each tool that shows
-> it sends it to the model and whoever reads its output. Phoenix labels a socket
-> with its ID, such as `"users_socket:42"`, and a channel with its topic. Don't
-> put a secret in a label.
+> it sends it to the model and whoever reads its output. Phoenix labels a channel
+> with its topic, such as `"room:42"`. Don't put a secret in a label.
+>
+> Only the ID in the label of a Phoenix socket is masked, such as
+> `"users_sessions:*"`, since `phx.gen.auth` puts the session token in it.
 
 `runtime_process` also reports a process's `group_leader`, `stack_size` in
 words, `garbage_collection` settings with the minor collections since the last

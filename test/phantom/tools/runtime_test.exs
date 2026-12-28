@@ -752,6 +752,21 @@ defmodule Phantom.Tools.RuntimeTest do
       end
     end
 
+    test "masks the ID of a Phoenix socket, which can be a login token",
+         %{session: session, test: test} do
+      for {id, shown} <- [
+            {"users_sessions:c3VwZXItc2VjcmV0LXRva2Vu", ~s("users_sessions:*")},
+            {"users_socket:42", ~s("users_socket:*")},
+            {nil, "nil"}
+          ] do
+        pid = labeled({Phoenix.Socket, MyApp.UserSocket, id}, :"#{test} #{shown}")
+        label = "{Phoenix.Socket, MyApp.UserSocket, #{shown}}"
+
+        assert %{rows: [%{label: ^label}]} =
+                 session |> call_tool(:runtime_process, %{process: inspect(pid)}) |> structured()
+      end
+    end
+
     test "has no label when the process set none", %{session: session} do
       pid = start_supervised!({Holder, nil})
 

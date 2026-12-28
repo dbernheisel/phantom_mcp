@@ -129,6 +129,22 @@ defmodule Phantom.Tools.RuntimeErrorsTest do
       assert row.who == ~s({#{inspect(test)}, "42"})
     end
 
+    test "masks the ID of a Phoenix socket that failed", %{session: session, test: test} do
+      start_supervised!({ErrorBuffer, name: test})
+
+      Task.await(
+        Task.async(fn ->
+          Process.set_label({Phoenix.Socket, test, "users_sessions:SECRET"})
+          Logger.error("failed")
+        end)
+      )
+
+      result = errors(%{}, session, buffer: test)
+      who = ~s({Phoenix.Socket, #{inspect(test)}, "users_sessions:*"})
+      assert [_row] = Enum.filter(result.rows, &(&1.who == who))
+      refute JSON.encode!(result) =~ "SECRET"
+    end
+
     test "groups a logged error by where it was logged, without its message",
          %{session: session, test: test} do
       start_supervised!({ErrorBuffer, name: test})

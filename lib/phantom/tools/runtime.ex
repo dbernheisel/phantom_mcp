@@ -24,7 +24,8 @@ defmodule Phantom.Tools.Runtime do
   `runtime_oban` queries Oban's jobs table, but never returns a job's args,
   meta or error messages. `runtime_db_stats` queries the statistics your
   database keeps, and leaves out the SQL in them unless you set `:sql_text`.
-  A process's label is returned as it is, so don't put a secret in one.
+  A process's label is returned as it is, so don't put a secret in one. Only the ID
+  in the label of a Phoenix socket is masked, as it can be a login token.
   `runtime_system` returns environment variables only when you name them in
   `:env_keys`. `runtime_os` reads OTP's `os_mon`, and never starts it.
   `runtime_metrics` returns the tags of your metrics as they are.
