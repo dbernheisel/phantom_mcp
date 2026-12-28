@@ -116,6 +116,7 @@ defmodule Phantom.Dashboard.Live do
        node: kept["node"],
        process: kept["process"],
        live_view: kept["live_view"],
+       name: Processes.name(kept),
        port: kept["port"],
        table: kept["table"],
        find: found(linked, socket.assigns),
@@ -139,8 +140,13 @@ defmodule Phantom.Dashboard.Live do
   end
 
   def handle_event("select_node", %{"node" => node}, socket) do
-    %{page: page, process: process, live_view: live_view, linked: linked} = socket.assigns
-    {:noreply, open(socket, page, node, process, linked || of_live_view(live_view))}
+    %{page: page, process: process, linked: linked} = socket.assigns
+    {:noreply, open(socket, page, node, process, linked || listed(socket.assigns))}
+  end
+
+  def handle_event("find_processes", params, socket) do
+    %{page: page, node: node} = assigns = socket.assigns
+    {:noreply, open(socket, page, node, nil, listed(%{assigns | name: Processes.name(params)}))}
   end
 
   def handle_event("find_calls", params, socket) do
@@ -170,8 +176,8 @@ defmodule Phantom.Dashboard.Live do
   defp open(socket, page, node, process \\ nil, linked \\ nil),
     do: push_patch(socket, to: page_path(socket.assigns.base_path, page, node, process, linked))
 
-  defp of_live_view(nil), do: nil
-  defp of_live_view(live_view), do: {:live_view, live_view}
+  # Which processes Processes lists.
+  defp listed(%{live_view: live_view, name: name}), do: [live_view: live_view, name: name]
 
   # From Worth a look, for the sidebar. A read that was started again can end last.
   @impl true
@@ -210,6 +216,7 @@ defmodule Phantom.Dashboard.Live do
           trace_path={path_of("session-trace", assigns)}
           find={@find}
           live_view={@live_view}
+          name={@name}
           port={@port}
           table={@table}
           base_path={@base_path}

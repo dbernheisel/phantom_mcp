@@ -12,6 +12,7 @@
     and the environment variables you name in `:env_keys`.
   - OS: the machine's CPU, memory, swap and disks. It needs `os_mon`.
   - Processes: the busiest processes, and any one in detail, with a map of those around it.
+    Find one by a part of its label, registered name or initial call.
     One with a label shows the label first, with its name or pid in parentheses. Labels
     show as they are, but for the ID in a Phoenix socket's label.
   - Supervisors: each application's supervision tree, as a table or a map.

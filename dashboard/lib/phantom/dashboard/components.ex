@@ -92,7 +92,8 @@ defmodule Phantom.Dashboard.Components do
   @doc """
   Where a page is, for the node picked. Without one, for the node that serves
   it. On Processes, it can have the process opened too, or as `linked` the LiveView
-  whose processes to list, `{:live_view, name}`. On Ports, `linked` is the port opened,
+  whose processes to list, `{:live_view, name}`, the part of a name to find, `{:name, name}`,
+  or a list of both. On Ports, `linked` is the port opened,
   `{:port, ref}`. On Session trace, `linked` is the
   session or trace to show, as `SessionTrace.linked/1` has it.
   """
@@ -134,6 +135,7 @@ defmodule Phantom.Dashboard.Components do
 
   slot :meta, doc: "what was read, in a few words"
   slot :controls
+  slot :filter, doc: "what narrows the rows, which stays while they're read"
   slot :inner_block, required: true
 
   def page(assigns) do
@@ -160,6 +162,7 @@ defmodule Phantom.Dashboard.Components do
           {if @result.ok? && @result.loading, do: "Refreshing…", else: "Refresh"}
         </button>
       </header>
+      {render_slot(@filter)}
       <p :if={@result.failed} role="alert">
         Couldn't read the runtime. {if @result.ok?, do: "This is what was read before."}
       </p>

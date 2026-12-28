@@ -565,6 +565,13 @@ and the order you picked.
 The list opens with the most messages waiting first. [Sort it](#sort-a-table) by **Messages
 waiting**, **Memory**, **Heap (words)** or **Reductions**.
 
+The list has the first 100 processes. To find another, enter a part of its label, registered
+name or initial call in **Name contains**, in uppercase or lowercase. The node looks at all its
+processes, not only at those listed. The table doesn't show an initial call, so a process found
+by it can have only a pid there. The page's address has what you entered, and it stays when you
+pick another node, sort the table or open the map. To list every process again, empty the box or
+pick **All processes**.
+
 On the Phoenix page, pick a LiveView to list only the processes that run it, on
 that row's node. You can sort them, draw their map and pick another node, and
 **All processes** lists every process again. A channel has no link.
