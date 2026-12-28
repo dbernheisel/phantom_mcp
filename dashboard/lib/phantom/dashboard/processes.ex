@@ -93,7 +93,7 @@ defmodule Phantom.Dashboard.Processes do
 
   # Another column of the same process shows what was read until it's read again.
   defp read(%{assigns: %{process: process, read: read}} = socket) do
-    keep? = match?({_node, ^process, _find, _live_view, _name, _port, _table}, read)
+    keep? = match?(%{process: ^process}, read)
     args = %{"process" => process}
     Page.read(socket, :detail, &ProcessReader.on_each_node/2, args, keep: keep?)
   end
