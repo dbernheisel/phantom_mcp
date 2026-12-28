@@ -704,25 +704,53 @@ defmodule Phantom.PlugTest do
     test "a session whose metadata arrives just after the request is accepted", context do
       session_id = to_string(context.test)
 
-      # Another node's `initialize` reaches this node a moment later.
-      replicate_soon = fn conn ->
-        spawn(fn ->
-          Process.sleep(to_timeout(millisecond: 10))
-          Phantom.SessionMeta.put(session_id, %{client_info: %{}, client_capabilities: %{}})
-        end)
+      on_exit(fn -> Phantom.SessionMeta.delete(session_id) end)
+      request_until_metadata_arrives(session_id)
 
-        conn
-      end
-
-      request_ping(
-        session_id: session_id,
-        validate_session: true,
-        before_call: replicate_soon
-      )
-
-      assert_receive {:conn, conn}, 500
-      assert conn.status == 200
+      assert response().status == 200
     end
+
+    # Another node's `initialize` reaches this node while the request waits for it. A request
+    # that gives up before this process runs is right to answer 404, so another is sent.
+    defp request_until_metadata_arrives(session_id, attempts \\ 20) do
+      if attempts == 0, do: flunk("the request never waited for its session")
+      request = request_ping(session_id: session_id, validate_session: true)
+
+      if !put_metadata_while_waiting(request, session_id) do
+        assert response().status == 404
+        request_until_metadata_arrives(session_id, attempts - 1)
+      end
+    end
+
+    # Suspended in its sleep between two lookups, the request can neither look again nor give
+    # up until the metadata is there.
+    defp put_metadata_while_waiting(request, session_id) do
+      if waiting?(request) do
+        :erlang.suspend_process(request)
+        waiting? = waiting?(request)
+
+        if waiting?,
+          do: Phantom.SessionMeta.put(session_id, %{client_info: %{}, client_capabilities: %{}})
+
+        :erlang.resume_process(request)
+        waiting? || put_metadata_while_waiting(request, session_id)
+      else
+        Process.alive?(request) && put_metadata_while_waiting(request, session_id)
+      end
+    rescue
+      # It gave up and exited before it was suspended.
+      ArgumentError -> false
+    end
+
+    # The request always answers, or its crash ends the test it's linked to.
+    defp response do
+      receive do
+        {:conn, conn} -> conn
+      end
+    end
+
+    defp waiting?(request),
+      do: Process.info(request, :current_function) == {:current_function, {Process, :sleep, 1}}
 
     test "a GET with an unknown session id returns 404", context do
       request_sse_stream(session_id: to_string(context.test), validate_session: true)

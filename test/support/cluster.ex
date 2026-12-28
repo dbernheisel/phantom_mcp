@@ -10,7 +10,13 @@ defmodule Phantom.Test.Cluster do
   """
 
   def spawn(nodes) do
-    :net_kernel.start([:"primary@127.0.0.1"])
+    # Under a new name, Group takes the node it started on for a peer, and applies each join
+    # and leave twice. So it starts once the node has its name.
+    if !Node.alive?() do
+      :ok = Application.stop(:phantom_mcp)
+      :net_kernel.start([:"primary@127.0.0.1"])
+      {:ok, _} = Application.ensure_all_started(:phantom_mcp)
+    end
 
     nodes
     |> Enum.map(&Task.async(fn -> spawn_node(&1) end))

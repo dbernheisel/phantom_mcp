@@ -7,11 +7,14 @@ defmodule Phantom.Dashboard.TasksTest do
 
   alias Phantom.Dashboard.History
   alias Phantom.Dashboard.History.Recorder
+  alias Phantom.Dashboard.TaskReader
+  alias Phantom.Dashboard.Tasks
   alias Phantom.DashboardTest.BrokenStore
   alias Phantom.DashboardTest.MCP
   alias Phantom.DashboardTest.MCPRouter
   alias Phantom.DashboardTest.PageLive
   alias Phantom.DashboardTest.Peer
+  alias Phoenix.LiveView.AsyncResult
 
   @endpoint Phantom.DashboardTest.Endpoint
   @timeout to_timeout(second: 5)
@@ -79,15 +82,35 @@ defmodule Phantom.Dashboard.TasksTest do
     view
   end
 
+  # The page as it is when it's read at `read_at`, whatever the time is now.
+  defp render_read_at(read_at) do
+    {:ok, %{assigns: assigns}} = Tasks.mount(%Phoenix.LiveView.Socket{})
+    {:ok, history} = TaskReader.read(%{"nodes" => ["all"], "sorts" => assigns.sorts}, [])
+
+    render_component(
+      &Tasks.render/1,
+      Map.merge(assigns, %{
+        id: "tasks",
+        myself: %Phoenix.LiveComponent.CID{cid: 1},
+        picker_target: nil,
+        nodes: [to_string(node())],
+        selected: "all",
+        history: AsyncResult.ok(Map.merge(history, %{read_at: read_at, took_ms: 1}))
+      })
+    )
+  end
+
   defp click(view, selector, text) do
     view |> element(selector, text) |> render_click()
     render_async(view, @timeout)
   end
 
-  defp texts(view, selector) do
-    for node <- view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(selector),
+  defp texts(html, selector) when is_binary(html) do
+    for node <- html |> LazyHTML.from_fragment() |> LazyHTML.query(selector),
         do: node |> LazyHTML.to_tree() |> words() |> Enum.join(" ")
   end
+
+  defp texts(view, selector), do: view |> render() |> texts(selector)
 
   # Each element's text apart, as LazyHTML.text/1 runs a row's cells together.
   defp words({_tag, _attributes, children}), do: words(children)
@@ -209,44 +232,57 @@ defmodule Phantom.Dashboard.TasksTest do
 
   describe "a question waiting on a client" do
     test "has what it asks, who asked and is asked, and when it gives up, on both protocols" do
-      ask("form", 64)
+      # Near midnight, a time on another day than the read has its date. The year is far off, as
+      # a question whose time has run out isn't waiting.
+      for {read_at, form_times, stateless_times, url_times} <- [
+            {~U[2100-01-01 12:00:00Z], "since 11:58:56 UTC 3m 56s at 12:03:56 UTC",
+             "since 11:59:20 UTC 4m 20s at 12:04:20 UTC", "since 11:59:52 UTC Never"},
+            {~U[2100-01-01 23:56:00Z], "since 23:54:56 UTC 3m 56s at 23:59:56 UTC",
+             "since 23:55:20 UTC 4m 20s at 2100-01-02 00:00:20 UTC", "since 23:55:52 UTC Never"},
+            {~U[2100-01-02 00:01:00Z], "since 2100-01-01 23:59:56 UTC 3m 56s at 00:04:56 UTC",
+             "since 00:00:20 UTC 4m 20s at 00:05:20 UTC", "since 00:00:52 UTC Never"}
+          ] do
+        at = fn seconds -> read_at |> DateTime.add(seconds) |> DateTime.to_unix(:microsecond) end
 
-      ask("stateless", 40,
-        message: "Several customers match. Which one?",
-        fields: ["customer"],
-        name: "search_orders",
-        request_id: "r-1",
-        client_name: "acme-support",
-        client_version: "2.4.1",
-        protocol_version: "2026-07-28"
-      )
+        ask("form", 0, requested_at: at.(-64), expires_at: at.(236))
 
-      ask("url", 8,
-        mode: :url,
-        message: "Approve this refund with Acme Pay",
-        fields: [],
-        url_host: "pay.acme.example",
-        expires_at: nil,
-        client_name: nil,
-        client_version: nil,
-        session_id: "short",
-        protocol_version: "2025-11-25"
-      )
+        ask("stateless", 0,
+          requested_at: at.(-40),
+          expires_at: at.(260),
+          message: "Several customers match. Which one?",
+          fields: ["customer"],
+          name: "search_orders",
+          request_id: "r-1",
+          client_name: "acme-support",
+          client_version: "2.4.1",
+          protocol_version: "2026-07-28"
+        )
 
-      view = open()
-      assert has_element?(view, "#tasks header", "3 questions waiting")
-      assert [form, stateless, url] = waiting(view)
+        ask("url", 0,
+          requested_at: at.(-8),
+          mode: :url,
+          message: "Approve this refund with Acme Pay",
+          fields: [],
+          url_host: "pay.acme.example",
+          expires_at: nil,
+          client_name: nil,
+          client_version: nil,
+          session_id: "short",
+          protocol_version: "2025-11-25"
+        )
 
-      assert form =~
-               ~r/^Why is this order being refunded\? Form: reason, approval_code refund_order Request 12 cursor-vscode 1\.0\.0 2025-06-18 …c3d2907a 1m \ds since \d\d:\d\d:\d\d UTC 3m 5\ds at \d\d:\d\d:\d\d UTC$/
+        page = render_read_at(read_at)
+        assert [header] = texts(page, "#tasks header")
+        assert header =~ "3 questions waiting"
 
-      assert stateless =~
-               ~r/^Several customers match\. Which one\? Form: customer search_orders Request r-1 acme-support 2\.4\.1 2026-07-28 Keeps none 4\d s since \d\d:\d\d:\d\d UTC 4m 1\ds at \d\d:\d\d:\d\d UTC$/
+        assert waiting(page) == [
+                 "Why is this order being refunded? Form: reason, approval_code refund_order Request 12 cursor-vscode 1.0.0 2025-06-18 …c3d2907a 1m 4s #{form_times}",
+                 "Several customers match. Which one? Form: customer search_orders Request r-1 acme-support 2.4.1 2026-07-28 Keeps none 40 s #{stateless_times}",
+                 "Approve this refund with Acme Pay Opens a page on pay.acme.example refund_order Request 12 Gave no name 2025-11-25 … 8 s #{url_times}"
+               ]
 
-      assert url =~
-               ~r/^Approve this refund with Acme Pay Opens a page on pay\.acme\.example refund_order Request 12 Gave no name 2025-11-25 … \d s since \d\d:\d\d:\d\d UTC Never$/
-
-      refute has_element?(view, "#tasks-ended")
+        assert texts(page, "#tasks-ended") == []
+      end
     end
 
     test "is no longer waiting once it's answered or runs out of time" do
