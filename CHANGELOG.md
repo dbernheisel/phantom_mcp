@@ -1,12 +1,12 @@
 ## Unreleased
 
 - **Breaking**: `[:phantom, :dispatch, :stop]` no longer has the `result` metadata,
-  which was `{:noreply, session}` for every tool and prompt.
+  which was `{:noreply, session}` for every tool and prompt. Use `:outcome`,
+  `:error_code`, `:error_message` and `:response_size` instead. No event has the
+  result's content.
 - Security: `Phantom.Event.Webhook.DETSStore` creates its file's folder so that only
   the application's user can enter it. A folder that exists isn't changed: the store
   logs a warning when others have access to it, and `chmod 700` closes it.
-- Security: `runtime_ports` shows only the program of a port that runs a command. The
-  rest can hold a secret.
 - Security: the label of a session's process has only the last 8 characters of the
   session's ID. Whoever has a whole one can act as that client.
 - New: six runtime tools. The [Runtime Tools](guides/runtime_tools.md) guide describes
@@ -27,9 +27,10 @@
     `Phantom.Tools.Runtime.BroadwayBuffer` to your supervision tree for the throughput,
     failures and times of the last 10 minutes.
 - New: the earlier runtime tools read more. `runtime_ports` lists the sockets of Erlang's
-  `socket` backend, and measures bytes per second with `window_ms`. `runtime_processes`
-  takes `live_view`, finds a part of a label, registered name or initial call with `name`,
-  ranks by `total_heap_size` and shows labels. `runtime_supervisors`
+  `socket` backend, and measures bytes per second with `window_ms`. For a port that runs a
+  command, it now shows only the program, since the rest can hold a secret.
+  `runtime_processes` takes `live_view`, finds a part of a label, registered name or
+  initial call with `name`, ranks by `total_heap_size` and shows labels. `runtime_supervisors`
   lists the processes linked to a worker, and shows labels. `runtime_call_latency` shows the
   labels of callers. Labels reach the model as they are, so don't put a secret in one.
   Only the ID in a Phoenix socket's label is masked.
