@@ -280,7 +280,7 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
         {last_at, _, _} = List.last(group)
 
         metric
-        |> row("history", Enum.map(group, &elem(&1, 2)))
+        |> history_row(Enum.map(group, &elem(&1, 2)))
         |> Map.merge(%{label: label, first_at: timestamp(first_at), last_at: timestamp(last_at)})
       end)
       |> rank()
@@ -339,11 +339,11 @@ defmodule Phantom.Tools.Runtime.MetricsCollect do
     |> Enum.with_index(fn row, rank -> Map.put(row, :rank, rank) end)
   end
 
-  defp row(metric, source, values) do
+  defp history_row(metric, values) do
     described = describe(metric)
 
     described
-    |> Map.merge(%{node: node(), source: source, count: length(values)})
+    |> Map.merge(%{node: node(), source: "history", count: length(values)})
     |> Map.merge(stats(described.type, values))
   end
 

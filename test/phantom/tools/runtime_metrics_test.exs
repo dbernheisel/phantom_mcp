@@ -497,6 +497,16 @@ defmodule Phantom.Tools.RuntimeMetricsTest do
       refute JSON.encode!(result) =~ @secret
     end
 
+    test "of another list keeps the rows of metrics_history", %{buffer: buffer} do
+      start_buffer(buffer, metrics: {Metrics, :tagged})
+      stop(%{duration: 1}, %{value: "a"})
+
+      result = read_buffer(buffer, %{}, metrics_history: {History, :fixed, ["/b 500"]})
+      assert %{rows: [_, _, _], errors: [], notes: [note]} = result
+      assert Enum.all?(result.rows, &(&1.source == "history"))
+      assert note =~ "keeps other metrics"
+    end
+
     # Each changes one thing, so that no other difference keeps it from being read.
     for {change, before, now} <- [
           {"a tag less", :routes_and_emails, :without_emails},

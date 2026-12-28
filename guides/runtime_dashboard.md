@@ -100,7 +100,7 @@ shows.
 | Ports | Ports and sockets, with their addresses and how many bytes wait to be sent, and any one in detail. See [One port](#one-port) |
 | Errors | The errors logged, grouped by who failed, where and why |
 | Call latency | How long one GenServer's messages wait and take to handle, how busy it is, and who's blocked on it, when you ask |
-| Metrics | Your application's own `Telemetry.Metrics`, measured for 10 seconds |
+| Metrics | Your application's own `Telemetry.Metrics`, over the last 10 minutes |
 | Trace | The calls to a module's functions, who sends messages to a process, or what a process starts, links to and how it exits, when you ask |
 | Phoenix | Channels and LiveViews with how many processes run each, and the endpoints. A LiveView links to its processes |
 | DB pool | Each database connection pool as a box, with its connections checked out, idle or not connected, and the callers that wait for one outside it |
@@ -607,6 +607,9 @@ children = [
 
 Without one, the page is dimmed. When only another node has none, the page says so
 when you pick that node.
+
+If you gave the buffer a `:name`, pass it as `:metrics_buffer` in `:runtime_opts`. A
+buffer that keeps other metrics than the page's isn't read, and the page says so.
 
 Metrics takes the list that you give LiveDashboard or a reporter. Name the same
 module as the buffer's, whose `metrics/0` it calls, or `{module, function}`:
