@@ -670,9 +670,9 @@ when they return, so the node is protected from a module that's too busy:
 - It first counts the module's calls for 100 ms, without messages. Above
   100,000 calls a second, it doesn't start, and the reply says to pick one
   process or another module.
-- When the calls come after that check, it stops once 10,000 messages wait. In
-  tests with 16 busy processes, up to 40,000 waited, in 18 MB, before it had
-  stopped.
+- In case the calls come after that check, a process of its own reads the
+  messages, and exits when more than 5,000 wait, as `redbug` does. In tests with
+  16 busy processes, up to 80,000 waited, in 22 MB, before it had exited.
 - It stops after `:max_events` messages, which is about 5,000 calls by
   default, and returns what it timed until then.
 

@@ -209,10 +209,11 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
       await_timing(Timed, :sleeps, 1)
 
       # Held back, so what the trace sends it can be read.
-      :erlang.suspend_process(trace.pid)
+      tracer = tracer(trace.pid)
+      :erlang.suspend_process(tracer)
       {:echoed, "s3cr3t"} = Timed.echo("s3cr3t")
-      messages = await_messages(trace.pid, 2)
-      :erlang.resume_process(trace.pid)
+      messages = await_messages(tracer, 2)
+      :erlang.resume_process(tracer)
 
       assert Enum.any?(messages, &match?({:trace_ts, _, :call, {Timed, :echo, 1}, _, _}, &1))
       assert Enum.any?(messages, &match?({:trace_ts, _, :return_to, _, _}, &1))
@@ -287,9 +288,25 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
       assert {:error, message} = Runtime.trace(@args)
       assert message =~ "got too busy while it was traced. Pick one process"
       assert queue_length(self()) == 0
-      assert Process.info(self(), :priority) == {:priority, :normal}
       refute_session()
     end
+  end
+
+  test "leaves no message and no tracer behind" do
+    trace = start_trace(%{"window_ms" => 100})
+    await_timing(Timed, :sleeps, 1)
+    monitor = trace.pid |> tracer() |> Process.monitor()
+    assert {:ok, _result} = Task.await(trace, @timeout)
+    assert_receive {:DOWN, ^monitor, :process, _tracer, _reason}
+
+    assert {:ok, _result} =
+             Runtime.trace(%{
+               "mode" => "durations",
+               "module" => inspect(Timed),
+               "window_ms" => 1
+             })
+
+    assert Process.info(self(), [:messages, :monitors]) == [messages: [], monitors: []]
   end
 
   test "runs one at a time, and leaves no session behind" do
@@ -307,8 +324,16 @@ defmodule Phantom.Tools.RuntimeDurationsTest do
     args = %{"mode" => "durations", "module" => inspect(Timed), "window_ms" => 5_000}
     caller = spawn(fn -> Runtime.trace(args) end)
     await_timing(Timed, :sleeps, 1)
+    monitor = caller |> tracer() |> Process.monitor()
     Process.exit(caller, :kill)
+    assert_receive {:DOWN, ^monitor, :process, _tracer, _reason}, @timeout
     refute_session()
+  end
+
+  # The process that a trace's messages go to.
+  defp tracer(caller) do
+    {:monitors, [process: tracer]} = Process.info(caller, :monitors)
+    tracer
   end
 
   defp await_messages(pid, count, tries \\ 100) do

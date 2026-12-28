@@ -16,9 +16,12 @@ defmodule Phantom.Tools.Runtime.Durations do
   # stands unless another `return_to` shows that the call was still open.
   #
   # A trace has no back-pressure: busy processes fill the mailbox faster than
-  # any reader can stop them. So calls are first counted, without messages, and
-  # the trace doesn't start when there are too many. In case they come later,
-  # the reader has high priority and stops when its mailbox grows.
+  # any reader empties it. So calls are first counted, without messages, and the
+  # trace doesn't start when there are too many. In case they come later, the
+  # tracer is a process of its own that looks at its mailbox before each message
+  # and exits when it's too long, as redbug's and recon's do. A process that
+  # exited gets no more messages, while ending the session takes long enough on
+  # a busy node for millions more to arrive.
 
   alias Phantom.Tools.Runtime.CallLatency
   alias Phantom.Tools.Runtime.Trace
@@ -28,17 +31,37 @@ defmodule Phantom.Tools.Runtime.Durations do
   @return_stack [{:_, [], [{:message, {:current_stacktrace, 4}}]}]
   @count_ms 100
   @max_calls_per_second 100_000
-  @max_waiting 10_000
-  @check_every 100
+  # As redbug's `max_queue`.
+  @max_waiting 5_000
 
   defstruct open: %{}, calls: %{}, times: %{}, events: 0
 
-  def trace(session, %{module: module, process: process}, window_ms, max_events) do
+  @doc false
+  # The session's tracer. It waits for `trace/3` to say how long to run.
+  def start_tracer(max_events) do
+    caller = self()
+    Process.spawn(fn -> await_start(caller, max_events) end, priority: :high)
+  end
+
+  def trace(session, %{module: module, process: process, tracer: tracer}, window_ms) do
     :trace.process(session, process, true, @flags)
 
-    with :ok <- check_rate(session, module),
-         {%__MODULE__{} = state, capped} <- time(session, module, window_ms, max_events) do
-      {:ok, %{rows: rows(state), capped: capped}}
+    with :ok <- check_rate(session, module) do
+      monitor = Process.monitor(tracer)
+      send(tracer, {:start, System.monotonic_time(:millisecond) + window_ms})
+      :trace.function(session, {module, :_, :_}, @return_stack, [:local])
+
+      receive do
+        {^tracer, state, capped} ->
+          Process.demonitor(monitor, [:flush])
+          {:ok, %{rows: rows(state), capped: capped}}
+
+        {:DOWN, ^monitor, :process, _tracer, :too_busy} ->
+          too_busy("#{inspect(module)} got too busy while it was traced")
+
+        {:DOWN, ^monitor, :process, _tracer, reason} ->
+          exit(reason)
+      end
     end
   end
 
@@ -60,37 +83,37 @@ defmodule Phantom.Tools.Runtime.Durations do
     div(calls * 1_000_000, elapsed)
   end
 
-  defp time(session, module, window_ms, max_events) do
-    priority = Process.flag(:priority, :high)
-
-    try do
-      :trace.function(session, {module, :_, :_}, @return_stack, [:local])
-      collect(%__MODULE__{}, System.monotonic_time(:millisecond) + window_ms, max_events)
-    after
-      Process.flag(:priority, priority)
-    end
-  end
-
   defp too_busy(why),
     do: {:error, "#{why}. Pick one process with fewer calls, or another module."}
 
-  defp collect(%{events: max_events} = state, _deadline, max_events), do: {state, true}
+  ## The tracer
 
-  defp collect(%{events: events} = state, deadline, max_events)
-       when rem(events, @check_every) == 0 do
-    {:message_queue_len, waiting} = Process.info(self(), :message_queue_len)
+  defp await_start(caller, max_events) do
+    # The caller's session ends with it, and so does the tracer.
+    monitor = Process.monitor(caller)
 
-    if waiting > @max_waiting,
-      do: too_busy("The module got too busy while it was traced"),
-      else: read(state, deadline, max_events)
+    receive do
+      {:start, deadline} ->
+        {state, capped} = collect(%__MODULE__{}, deadline, max_events, monitor)
+        send(caller, {self(), state, capped})
+
+      {:DOWN, ^monitor, :process, _caller, _reason} ->
+        :ok
+    end
   end
 
-  defp collect(state, deadline, max_events), do: read(state, deadline, max_events)
+  defp collect(%{events: max_events} = state, _deadline, max_events, _monitor), do: {state, true}
 
-  defp read(state, deadline, max_events) do
+  defp collect(state, deadline, max_events, monitor) do
+    {:message_queue_len, waiting} = Process.info(self(), :message_queue_len)
+    if waiting > @max_waiting, do: exit(:too_busy)
+
     receive do
+      {:DOWN, ^monitor, :process, _caller, _reason} ->
+        exit(:normal)
+
       event when elem(event, 0) == :trace_ts ->
-        collect(%{event(event, state) | events: state.events + 1}, deadline, max_events)
+        collect(%{event(event, state) | events: state.events + 1}, deadline, max_events, monitor)
     after
       max(deadline - System.monotonic_time(:millisecond), 0) -> {state, false}
     end
