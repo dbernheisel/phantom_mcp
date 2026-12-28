@@ -206,14 +206,20 @@ defmodule Phantom.Dashboard.Components do
     """
   end
 
+  @doc """
+  Why a node isn't in a result, one of whose `errors` it is.
+
+      iex> Phantom.Dashboard.Components.missing_node(%{node: "a@host", error: "timeout"}, 5_003)
+      "a@host timed out after 5 s."
+  """
   # A page that reads more than once says how long it waited for the node.
-  defp missing_node(%{error: "timeout", took_ms: waited_ms} = error, _took_ms),
+  def missing_node(%{error: "timeout", took_ms: waited_ms} = error, _took_ms),
     do: missing_node(Map.delete(error, :took_ms), waited_ms)
 
-  defp missing_node(%{node: node, error: "timeout"}, took_ms),
+  def missing_node(%{node: node, error: "timeout"}, took_ms),
     do: "#{node} timed out after #{format_duration(took_ms)}."
 
-  defp missing_node(%{node: node, error: error}, _took_ms), do: "#{node}: #{error}"
+  def missing_node(%{node: node, error: error}, _took_ms), do: "#{node}: #{error}"
 
   # How many nodes the page asked, which can be more than the one picked.
   defp asked(%{asked: asked}, _nodes, _selected), do: asked

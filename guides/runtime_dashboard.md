@@ -92,7 +92,7 @@ shows.
 | Auth failures | The requests that were turned away, counted by reason, with the latest ones and the origins that were refused. Off until you turn it on |
 | Session trace | The requests of one session, or with one trace ID, in order over all nodes, each with its trace and span ID, its request and how it was answered, as a table or a diagram |
 | Overview | The uptime, memory by kind and its change over 5 seconds, the number of processes, ports, atoms and ETS tables against their limits, I/O, run queues, and on request the allocators |
-| System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
+| System | Every application loaded, with its processes, their memory and messages waiting, its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name. See [Processes by application](#processes-by-application) |
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
 | Processes | The processes with the most messages waiting, memory, heap or reductions, and any one in detail, on every node side by side |
 | Supervisors | One application's supervision tree on each node, with how many of its children run and restart. Each leads to its process |
@@ -155,7 +155,7 @@ table of a page has its own sort:
 | Auth failures | The reasons with the most requests first, and the latest requests first | Every column |
 | Session trace | The latest 20, in the order they were received | Every column |
 | Overview | The allocators with the most memory allocated first | Every column |
-| System | By application | Every column |
+| System | The most memory first, or by application until the processes are counted | Every column |
 | OS | The fullest disk first | Every column |
 | Processes | The most messages waiting first | Messages waiting, memory, heap and reductions |
 | Supervisors | The children in their supervisor's own order | Every column |
@@ -202,6 +202,26 @@ sorted by **Router** when there is only one.
 Metrics, Call latency, Trace, Phoenix, DB stats and Oban read up to 5,000 rows and show the
 first 100 of them. When there are more than 5,000, the page says that a sort leaves out the
 rest. Supervisors sorts the children it read, 1,000 on each node.
+
+## Processes by application
+
+**System** counts the processes of each application when it opens, apart from the list of
+applications, which shows first. Pick **Recount processes** to count again without reading the
+rest. The header says when they were counted.
+
+- An application that runs no processes, as most libraries, says **none**. It's last when you
+  sort by a count, in both directions.
+- **No application** has the processes that belong to none, such as those Erlang starts before
+  any application, so that the rows add up to all of the node's processes.
+- **Messages waiting** is the sum for all of an application's processes. Processes shows which of
+  them has the most.
+- When the count fails or times out, the page says so and still lists the applications.
+
+A count looks at every process of the node, as Processes does when it opens. On one laptop that
+took about 35 ms for 10,000 processes and 0.4 s for 100,000, and the node used about 20 MB and up
+to 140 MB more memory meanwhile. It stops at 100,000 processes, or your `:max_collect` in
+[`:runtime_opts`](#options-for-reading), and says so. An application then has a dash and not
+**none** when none of its processes were among them.
 
 ## Worth a look
 
