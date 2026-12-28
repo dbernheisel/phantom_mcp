@@ -50,9 +50,35 @@ defmodule Phantom.Tools.RuntimePortsWindowTest do
       )
 
     reading = Task.async(fn -> Collect.ports(opts) end)
-    wait_until_asleep(reading.pid)
-    during.()
+    hold_window(reading.pid, during)
     Task.await(reading)
+  end
+
+  # The same, through the function that a node's process reads for.
+  defp measure_ports(args, during) do
+    reading = Task.async(fn -> Runtime.ports(args, @all) end)
+    reading.pid |> monitored() |> hold_window(during)
+    {:ok, %{rows: rows}} = Task.await(reading)
+    rows
+  end
+
+  defp monitored(pid) do
+    case Process.info(pid, :monitors) do
+      {:monitors, [process: reader]} ->
+        reader
+
+      {:monitors, []} ->
+        :erlang.yield()
+        monitored(pid)
+    end
+  end
+
+  # Suspended, it can't read again before `during` is done, however slow the machine is.
+  defp hold_window(reader, during) do
+    wait_until_asleep(reader)
+    true = :erlang.suspend_process(reader)
+    during.()
+    true = :erlang.resume_process(reader)
   end
 
   defp wait_until_asleep(pid) do
@@ -179,22 +205,14 @@ defmodule Phantom.Tools.RuntimePortsWindowTest do
     {idle_client, idle_server} = connected([])
     for _ <- 1..20, do: transfer(idle_client, idle_server, 100_000)
     {client, server} = connected([])
-    start_supervised!({Task, fn -> keep_sending(client, server) end})
 
     for {by, busy, idle} <- [{"input", server, idle_server}, {"output", client, idle_client}] do
-      {:ok, %{rows: rows}} = Runtime.ports(%{"order_by" => by, "window_ms" => 100}, @all)
+      args = %{"order_by" => by, "window_ms" => 100}
+      rows = measure_ports(args, fn -> transfer(client, server, 1_000) end)
       assert place(rows, busy) < place(rows, idle)
+
       {:ok, %{rows: rows}} = Runtime.ports(%{"order_by" => by}, @all)
       assert place(rows, idle) < place(rows, busy)
-    end
-  end
-
-  defp keep_sending(client, server) do
-    transfer(client, server, 1_000)
-
-    receive do
-    after
-      5 -> keep_sending(client, server)
     end
   end
 

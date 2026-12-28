@@ -108,12 +108,12 @@ defmodule Phantom.Dashboard.PortsTest do
 
     test "shows the bytes in and out per second, the most in first" do
       address = busy(10_000)
-      view = open_alone(max_window_ms: 200)
+      view = open_alone(max_window_ms: 500)
       click(view, "header button", "Measure traffic")
 
       assert has_element?(view, "th.num[aria-sort=descending]", "In/s")
       assert has_element?(view, "th.num", "Out/s")
-      assert has_element?(view, "header .meta", "measured for 200 ms")
+      assert has_element?(view, "header .meta", "measured for 500 ms")
 
       # The client only sends.
       assert [_name, _type, "connected", ^address, _peer, _queue, "0 B", out] =
@@ -124,7 +124,7 @@ defmodule Phantom.Dashboard.PortsTest do
 
     test "sorts by the bytes out per second, both ways" do
       [slow, fast] = [busy(100), busy(100_000)]
-      view = open_alone(max_window_ms: 200)
+      view = open_alone(max_window_ms: 500)
       click(view, "header button", "Measure traffic")
 
       click(view, "th button", "Out/s")
