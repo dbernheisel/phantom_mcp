@@ -170,7 +170,7 @@ defmodule Phantom.Tools.Runtime.BroadwayCollect do
     pipeline = GenServer.whereis(name)
 
     for supervisor <- links(pipeline),
-        started_by?(supervisor, pipeline, name),
+        Process.info(supervisor, :parent) == {:parent, pipeline},
         worker <- workers_below(supervisor),
         do: worker
   end
@@ -179,16 +179,6 @@ defmodule Phantom.Tools.Runtime.BroadwayCollect do
     case Process.info(pipeline, :links) do
       {:links, links} -> Enum.filter(links, &is_pid/1)
       nil -> []
-    end
-  end
-
-  defp started_by?(pid, pipeline, name) do
-    case Process.info(pid, :dictionary) do
-      {:dictionary, dictionary} ->
-        match?([parent | _] when parent in [pipeline, name], dictionary[:"$ancestors"])
-
-      nil ->
-        false
     end
   end
 

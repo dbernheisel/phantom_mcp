@@ -9,7 +9,7 @@
   rest can hold a secret.
 - Security: the label of a session's process has only the last 8 characters of the
   session's ID. Whoever has a whole one can act as that client.
-- New: five runtime tools. The [Runtime Tools](guides/runtime_tools.md) guide describes
+- New: six runtime tools. The [Runtime Tools](guides/runtime_tools.md) guide describes
   each.
   - `runtime_system`: the OTP, Elixir, Phoenix and app versions, and every loaded
     application. It returns only the environment variables you name in `:env_keys`.
@@ -22,6 +22,10 @@
   - `runtime_metrics`: your own `Telemetry.Metrics` over the last 10 minutes. Name them in
     `:metrics`, and add a `Phantom.Tools.Runtime.MetricsBuffer` to your supervision tree.
     Tags reach the model as they are.
+  - `runtime_broadway`: Broadway's pipelines, with each stage's processes, options and
+    messages waiting. It's mounted only with Broadway. Add a
+    `Phantom.Tools.Runtime.BroadwayBuffer` to your supervision tree for the throughput,
+    failures and times of the last 10 minutes.
 - New: the earlier runtime tools read more. `runtime_ports` lists the sockets of Erlang's
   `socket` backend, and measures bytes per second with `window_ms`. `runtime_processes`
   takes `live_view`, ranks by `total_heap_size` and shows labels. `runtime_supervisors`
