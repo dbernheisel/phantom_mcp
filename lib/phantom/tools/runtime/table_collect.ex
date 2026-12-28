@@ -19,10 +19,8 @@ defmodule Phantom.Tools.Runtime.TableCollect do
     tables
     |> Enum.map(&{&1, dets_row(&1, mnesia)})
     |> list(opts, notes, fn table ->
-      case :dets.info(table) do
-        :undefined -> :gone
-        info -> %{type: info[:type], size: info[:size], file_size: info[:file_size]}
-      end
+      with info when is_list(info) <- dets_info(table),
+           do: %{type: info[:type], size: info[:size], file_size: info[:file_size]}
     end)
   end
 
@@ -35,16 +33,7 @@ defmodule Phantom.Tools.Runtime.TableCollect do
 
         tables
         |> Enum.flat_map(&mnesia_table/1)
-        |> list(opts, notes, fn table ->
-          case {:mnesia.table_info(table, :size), :mnesia.table_info(table, :memory)} do
-            {size, memory} when is_integer(size) and is_integer(memory) ->
-              storage = :mnesia.table_info(table, :storage_type)
-              %{size: size, memory: bytes(memory, storage)}
-
-            _undefined ->
-              %{error: "not loaded yet"}
-          end
-        end)
+        |> list(opts, notes, &mnesia_figures(&1, :mnesia.table_info(&1, :storage_type)))
 
       {:error, why} ->
         %{rows: [], total: 0, notes: [why]}
@@ -95,6 +84,35 @@ defmodule Phantom.Tools.Runtime.TableCollect do
       {:error, "Mnesia isn't running on #{node()}. It's never started from here."}
   end
 
+  # It writes what it still has to before it answers, which can fail.
+  defp dets_info(table) do
+    case :dets.info(table) do
+      :undefined -> :gone
+      {:error, {:file_error, _file, why}} -> %{error: "file error: #{:file.format_error(why)}"}
+      {:error, _why} -> %{error: "file error"}
+      info -> info
+    end
+  end
+
+  # Not from Mnesia, which says that a table whose file fails has no objects.
+  defp mnesia_figures(table, :disc_only_copies) do
+    case dets_info(table) do
+      :gone -> %{error: "not loaded yet"}
+      %{error: _why} = unread -> unread
+      info -> %{size: info[:size], memory: info[:file_size]}
+    end
+  end
+
+  defp mnesia_figures(table, storage) do
+    case {:mnesia.table_info(table, :size), :mnesia.table_info(table, :memory)} do
+      {size, memory} when is_integer(size) and is_integer(memory) ->
+        %{size: size, memory: bytes(memory, storage)}
+
+      _undefined ->
+        %{error: "not loaded yet"}
+    end
+  end
+
   # From Mnesia's own tables, so a table that's stuck has them too.
   defp mnesia_table(table) do
     for {table, storage} <- storage_of(table) do
@@ -132,7 +150,6 @@ defmodule Phantom.Tools.Runtime.TableCollect do
   defp bytes(words, storage) when storage in [:ram_copies, :disc_copies],
     do: words * :erlang.system_info(:wordsize)
 
-  defp bytes(bytes, :disc_only_copies), do: bytes
   # What a library's own backend counts in, only it knows.
   defp bytes(_unknown, _storage), do: nil
 

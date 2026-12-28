@@ -63,6 +63,18 @@ defmodule Phantom.Tools.RuntimeTablesTest do
     for key <- 1..50, do: :ok = call(vm, :mnesia, :dirty_write, [{name, key, @secret}])
   end
 
+  # Its process can then write no more, as on a full disk. Only it may close its file.
+  defp break_file(vm, name) do
+    close = """
+    server = :dets.info(name, :owner)
+    :sys.replace_state(server, fn head -> with :ok <- :file.close(elem(head, 4)), do: head end)
+    :ok
+    """
+
+    {:ok, _binding} = call(vm, Code, :eval_string, [close, [name: name]])
+    :ok = call(vm, :mnesia, :dirty_write, [{name, :unwritten, @secret}])
+  end
+
   defp tables_on(vm, kind, args \\ %{}, opts \\ []) do
     {:ok, result} = call(vm, Runtime, :ets, [Map.put(args, "kind", kind), opts])
     result
@@ -216,6 +228,25 @@ defmodule Phantom.Tools.RuntimeTablesTest do
                memory: nil,
                error: @timed_out
              } = List.last(rows)
+    end
+
+    test "gives a table whose file fails an error row, on DETS too, and keeps the others",
+         %{tmp_dir: tmp_dir} do
+      vm = start_vm(tmp_dir)
+      start_mnesia(vm)
+      create_table(vm, :broken, :disc_only_copies)
+      create_table(vm, :fine, :disc_only_copies)
+      break_file(vm, :broken)
+
+      for {kind, bytes} <- [{"dets", :file_size}, {"mnesia", :memory}, {"dets", :file_size}] do
+        assert %{errors: [], rows: rows} = result = tables_on(vm, kind)
+        assert %{size: 50, error: nil} = Enum.find(rows, &(&1.name == ":fine"))
+        assert %{^bytes => nil, name: ":broken", size: nil} = broken = List.last(rows)
+        assert "file error" <> _ = broken.error
+        refute inspect(result, limit: :infinity) =~ tmp_dir
+      end
+
+      assert List.last(tables_on(vm, "mnesia").rows).error == "file error: invalid argument"
     end
 
     test "says that Mnesia isn't running, and doesn't start it", %{tmp_dir: tmp_dir} do

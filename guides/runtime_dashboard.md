@@ -594,8 +594,8 @@ A Mnesia table is kept in memory, in memory and on disk, or on disk only. For on
 only, the page shows the size of its file. Mnesia keeps its tables in ETS and DETS, so
 they're listed there too, marked **Mnesia table**.
 
-A table that doesn't answer within half a second, a tenth of the runtime's `:timeout`, has
-an error in its row. Where Mnesia isn't in the release or doesn't run, the page says so,
+A table that doesn't answer within half a second, a tenth of the runtime's `:timeout`, or
+whose file fails, has an error in its row. Where Mnesia isn't in the release or doesn't run, the page says so,
 and never starts it.
 
 ## One ETS table

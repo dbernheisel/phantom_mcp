@@ -373,8 +373,8 @@ defmodule Phantom.Tools.Runtime do
   code, `"order_by"` can also be `"name"` or `"node"`. Where Mnesia doesn't run, a note
   says so. It's never started.
 
-  Each DETS and Mnesia table has a tenth of `:timeout` to answer. One that doesn't
-  has a row with the reason in `error`. `"window_ms"` measures ETS tables only.
+  Each DETS and Mnesia table has a tenth of `:timeout` to answer. One that doesn't,
+  or whose file fails, has a row with the reason in `error`. `"window_ms"` measures ETS tables only.
   """
   def ets(args \\ %{}, opts \\ []) do
     kind = args["kind"] || "ets"
