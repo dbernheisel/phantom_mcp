@@ -115,8 +115,9 @@
   CPU, memory and swap are usually the host's. See the
   [Runtime Tools](guides/runtime_tools.md) guide.
 - New: `runtime_metrics`, a runtime tool that summarizes the metrics your
-  application defines with `Telemetry.Metrics`, by their tags, over a short
-  window. Name them in the `:metrics` option, such as
+  application defines with `Telemetry.Metrics`, by their tags, over the last 10
+  minutes. It reads them from `Phantom.Tools.Runtime.MetricsBuffer`, which you
+  add to your supervision tree. Name them in the `:metrics` option, such as
   `metrics: MyAppWeb.Telemetry`, and optionally LiveDashboard's
   `:metrics_history` callback for earlier measurements. Tags reach the model as
   they are. See the [Runtime Tools](guides/runtime_tools.md) guide.

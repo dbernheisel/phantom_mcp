@@ -1,12 +1,11 @@
 defmodule Phantom.Tools.Runtime.TelemetryWindow do
   @moduledoc false
 
-  # Holds the `:telemetry` handlers for as long as `runtime_telemetry` or
-  # `runtime_metrics` listens. Its registered name, one for each of them, makes
-  # that one at a time per node. It's linked to the collector and traps exits,
-  # so it detaches the handlers however the collector ends. If it's killed
-  # itself, its table goes with it, and each handler detaches itself on the next
-  # event that gives it a sample.
+  # Holds the `:telemetry` handlers for as long as `runtime_telemetry` listens.
+  # Its registered name makes it one at a time per node. It's linked to the
+  # collector and traps exits, so it detaches the handlers however the collector
+  # ends. If it's killed itself, its table goes with it, and each handler
+  # detaches itself on the next event that gives it a sample.
   #
   # stateDiagram-v2
   #   [*] --> Listening: init attaches the handlers
@@ -34,10 +33,10 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
 
   Takes `{event, sampler}` pairs. Returns the samples in the order they came,
   and after how many milliseconds it was full, or nil. Returns `:busy` when a
-  window named `name` is already listening on this node.
+  window is already listening on this node.
   """
-  def listen(samplers, window_ms, max_events, name \\ __MODULE__) do
-    case start_link(samplers, max_events, name) do
+  def listen(samplers, window_ms, max_events) do
+    case start_link(samplers, max_events) do
       {:ok, window} ->
         started = System.monotonic_time(:millisecond)
         full? = wait(window, window_ms)
@@ -50,8 +49,8 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
   end
 
   @doc "Starts listening, linked to the caller, which gets `{pid, :full}` at `max_events`."
-  def start_link(samplers, max_events, name \\ __MODULE__),
-    do: GenServer.start_link(__MODULE__, {samplers, max_events, name, self()}, name: name)
+  def start_link(samplers, max_events),
+    do: GenServer.start_link(__MODULE__, {samplers, max_events, self()}, name: __MODULE__)
 
   defp wait(window, window_ms) do
     receive do
@@ -69,7 +68,7 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
   end
 
   @impl GenServer
-  def init({samplers, max_events, name, collector}) do
+  def init({samplers, max_events, collector}) do
     Process.flag(:trap_exit, true)
     ref = make_ref()
 
@@ -84,7 +83,7 @@ defmodule Phantom.Tools.Runtime.TelemetryWindow do
     # A handler for each event, so that an event copies only its own sampler.
     ids =
       for {event, sampler} <- samplers do
-        id = {name, {ref, event}}
+        id = {__MODULE__, {ref, event}}
         config = Map.merge(config, %{id: id, sampler: sampler})
         :ok = :telemetry.attach(id, event, &__MODULE__.handle_event/4, config)
         id

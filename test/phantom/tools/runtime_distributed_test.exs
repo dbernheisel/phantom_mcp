@@ -220,33 +220,21 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
   end
 
   test "runtime_metrics asks each named node for its metrics and history" do
-    event = [:runtime_metrics_test, :node]
-
-    Task.start_link(fn ->
-      await_handler(String.to_atom(@node1), event)
-
-      :erpc.call(String.to_atom(@node1), :telemetry, :execute, [
-        event,
-        %{count: 1},
-        %{from: "node1"}
-      ])
-    end)
-
-    assert %{structuredContent: %{rows: rows, errors: []}} =
+    assert %{structuredContent: %{rows: rows, errors: [], notes: notes}} =
              Router
              |> build_session()
-             |> call_tool(:runtime_metrics, %{nodes: [@node1, @node2], window_ms: 1_000},
-               timeout: 10_000
-             )
+             |> call_tool(:runtime_metrics, %{nodes: [@node1, @node2]}, timeout: 10_000)
 
-    assert [%{node: @node1, tags: %{"from" => "node1"}, count: 1}] =
-             Enum.filter(rows, &(&1.source == "window"))
+    assert [
+             %{node: @node1, label: @node1, source: "history"},
+             %{node: @node2, label: @node2, source: "history"}
+           ] = Enum.sort_by(rows, & &1.node)
 
-    assert [%{node: @node1, label: @node1}, %{node: @node2, label: @node2}] =
-             rows |> Enum.filter(&(&1.source == "history")) |> Enum.sort_by(& &1.node)
+    for node <- [@node1, @node2],
+        do: assert(Enum.any?(notes, &(&1 =~ "MetricsBuffer runs on #{node}")))
   end
 
-  test "runtime_metrics reads each node's own MetricsBuffer, and listens without one",
+  test "runtime_metrics reads each node's own MetricsBuffer, and names the nodes without one",
        %{test: buffer} do
     node1 = String.to_atom(@node1)
     opts = [name: buffer, metrics: Test.Metrics]
@@ -256,13 +244,13 @@ defmodule Phantom.Tools.RuntimeDistributedTest do
     :ok = :erpc.call(node1, :telemetry, :execute, event)
 
     assert {:ok, %{rows: [row], errors: [], notes: [note]}} =
-             Runtime.metrics(%{"nodes" => [@node1, @node2], "window_ms" => 1},
+             Runtime.metrics(%{"nodes" => [@node1, @node2]},
                metrics: Test.Metrics,
                metrics_buffer: buffer
              )
 
     assert %{node: @node1, source: "buffer", tags: %{"from" => "node1"}, count: 1} = row
-    assert note =~ "No events to measure on #{@node2} for"
+    assert note =~ "No #{inspect(buffer)} runs on #{@node2}"
   end
 
   defp await_handler(node, event) do

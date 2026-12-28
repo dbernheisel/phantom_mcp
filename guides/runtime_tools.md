@@ -516,9 +516,8 @@ mount_runtime_tools only: [
 > token in it sends that to the model and whoever reads its output. Check your
 > metrics' `:tags` before you mount the tool.
 
-To have the last 10 minutes at once, add a
-`Phantom.Tools.Runtime.MetricsBuffer` with the same metrics to your
-application's supervision tree:
+It reads the last 10 minutes from a `Phantom.Tools.Runtime.MetricsBuffer`. Add
+one with the same metrics to your application's supervision tree:
 
 ```elixir
 children = [
@@ -528,18 +527,14 @@ children = [
 ```
 
 Its rows have `source` `buffer`, and the time of their first event in
-`first_at`. `window_ms` does nothing then. Each node reads its own buffer, and
-one without a buffer listens. So does a node whose buffer keeps other metrics
-than the tool's, since their tags may be ones you left out for the model: a note
-says so. The buffer keeps the list from when it started, so restart it after you
-change your metrics, also when your code reloads. If you gave the buffer a
-`:name`, pass it as `:metrics_buffer`.
+`first_at`. Each node reads its own buffer. A node without one has no figures,
+and nor does one whose buffer keeps other metrics than the tool's, since their
+tags may be ones you left out for the model: a note says which it is. The buffer
+keeps the list from when it started, so restart it after you change your
+metrics, also when your code reloads. If you gave the buffer a `:name`, pass it
+as `:metrics_buffer`.
 When a metric has more combinations of tags than the buffer's `:max_tag_sets`,
 a note counts the events left out.
-
-Without a buffer, it listens for `window_ms`, ten seconds by default or
-`:max_window_ms` when that's shorter, and always detaches its handlers, at the
-latest when the window ends, also when the call fails or is cancelled.
 
 Each row is one metric with one set of `tags`, its `type`, its `unit` and its
 `count`, and by type:
@@ -549,33 +544,24 @@ Each row is one metric with one set of `tags`, its `type`, its `unit` and its
 - `last_value`: the `last` one.
 - `summary` and `distribution`: `min`, `avg`, `p50`, `p95` and `max`.
 
-These cover the window or the buffer's 10 minutes, not the time since the
-application started. Each metric's busiest tags come first, then each one's
-second busiest, so a metric with many tags doesn't crowd out the others. `name`
-reads only metrics whose name contains it.
-
-A note names the metrics that had no events in the window. Metrics that your
-application measures periodically need a window as long as their period: in a
-new Phoenix application, `telemetry_poller` measures the VM every 5 seconds, so
-a call sees about two measurements. For more, add the buffer, raise
-`:max_window_ms`, or configure `:metrics_history`.
+These cover the last 10 minutes, not the time since the application started.
+Each metric's busiest tags come first, then each one's second busiest, so a
+metric with many tags doesn't crowd out the others. `name` reads only metrics
+whose name contains it. A note names the metrics that had no events.
 
 With `:metrics_history`, the callback is called once for each metric, and what
 it returns comes as rows with `source` `history`, summarized in the same way by
 `label`, with the time of the first and last measurement in `first_at` and
-`last_at`. Rows measured during the call have `source` `window`. The history is
-read before the window starts. It and your metrics function share half of
-`:timeout`, and a metric whose history fails or doesn't arrive in time is named
-in a note.
+`last_at`. It reads the latest `:max_events` measurements of each metric (10,000
+by default), also on a node without a buffer. It and your metrics function share
+half of `:timeout`, and a metric whose history fails or doesn't arrive in time is
+named in a note.
 
 A tag value that's text over 255 bytes shows as `*`, and so does a list, map,
 tuple, pid, or a struct that can't be turned into text. A metric's own `:keep`,
 `:measurement`, `:tags` and `:tag_values` functions run in the process that emitted the
 event, as they do for any reporter. When one of them raises, or a measurement
-isn't a number, a note counts those events, and the other metrics go on. After
-`:max_events` measurements (10,000 by default) it stops early and says how far
-it got. Only one call at a time listens on a node, apart from
-`runtime_telemetry`'s.
+isn't a number, a note counts those events, and the other metrics go on.
 
 `runtime_oban` shows one view of an Oban instance at a time, and changes
 nothing: it can't retry, cancel or pause. Name the instance when it isn't the

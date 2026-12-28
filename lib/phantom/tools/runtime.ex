@@ -52,8 +52,8 @@ defmodule Phantom.Tools.Runtime do
   - `:max_events` - trace events collected at most by `runtime_trace` and
     `runtime_call_latency`, errors kept at most by `runtime_errors` while it
     listens, telemetry events timed at most by `runtime_telemetry`, and
-    measurements taken at most by `runtime_metrics`, and read from
-    `:metrics_history` for each metric. Default `10_000`.
+    measurements read at most by `runtime_metrics` from `:metrics_history` for
+    each metric. Default `10_000`.
   - `:max_names` - routes, callbacks, tables, workers and hosts that
     `runtime_telemetry` tells apart at most per node. Default `1_000`.
   - `:endpoint` - for `runtime_eval`, the Phoenix endpoint whose code
@@ -82,9 +82,9 @@ defmodule Phantom.Tools.Runtime do
     `{module, function, args}` that returns a metric's past measurements, the
     same as LiveDashboard's `:metrics_history`. Default: none.
   - `:metrics_buffer` - for `runtime_metrics`, the name of the
-    `Phantom.Tools.Runtime.MetricsBuffer`. It's read only when it keeps the
-    same metrics as the ones here. Default
-    `Phantom.Tools.Runtime.MetricsBuffer`.
+    `Phantom.Tools.Runtime.MetricsBuffer`, which has to run on each node for its
+    metrics to be read. It's read only when it keeps the same metrics as the
+    ones here. Default `Phantom.Tools.Runtime.MetricsBuffer`.
   - `:repo` - for `runtime_db_stats`, the Ecto repo to ask, or a list of them.
     A call can name one of the list, and gets the first that runs if it names
     none. Default: any running repo.
@@ -164,10 +164,6 @@ defmodule Phantom.Tools.Runtime do
 
   # How long runtime_telemetry listens when the call doesn't say.
   @telemetry_ms 5_000
-
-  # How long runtime_metrics listens when the call doesn't say: two periods of
-  # telemetry_poller's default poller, which measures the VM every 5 seconds.
-  @metrics_ms 10_000
 
   # How long runtime_os measures CPU use when the call doesn't say.
   @cpu_ms 1_000
@@ -757,40 +753,38 @@ defmodule Phantom.Tools.Runtime do
     |> result(opts, notes)
   end
 
-  @doc "The application's own `Telemetry.Metrics`, summarized over a window, with their history."
+  @doc "The application's own `Telemetry.Metrics`, over the last 10 minutes, with their history."
   def runtime_metrics(args, session, opts \\ []), do: args |> metrics(opts) |> reply(session)
 
   @doc group: "Reading from code"
   @doc """
-  Reads what `runtime_metrics` returns: your `Telemetry.Metrics` over a window.
+  Reads what `runtime_metrics` returns: your `Telemetry.Metrics` over the last
+  10 minutes.
 
-  Arguments: `"name"`, `"window_ms"`, `"limit"` and `"nodes"`. Name your
-  metrics in the `:metrics` option.
+  Arguments: `"name"`, `"limit"` and `"nodes"`. Name your metrics in the
+  `:metrics` option.
 
-  On a node with a `Phantom.Tools.Runtime.MetricsBuffer` for the same metrics,
-  it reads the last 10 minutes at once, as rows with `source` `"buffer"`.
-  Without one, it listens for `"window_ms"`, 10,000 by default.
+  It reads each node's `Phantom.Tools.Runtime.MetricsBuffer`, when that keeps the
+  same metrics. A node without one has only the rows of `:metrics_history`, and a
+  note says so.
   """
   def metrics(args \\ %{}, opts \\ []) do
     opts = merge(opts, args)
-    default_window = min(@metrics_ms, opts[:max_window_ms])
-    {window, notes} = window(Map.put_new(args, "window_ms", default_window), opts)
 
     collect_opts = %{
       metrics: metrics_function(opts[:metrics]),
       metrics_history: opts[:metrics_history],
       metrics_buffer: Keyword.get(opts, :metrics_buffer, MetricsBuffer),
       name: args["name"],
-      window_ms: window,
       max_events: opts[:max_events],
       limit: limit(args, opts),
       timeout: opts[:timeout]
     }
 
     args
-    |> on_nodes(opts, {MetricsCollect, :metrics}, [collect_opts], window)
+    |> on_nodes(opts, {MetricsCollect, :metrics}, [collect_opts], 0)
     |> by_rank()
-    |> result(opts, notes)
+    |> result(opts, [])
   end
 
   @doc "Oban's queues with their backlog and producers, or its stuck, retrying, discarded, scheduled or unique jobs."
@@ -1314,24 +1308,15 @@ defmodule Phantom.Tools.Runtime do
             the ones LiveDashboard charts, summarized by their tags: a counter's \
             count, a sum, a last value, or a summary's or distribution's min, avg, \
             p50, p95 and max, in the metric's unit. Reads the last 10 minutes from \
-            Phantom.Tools.Runtime.MetricsBuffer, as rows with source buffer, or \
-            without one, listens for window_ms, as rows with source window. When \
-            the application keeps a history, also rows with source history, by \
-            label, with first_at and last_at. A note names the metrics without \
-            events in the window: those measured periodically, such as the VM's \
-            memory, need one as long as their period. One at a time per node.\
+            each node's Phantom.Tools.Runtime.MetricsBuffer, as rows with source \
+            buffer. A note names a node without one. When the application keeps a \
+            history, also rows with source history, by label, with first_at and \
+            last_at. A note names the metrics without events.\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
             field :name, :string,
               description: "Only metrics whose name contains this, such as repo.query."
-
-            field :window_ms, :integer,
-              minimum: 1,
-              description: """
-              How long to listen, in milliseconds, without a MetricsBuffer. \
-              Default 10000.\
-              """
 
             unquote(limit)
             unquote(nodes)

@@ -100,7 +100,7 @@ shows.
 | Ports | Ports and sockets, with their addresses and how many bytes wait to be sent, and any one in detail. See [One port](#one-port) |
 | Errors | The errors logged, grouped by who failed, where and why |
 | Call latency | How long one GenServer's messages wait and take to handle, how busy it is, and who's blocked on it, when you ask |
-| Metrics | Your application's own `Telemetry.Metrics`, measured for 10 seconds |
+| Metrics | Your application's own `Telemetry.Metrics`, over the last 10 minutes |
 | Trace | The calls to a module's functions, who sends messages to a process, or what a process starts, links to and how it exits, when you ask |
 | Phoenix | Channels and LiveViews with how many processes run each, and the endpoints. A LiveView links to its processes |
 | DB pool | Each database connection pool as a box, with its connections checked out, idle or not connected, and the callers that wait for one outside it |
@@ -123,7 +123,8 @@ add when picked:
   end
   ```
 
-- **Metrics** needs the module that lists yours. See [Metrics](#metrics).
+- **Metrics** needs the module that lists yours, and a buffer that keeps them. See
+  [Metrics](#metrics).
 - **DB pool** needs `DBConnection`, which `ecto_sql` brings.
 - **DB stats** needs `ecto_psql_extras`, `ecto_mysql_extras` or
   `ecto_sqlite3_extras`, whichever is for your database.
@@ -594,12 +595,24 @@ path with `:spawn_executable`.
 
 ## Metrics
 
-Metrics listens while it loads, so it takes as long as it listens for: 10
-seconds, or less with `:max_window_ms` in `:runtime_opts`. A node listens for
-one reader at a time, and tells a second one so.
+Metrics shows the last 10 minutes, from a `Phantom.Tools.Runtime.MetricsBuffer` in
+your supervision tree:
 
-Metrics takes the list that you give LiveDashboard or a reporter. Name its
-module, whose `metrics/0` it calls, or `{module, function}`:
+```elixir
+children = [
+  # ...
+  {Phantom.Tools.Runtime.MetricsBuffer, metrics: MyAppWeb.Telemetry}
+]
+```
+
+Without one, the page is dimmed. When only another node has none, the page says so
+when you pick that node.
+
+If you gave the buffer a `:name`, pass it as `:metrics_buffer` in `:runtime_opts`. A
+buffer that keeps other metrics than the page's isn't read, and the page says so.
+
+Metrics takes the list that you give LiveDashboard or a reporter. Name the same
+module as the buffer's, whose `metrics/0` it calls, or `{module, function}`:
 
 ```elixir
 runtime_dashboard "/runtime",

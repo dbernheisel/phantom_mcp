@@ -192,20 +192,13 @@ defmodule Smoke.AsDependencyTest do
   test "runtime_metrics reads metrics without Phoenix or LiveDashboard" do
     Phantom.Test.start(router: Smoke.Router)
     session = Phantom.Test.build_session(Smoke.Router)
-    emitter = spawn_link(&emit/0)
+    start_supervised!({Phantom.Tools.Runtime.MetricsBuffer, metrics: Smoke.Telemetry})
+    :telemetry.execute([:smoke, :stop], %{}, %{route: "/a"})
 
     assert %{structuredContent: %{rows: [row], errors: [], notes: []}} =
-             Phantom.Test.call_tool(session, :runtime_metrics, %{window_ms: 200})
+             Phantom.Test.call_tool(session, :runtime_metrics, %{})
 
-    Process.unlink(emitter)
-    Process.exit(emitter, :kill)
     assert %{name: "smoke.stop.count", type: "counter", tags: %{"route" => "/a"}} = row
-  end
-
-  defp emit do
-    :telemetry.execute([:smoke, :stop], %{}, %{route: "/a"})
-    Process.sleep(10)
-    emit()
   end
 
   test "tools whose dependencies are missing aren't mounted, even when named" do

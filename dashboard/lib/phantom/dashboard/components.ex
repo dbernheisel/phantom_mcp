@@ -130,7 +130,6 @@ defmodule Phantom.Dashboard.Components do
   attr :result, Phoenix.LiveView.AsyncResult, required: true, doc: "as `Page.read/5` assigns it"
   attr :picker, :boolean, default: true, doc: "whether it has a node picker"
   attr :verb, :string, default: "read", doc: "what Refresh did, with when"
-  attr :loading, :string, default: nil, doc: "what the first read does, when it takes long"
 
   slot :meta, doc: "what was read, in a few words"
   slot :controls
@@ -163,9 +162,8 @@ defmodule Phantom.Dashboard.Components do
       <p :if={@result.failed} role="alert">
         Couldn't read the runtime. {if @result.ok?, do: "This is what was read before."}
       </p>
-      <div :if={!@result.ok? && @result.loading} role="status">
-        <p :if={@loading} class="doing">{@loading}</p>
-        <div class="loading"><span>Loading…</span></div>
+      <div :if={!@result.ok? && @result.loading} role="status" class="loading">
+        <span>Loading…</span>
       </div>
       <%= if @result.ok? do %>
         <.missing_nodes result={@result.result} asked={asked(@result.result, @nodes, @selected)} />
