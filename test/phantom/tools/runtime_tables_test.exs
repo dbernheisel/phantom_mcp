@@ -82,6 +82,22 @@ defmodule Phantom.Tools.RuntimeTablesTest do
     :ok = call(vm, :mnesia, :dirty_write, [{name, :unwritten, @secret}])
   end
 
+  # In a process of its own, as a table closes with the one that opened it.
+  defp open_dets_on(vm, name, tmp_dir) do
+    file = tmp_dir |> Path.join("#{name}.dets") |> String.to_charlist()
+
+    keeper = """
+    Agent.start(fn ->
+      {:ok, name} = :dets.open_file(name, file: file)
+      :ok = :dets.insert(name, {:key, secret})
+    end)
+    """
+
+    binding = [name: name, file: file, secret: @secret]
+    {{:ok, _keeper}, _binding} = call(vm, Code, :eval_string, [keeper, binding])
+    name
+  end
+
   defp tables_on(vm, kind, args \\ %{}, opts \\ []) do
     {:ok, result} = call(vm, Runtime, :ets, [Map.put(args, "kind", kind), opts])
     result
@@ -147,7 +163,7 @@ defmodule Phantom.Tools.RuntimeTablesTest do
         tables("dets", %{"name" => to_string(test)}, timeout: to_timeout(second: 2))
 
       assert %{errors: [], total: 15} = result
-      {answered, failed} = Enum.split(result.rows, 3)
+      {failed, answered} = Enum.split(result.rows, 12)
       assert Enum.sort(for(row <- answered, do: row.name)) == Enum.map(fine, &inspect/1)
       assert Enum.all?(answered, &(&1.size == 0 and &1.error == nil))
 
@@ -184,6 +200,7 @@ defmodule Phantom.Tools.RuntimeTablesTest do
             node: "nonode@nohost",
             name: ":in_#{storage}",
             storage: to_string(storage),
+            type: "set",
             size: 50,
             memory: call(vm, :mnesia, :table_info, [:"in_#{storage}", :memory]) * unit,
             copies: ["nonode@nohost"],
@@ -234,7 +251,7 @@ defmodule Phantom.Tools.RuntimeTablesTest do
                size: nil,
                memory: nil,
                error: @timed_out
-             } = List.last(rows)
+             } = hd(rows)
     end
 
     test "gives a table whose file fails an error row, on DETS too, and keeps the others",
@@ -253,7 +270,7 @@ defmodule Phantom.Tools.RuntimeTablesTest do
         break_file(vm, broken, break)
 
         result = tables_on(vm, kind, %{"name" => "#{kind}_#{how}"})
-        assert %{errors: [], rows: [%{size: 50, error: nil} = answered, failed]} = result
+        assert %{errors: [], rows: [failed, %{size: 50, error: nil} = answered]} = result
         assert answered.name == inspect(fine)
         assert %{^bytes => nil, size: nil, error: ^error} = failed
         assert failed.name == inspect(broken)
@@ -288,6 +305,70 @@ defmodule Phantom.Tools.RuntimeTablesTest do
     end
   end
 
+  describe "every kind" do
+    test "lists each table once, with its kind and its bytes", %{tmp_dir: tmp_dir} do
+      vm = start_vm(tmp_dir)
+      start_mnesia(vm)
+      for storage <- [:ram_copies, :disc_only_copies], do: create_table(vm, storage, storage)
+      ours = open_dets_on(vm, :of_ours, tmp_dir)
+
+      assert %{rows: rows, total: total, errors: []} = tables_on(vm, "all")
+      assert total == length(rows)
+      by_name = Enum.group_by(rows, & &1.name)
+
+      assert [%{kind: "mnesia", storage: "ram_copies", bytes: bytes, memory: bytes}] =
+               by_name[":ram_copies"]
+
+      assert [%{kind: "mnesia", storage: "disc_only_copies", bytes: bytes, memory: bytes}] =
+               by_name[":disc_only_copies"]
+
+      assert [%{kind: "dets", bytes: bytes, file_size: bytes}] = by_name[inspect(ours)]
+      assert [%{kind: "ets", bytes: bytes, memory: bytes}] = by_name[":ac_tab"]
+      assert rows == Enum.sort_by(rows, & &1.bytes, :desc)
+      refute inspect(rows, limit: :infinity) =~ @secret
+    end
+
+    test "sorts by kind, the largest of each first, and by owner", %{tmp_dir: tmp_dir} do
+      vm = start_vm(tmp_dir)
+      start_mnesia(vm)
+      create_table(vm, :kept, :ram_copies)
+      open_dets_on(vm, :of_ours, tmp_dir)
+
+      %{rows: rows} = tables_on(vm, "all", %{"order_by" => "kind", "direction" => "desc"})
+      assert rows |> Enum.map(& &1.kind) |> Enum.dedup() == ~w[mnesia ets dets]
+      assert rows == Enum.sort_by(rows, &{&1.kind, &1.bytes}, :desc)
+
+      %{rows: rows} = tables_on(vm, "all", %{"order_by" => "owner", "direction" => "asc"})
+      {owned, others} = Enum.split_while(rows, &(&1.kind == "ets"))
+      assert owned == Enum.sort_by(owned, & &1.owner_name)
+      assert others |> Enum.map(& &1.kind) |> Enum.uniq() |> Enum.sort() == ~w[dets mnesia]
+    end
+
+    test "starts with the tables that can't be read, so that a limit keeps them",
+         %{tmp_dir: tmp_dir} do
+      vm = start_vm(tmp_dir)
+      start_mnesia(vm)
+      create_table(vm, :stuck, :disc_only_copies)
+      ours = open_dets_on(vm, :of_ours, tmp_dir)
+
+      for table <- [:stuck, ours],
+          do: :ok = call(vm, :sys, :suspend, [call(vm, :dets, :info, [table, :owner])])
+
+      result = tables_on(vm, "all", %{"limit" => 3}, timeout: to_timeout(second: 1))
+      assert %{errors: [], rows: [first, second, %{kind: "ets"}]} = result
+      assert Enum.sort([first.name, second.name]) == [":of_ours", ":stuck"]
+      assert %{error: @timed_out, bytes: nil} = first
+      assert %{error: @timed_out, bytes: nil} = second
+    end
+
+    test "still lists the others where Mnesia isn't running", %{tmp_dir: tmp_dir} do
+      vm = start_vm(tmp_dir)
+      assert %{rows: rows, errors: [], notes: [note]} = tables_on(vm, "all")
+      assert note =~ "Mnesia isn't running on nonode@nohost."
+      assert rows |> Enum.map(& &1.kind) |> Enum.uniq() == ["ets"]
+    end
+  end
+
   describe "runtime_ets" do
     test "takes the kind of table, ETS unless it's told", %{test: test, tmp_dir: tmp_dir} do
       name = open_dets(test, tmp_dir)
@@ -318,7 +399,7 @@ defmodule Phantom.Tools.RuntimeTablesTest do
 
     test "doesn't read a kind that it doesn't know" do
       assert Runtime.ets(%{"kind" => "redis"}) ==
-               {:error, ~s(There's no kind of table "redis", only ets, dets, mnesia.)}
+               {:error, ~s(There's no kind of table "redis", only ets, dets, mnesia, all.)}
     end
   end
 end

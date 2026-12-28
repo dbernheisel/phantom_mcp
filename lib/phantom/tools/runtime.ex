@@ -179,7 +179,8 @@ defmodule Phantom.Tools.Runtime do
   @table_columns %{
     "ets" => ~w[name node owner type size memory],
     "dets" => ~w[name node type size file_size],
-    "mnesia" => ~w[name node size memory]
+    "mnesia" => ~w[name node type size memory],
+    "all" => ~w[name kind node owner type size bytes]
   }
   @port_columns ~w[name node type state local_address peer_address queue_size input output]
   @error_columns ~w[why where node count last_at]
@@ -354,7 +355,7 @@ defmodule Phantom.Tools.Runtime do
   Reads what `runtime_ets` returns: ETS tables with their size and memory, or the
   DETS or Mnesia tables.
 
-  Arguments: `"kind"` (`"ets"`, the default, `"dets"` or `"mnesia"`), `"order_by"`
+  Arguments: `"kind"` (`"ets"`, the default, `"dets"`, `"mnesia"` or `"all"`), `"order_by"`
   (`"memory"` or `"size"`), `"name"`, `"limit"`, `"window_ms"` and `"nodes"`. From
   code only, `"order_by"` can also be `"name"`, `"node"`, `"owner"` or `"type"`, and
   `"direction"` `"desc"`, the default, or `"asc"`. By `"owner"`, each row has the
@@ -367,15 +368,19 @@ defmodule Phantom.Tools.Runtime do
   `"memory"` ranks by. From code, `"order_by"` can also be `"name"`, `"node"`,
   `"type"` or `"file_size"`.
 
-  A Mnesia table is listed on each node that has a copy of it, with its `storage`
-  there, `size` in objects, `memory` in bytes, and the nodes in `copies`. The
+  A Mnesia table is listed on each node that has a copy of it, with its `type`, its
+  `storage` there, `size` in objects, `memory` in bytes, and the nodes in `copies`. The
   `memory` of one with the storage `disc_only_copies` is the size of its file. From
-  code, `"order_by"` can also be `"name"` or `"node"`. Where Mnesia doesn't run, a note
+  code, `"order_by"` can also be `"name"`, `"node"` or `"type"`. Where Mnesia doesn't run, a note
   says so. It's never started.
 
   Each DETS and Mnesia table has a tenth of `:timeout` to answer. One that doesn't
   has a row with the reason in `error`, as does one whose file fails during this read, but
-  not in later reads. `"window_ms"` measures ETS tables only.
+  not in later reads. Those come first, whatever the order. `"window_ms"` measures ETS tables only.
+
+  With `"all"`, each row has its `kind` and its `bytes`: its memory, or the size of its
+  file, which `"memory"` ranks by. A table that Mnesia keeps is listed once, as Mnesia's.
+  From code, `"order_by"` can also be what it can for ETS, or `"kind"`.
   """
   def ets(args \\ %{}, opts \\ []) do
     kind = args["kind"] || "ets"
@@ -399,14 +404,14 @@ defmodule Phantom.Tools.Runtime do
 
       args
       |> on_nodes(opts, table_collector(kind), [collect_opts], window)
-      |> sort(order_by, direction)
+      |> sort_tables(order_by, direction)
       |> result(opts, notes)
     end
   end
 
   defp table_columns(kind) do
     with :error <- Map.fetch(@table_columns, kind),
-         do: {:error, "There's no kind of table #{inspect(kind)}, only ets, dets, mnesia."}
+         do: {:error, "There's no kind of table #{inspect(kind)}, only ets, dets, mnesia, all."}
   end
 
   defp table_window("ets", args, opts), do: window(args, opts)
@@ -419,11 +424,16 @@ defmodule Phantom.Tools.Runtime do
   end
 
   defp table_order("dets", "memory"), do: "file_size"
+  defp table_order("all", "memory"), do: "bytes"
   defp table_order(_kind, column), do: column
 
   defp table_collector("ets"), do: :ets
   defp table_collector("dets"), do: {TableCollect, :dets}
   defp table_collector("mnesia"), do: {TableCollect, :mnesia}
+  defp table_collector("all"), do: {TableCollect, :all}
+
+  defp sort_tables(result, field, direction),
+    do: %{result | rows: TableCollect.sort(result.rows, field, direction)}
 
   @doc group: "Reading from code"
   @doc """
@@ -1083,12 +1093,13 @@ defmodule Phantom.Tools.Runtime do
             size and memory changes over that window, which finds growing tables. \
             With kind dets, the open DETS tables with their type, size and file \
             size. With kind mnesia, the Mnesia tables with their storage, size, \
-            memory and the nodes that have a copy.\
+            memory and the nodes that have a copy. With kind all, all of them, each \
+            with its kind, and its bytes in memory or else on disk.\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
             field :kind, :string,
-              enum: ~w[ets dets mnesia],
+              enum: ~w[ets dets mnesia all],
               description: "Which tables to list. Default ets."
 
             field :order_by, :string,
@@ -1470,7 +1481,7 @@ defmodule Phantom.Tools.Runtime do
   @fields Map.new(
             ~w[memory total_heap_size reductions message_queue_len size queue_size input output
                initial_call registered_name application last_at count name node owner type
-               state local_address peer_address why where file_size]a,
+               state local_address peer_address why where file_size kind bytes]a,
             &{to_string(&1), &1}
           )
 

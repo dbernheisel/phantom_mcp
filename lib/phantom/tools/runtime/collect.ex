@@ -175,14 +175,22 @@ defmodule Phantom.Tools.Runtime.Collect do
 
   def ets(opts) do
     low_priority()
+    {rows, notes} = ets_rows(opts)
+    finish(rows, opts, notes)
+  end
+
+  @doc false
+  def ets_rows(opts) do
     {tables, notes} = cap(:ets.all(), opts.max_collect, "tables")
     mnesia = TableCollect.mnesia_storage(@in_ets)
-    rows = sample(tables, &table_row(&1, mnesia), opts.window_ms, ~w[size memory]a)
 
-    rows
-    |> Enum.filter(&contains?(&1.name, opts.name))
-    |> put_owner_names(opts.order_by)
-    |> finish(opts, notes)
+    rows =
+      tables
+      |> sample(&table_row(&1, mnesia), opts.window_ms, ~w[size memory]a)
+      |> Enum.filter(&contains?(&1.name, opts.name))
+      |> put_owner_names(opts.order_by)
+
+    {rows, notes}
   end
 
   # A named table is listed by its name, and another by its ID.

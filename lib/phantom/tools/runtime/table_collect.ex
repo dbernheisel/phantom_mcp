@@ -13,32 +13,77 @@ defmodule Phantom.Tools.Runtime.TableCollect do
 
   def dets(opts) do
     Collect.low_priority()
-    {tables, notes} = Collect.cap(open_dets(), opts.max_collect, "tables")
-    mnesia = mnesia_storage([:disc_only_copies])
-
-    tables
-    |> Enum.map(&{&1, dets_row(&1, mnesia)})
-    |> list(opts, notes, fn table ->
-      with info when is_list(info) <- dets_info(table),
-           do: %{type: info[:type], size: info[:size], file_size: info[:file_size]}
-    end)
+    {tables, notes} = dets_tables(opts)
+    tables |> read_each(opts.timeout) |> finish(opts, notes)
   end
 
   def mnesia(opts) do
     Collect.low_priority()
+    {tables, notes} = mnesia_tables(opts)
+    tables |> read_each(opts.timeout) |> finish(opts, notes)
+  end
 
+  # Every kind's, each table once: one that Mnesia keeps is not listed as ETS's or DETS's too.
+  # Those that can be stuck are read together, to share the rounds of `read_each/2`.
+  def all(opts) do
+    Collect.low_priority()
+    {ets, ets_notes} = Collect.ets_rows(opts)
+    {dets, dets_notes} = dets_tables(opts)
+    {mnesia, mnesia_notes} = mnesia_tables(opts)
+
+    dets = for {table, %{mnesia_storage: nil} = row, read} <- dets, do: {table, row, read}
+    read = read_each(of_kind(dets, :dets) ++ of_kind(mnesia, :mnesia), opts.timeout)
+    ets = for %{mnesia_storage: nil} = row <- ets, do: Map.put(row, :kind, :ets)
+
+    (ets ++ read)
+    |> Enum.map(&Map.put(&1, :bytes, &1[:file_size] || &1[:memory]))
+    |> finish(opts, ets_notes ++ dets_notes ++ mnesia_notes)
+  end
+
+  defp of_kind(tables, kind),
+    do: for({table, row, read} <- tables, do: {table, Map.put(row, :kind, kind), read})
+
+  @doc """
+  Sorts the rows of tables. Those that couldn't be read come first, for a limit to keep them,
+  and the largest first among the same.
+  """
+  def sort(rows, field, direction) do
+    {unread, read} =
+      rows
+      |> Collect.sort_rows(:bytes, :desc)
+      |> Collect.sort_rows(field, direction)
+      |> Enum.split_with(& &1[:error])
+
+    unread ++ read
+  end
+
+  defp finish(rows, opts, notes) do
+    sorted = sort(rows, opts.order_by, opts.direction)
+    %{rows: Enum.take(sorted, opts.limit), total: length(rows), notes: notes}
+  end
+
+  # Each table with what's known of it, and what reads the rest.
+  defp dets_tables(opts) do
+    {tables, notes} = Collect.cap(open_dets(), opts.max_collect, "tables")
+    mnesia = mnesia_storage([:disc_only_copies])
+
+    {for(table <- tables, do: {table, dets_row(table, mnesia), &dets_figures/1}) |> named(opts),
+     notes}
+  end
+
+  defp mnesia_tables(opts) do
     case local_tables() do
       {:ok, tables} ->
         {tables, notes} = Collect.cap(tables, opts.max_collect, "tables")
-
-        tables
-        |> Enum.flat_map(&mnesia_table/1)
-        |> list(opts, notes, &mnesia_figures(&1, :mnesia.table_info(&1, :storage_type)))
+        {tables |> Enum.flat_map(&mnesia_table/1) |> named(opts), notes}
 
       {:error, why} ->
-        %{rows: [], total: 0, notes: [why]}
+        {[], [why]}
     end
   end
+
+  defp named(tables, opts),
+    do: Enum.filter(tables, fn {_table, row, _read} -> Collect.contains?(row.name, opts.name) end)
 
   @doc "The tables that Mnesia keeps here in one of `storages`, by name, with which."
   def mnesia_storage(storages) do
@@ -84,6 +129,11 @@ defmodule Phantom.Tools.Runtime.TableCollect do
       {:error, "Mnesia isn't running on #{node()}. It's never started from here."}
   end
 
+  defp dets_figures(table) do
+    with info when is_list(info) <- dets_info(table),
+         do: %{type: info[:type], size: info[:size], file_size: info[:file_size]}
+  end
+
   # It writes what it still has to before it answers, which can fail.
   defp dets_info(table) do
     case :dets.info(table) do
@@ -100,6 +150,8 @@ defmodule Phantom.Tools.Runtime.TableCollect do
   defp file_error(_why), do: "file error"
 
   # Not from Mnesia, which says that a table whose file fails has no objects.
+  defp mnesia_figures(table), do: mnesia_figures(table, :mnesia.table_info(table, :storage_type))
+
   defp mnesia_figures(table, :disc_only_copies) do
     case dets_info(table) do
       :gone -> %{error: "not loaded yet"}
@@ -126,9 +178,10 @@ defmodule Phantom.Tools.Runtime.TableCollect do
          node: node(),
          name: inspect(table),
          storage: storage,
+         type: :mnesia.table_info(table, :type),
          memory: nil,
          copies: table |> copies() |> Enum.sort()
-       }}
+       }, &mnesia_figures/1}
     end
   catch
     :exit, {:aborted, _deleted_since} -> []
@@ -158,19 +211,12 @@ defmodule Phantom.Tools.Runtime.TableCollect do
   # What a library's own backend counts in, only it knows.
   defp bytes(_unknown, _storage), do: nil
 
-  defp list(tables, opts, notes, read) do
-    tables
-    |> Enum.filter(fn {_table, row} -> Collect.contains?(row.name, opts.name) end)
-    |> read_each(read, opts.timeout)
-    |> Collect.finish(opts, notes)
-  end
-
   # A table's process can be stuck, and then never answers. Each has a tenth of the node's
   # timeout, and at most five rounds of them are read, so that stuck ones cost a row each,
   # not the other rows.
-  defp read_each(tables, read, timeout) do
+  defp read_each(tables, timeout) do
     tables
-    |> Task.async_stream(fn {table, _row} -> read_one(table, read) end,
+    |> Task.async_stream(fn {table, _row, read} -> read_one(table, read) end,
       max_concurrency: max(System.schedulers_online(), div(length(tables), 5) + 1),
       timeout: div(timeout, 10),
       on_timeout: :kill_task
@@ -183,7 +229,7 @@ defmodule Phantom.Tools.Runtime.TableCollect do
     end)
   end
 
-  defp row({_table, row}, figures), do: @unread |> Map.merge(row) |> Map.merge(figures)
+  defp row({_table, row, _read}, figures), do: @unread |> Map.merge(row) |> Map.merge(figures)
 
   defp read_one(table, read) do
     read.(table)

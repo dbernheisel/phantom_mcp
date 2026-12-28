@@ -307,22 +307,24 @@ through a `:logger` handler that runs only for errors, in the process that
 logged them. Without it, `runtime_errors` listens for `window_ms` (one second
 by default), one call at a time per node, and removes its handler afterwards.
 
-`runtime_ets` lists the ETS tables, or with `kind` the `dets` or `mnesia` tables, never
-what's in them:
+`runtime_ets` lists the ETS tables, or with `kind` the `dets` or `mnesia` tables or `all`
+of them, never what's in them:
 
 - A DETS table has its `type`, `size` in objects and `file_size` in bytes, and ranks by
   its file's size. Only those open on the node are listed.
-- A Mnesia table is listed on each node that has a copy of it, with its `storage` there,
-  `size` in objects, `memory` in bytes and the nodes in `copies`. The `memory` of one
+- A Mnesia table is listed on each node that has a copy of it, with its `type`, its
+  `storage` there, `size` in objects, `memory` in bytes and the nodes in `copies`. The `memory` of one
   that's only on disk, with the storage `disc_only_copies`, is the size of its file.
+- With `all`, each table has its `kind` and its `bytes`: its memory, or the size of its
+  file. One that Mnesia keeps is listed once, as Mnesia's.
 
 Mnesia keeps its tables in ETS and DETS, so those are listed there too, with their
 `mnesia_storage`. Where Mnesia isn't in the release or doesn't run, a note says so. The
 tool never starts it.
 
 Each DETS and Mnesia table has a tenth of `:timeout` to answer. One that doesn't
-has a row with the reason in `error`, and the other rows still come back. So does one whose
-file fails while it's read, such as on a full disk. DETS reports that only once: later reads
+has a row with the reason in `error`, before the other rows, which still come back. So does
+one whose file fails while it's read, such as on a full disk. DETS reports that only once: later reads
 have the table's size again, even if it can't be used. `window_ms` measures ETS tables only.
 
 `runtime_ports` lists the node's ports and its open sockets: those of the
