@@ -69,24 +69,24 @@ defmodule Phantom.Dashboard.SupervisorTreeTest do
 
   test "names a labeled child by its label, with its ID or its pid in parentheses" do
     rows = [
-      row(0, "MyApp.Importer", label: "{:import_job, *}", module: "MyApp.Importer"),
+      row(0, "MyApp.Importer", label: "{:import_job, 42}", module: "MyApp.Importer"),
       row(0, ":undefined",
         pid: "#PID<21234.7.0>",
-        label: "{:import_job, *}",
+        label: "{:import_job, 42}",
         module: "MyApp.Upload"
       )
     ]
 
     tree = SupervisorTree.build(rows, 2)
-    names = ["{:import_job, *} (MyApp.Importer)", "{:import_job, *} (#PID<0.7.0>)"]
+    names = ["{:import_job, 42} (MyApp.Importer)", "{:import_job, 42} (#PID<0.7.0>)"]
     assert [_top, importer, upload] = SupervisorTree.rows(tree)
     assert [importer.name, upload.name] == names
     # A module that the name already has isn't said again.
     assert [importer.module, upload.module] == [nil, "MyApp.Upload"]
 
     {[_top, importer, upload], _edges, 3} = SupervisorTree.map(tree)
-    assert importer.lines == ["{:import_job, *}", "(MyApp.Importer)"]
-    assert upload.lines == ["{:import_job, *}", "(#PID<0.7.0>)"]
+    assert importer.lines == ["{:import_job, 42}", "(MyApp.Importer)"]
+    assert upload.lines == ["{:import_job, 42}", "(#PID<0.7.0>)"]
   end
 
   test "each process has what opens it on its own node, and one that doesn't run has nothing" do

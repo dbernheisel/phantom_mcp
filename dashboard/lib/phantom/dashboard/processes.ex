@@ -3,8 +3,7 @@ defmodule Phantom.Dashboard.Processes do
   The dashboard's Processes page: the busiest processes, and any one of them in
   detail. A process with a registered name is shown on every node side by side.
 
-  It never shows a process's state or messages. Of a label it shows only the
-  atoms and module names, with `*` for the rest.
+  It never shows a process's state or messages. It shows a label as it is.
 
   Show it in a LiveView of your own with only an `id`. That LiveView decides
   who may see it:
@@ -189,7 +188,6 @@ defmodule Phantom.Dashboard.Processes do
           </tbody>
         </table>
       </div>
-      <.masked />
     </.page>
     """
   end
@@ -210,12 +208,6 @@ defmodule Phantom.Dashboard.Processes do
   defp all_processes(assigns) do
     ~H"""
     <button type="button" phx-click="close_process" phx-target={@target}>All processes</button>
-    """
-  end
-
-  defp masked(assigns) do
-    ~H"""
-    <p class="mute">Labels keep atoms and module names. Other values show as *.</p>
     """
   end
 
@@ -336,7 +328,6 @@ defmodule Phantom.Dashboard.Processes do
           </tbody>
         </table>
       </div>
-      <.masked />
       <.around
         :if={result.drawn}
         id={@id}

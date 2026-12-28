@@ -24,8 +24,7 @@ defmodule Phantom.Tools.Runtime do
   `runtime_oban` queries Oban's jobs table, but never returns a job's args,
   meta or error messages. `runtime_db_stats` queries the statistics your
   database keeps, and leaves out the SQL in them unless you set `:sql_text`.
-  A process's label shows its atoms and module names only, with everything
-  else in it as `*`, such as `{:import_job, *}`.
+  A process's label is returned as it is, so don't put a secret in one.
   `runtime_system` returns environment variables only when you name them in
   `:env_keys`. `runtime_os` reads OTP's `os_mon`, and never starts it.
   `runtime_metrics` returns the tags of your metrics as they are.
@@ -298,7 +297,7 @@ defmodule Phantom.Tools.Runtime do
       registered_name: args["registered_name"],
       initial_call: args["initial_call"],
       application: args["application"],
-      label: live_view_label(args["live_view"]),
+      live_view: args["live_view"],
       group_by: args["group_by"] && field(args["group_by"]),
       order_by: order_by,
       direction: direction,
@@ -312,10 +311,6 @@ defmodule Phantom.Tools.Runtime do
     |> sort(order_by, direction)
     |> result(opts, notes)
   end
-
-  # As the collector masks the label that LiveView gives its processes.
-  defp live_view_label(nil), do: nil
-  defp live_view_label(live_view), do: "{Phoenix.LiveView, #{live_view}, *}"
 
   @doc "One process, by pid or registered name."
   def runtime_process(args, session, opts \\ []), do: args |> process(opts) |> reply(session)
@@ -980,8 +975,7 @@ defmodule Phantom.Tools.Runtime do
             grouped by one of those with counts and sums. With live_view, only one \
             LiveView's processes. With window_ms, ranks by the change over that \
             window (*_delta fields), which finds what is busy or growing now. Each \
-            has its process label, with all but atoms and module names masked as *, \
-            such as {:import_job, *}.\
+            has its process label, such as {:import_job, 42}.\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
@@ -1015,8 +1009,7 @@ defmodule Phantom.Tools.Runtime do
         quote do
           tool :runtime_process,
             description: """
-            One process in detail: registered name, label (all but atoms and module \
-            names masked as *), initial call, current function \
+            One process in detail: registered name, label, initial call, current function \
             and stacktrace (without arguments), status, links, monitors, ancestors, \
             supervisor, group leader, memory, stack size, garbage collection, \
             message queue length, error handler and the processes it suspends. \
@@ -1112,7 +1105,7 @@ defmodule Phantom.Tools.Runtime do
           tool :runtime_supervisors,
             description: """
             The running applications' supervision trees: each supervisor's children \
-            with their id, pid, masked process label, type, status and depth. Under a \
+            with their id, pid, process label, type, status and depth. Under a \
             worker, the processes linked to it that no supervisor started, with type \
             linked and the worker's pid in linked_to.\
             """,
@@ -1242,7 +1235,7 @@ defmodule Phantom.Tools.Runtime do
           tool :runtime_errors,
             description: """
             Errors the application logged, grouped by who failed (registered name, \
-            masked process label or initial call) and why (the exception module or exit \
+            process label or initial call) and why (the exception module or exit \
             class), each with its count, first and last time, where it failed or was \
             logged and the latest crash's stacktrace. Never an exception's message, a \
             logged message, or a crash report's state or last message. Reads the \

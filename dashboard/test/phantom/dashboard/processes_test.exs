@@ -168,9 +168,8 @@ defmodule Phantom.Dashboard.ProcessesTest do
       assert source(view) =~ "#{Components.format_rounded(words)} words of heap"
     end
 
-    # A process labeled `{:import_job, *}`, which is what's left of its label once masked.
     defp importing(name, waiting \\ 0, node \\ node()) do
-      labeled(name, {:import_job, "ada@example.com"}, waiting, node)
+      labeled(name, {:import_job, 42}, waiting, node)
     end
 
     defp labeled(name, label, waiting, node \\ node()) do
@@ -191,11 +190,11 @@ defmodule Phantom.Dashboard.ProcessesTest do
     test "shows a label first, with the name or the pid in parentheses" do
       importing(:dashboard_importer, 3_000)
       view = open("/runtime/processes")
-      assert first_button(view) == "{:import_job, *} (:dashboard_importer)"
+      assert first_button(view) == "{:import_job, 42} (:dashboard_importer)"
 
       pid = importing(nil, 4_000)
       click(view, "header button", "Refresh")
-      assert first_button(view) == "{:import_job, *} (#{inspect(pid)})"
+      assert first_button(view) == "{:import_job, 42} (#{inspect(pid)})"
     end
 
     test "shows only the name or the pid without a label" do
@@ -210,18 +209,15 @@ defmodule Phantom.Dashboard.ProcessesTest do
       assert first_button(view) == inspect(pid)
     end
 
-    test "masks what a label holds, says so, and has no column for it" do
+    test "has the label in full, and no column for it" do
       importing(:dashboard_masked, 2_000)
       view = open("/runtime/processes")
-      assert has_element?(view, "tbody tr:nth-child(1)", "{:import_job, *}")
-      assert has_element?(view, "#processes", "Labels keep atoms and module names")
+      assert has_element?(view, "tbody tr:nth-child(1)", "{:import_job, 42}")
       refute has_element?(view, "th", "Label")
-      refute render(view) =~ "ada@example.com"
 
       click(view, "tbody tr:nth-child(1) button")
-      assert heading(view) == "{:import_job, *} (:dashboard_masked)"
-      assert cells(view, "Label") == ["{:import_job, *}"]
-      refute render(view) =~ "ada@example.com"
+      assert heading(view) == "{:import_job, 42} (:dashboard_masked)"
+      assert cells(view, "Label") == ["{:import_job, 42}"]
     end
 
     test "names each process's node while it shows all of them" do
@@ -489,7 +485,7 @@ defmodule Phantom.Dashboard.ProcessesTest do
 
       for ref <- [":dashboard_titled", inspect(pid)] do
         view = open("/runtime/processes?#{URI.encode_query(process: ref)}")
-        assert heading(view) == "{:import_job, *} (:dashboard_titled)"
+        assert heading(view) == "{:import_job, 42} (:dashboard_titled)"
       end
     end
 
@@ -638,23 +634,23 @@ defmodule Phantom.Dashboard.ProcessesTest do
       assert length(Regex.scan(~r/messages waiting/, source)) == 5
     end
 
-    test "has the label over the name, and groups those of one label" do
+    test "has the label over the name, and groups the labeled that run the same" do
       pid = importing(:dashboard_labeled_on_map, 900)
 
-      for _watcher <- 1..2 do
-        watcher = importing(nil)
+      for number <- 1..2 do
+        watcher = labeled(nil, {:watcher, number}, 0)
         :sys.resume(watcher)
         Agent.update(watcher, fn state -> Process.monitor(pid) && state end)
       end
 
       view = open("/runtime/processes")
       click(view, ".seg button", "Map")
-      label = "#123;#58;import_job, #42;#125;"
+      label = "#123;#58;import_job, 42#125;"
       assert source(view) =~ "#{label}<br/>#40;#58;dashboard_labeled_on_map#41;<br/>900 messages"
-      assert source(view) =~ "#{label}<br/>2 processes"
+      assert source(view) =~ "Map.new/0<br/>2 processes"
 
-      words = "{:import_job, *} (:dashboard_labeled_on_map) on #{node()}: Monitored by"
-      assert has_element?(view, ~s([data-label*="#{words} {:import_job, *}, 2 processes."]))
+      words = "{:import_job, 42} (:dashboard_labeled_on_map) on #{node()}: Monitored by"
+      assert has_element?(view, ~s([data-label*="#{words} Map.new/0, 2 processes."]))
     end
 
     test "counts a caller that couldn't be read" do

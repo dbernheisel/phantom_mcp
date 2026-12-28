@@ -41,15 +41,14 @@ defmodule Phantom.Dashboard.ETSTest do
       start_supervised!(
         {Agent,
          fn ->
-           Process.set_label({:cache, "ada@example.com"})
+           Process.set_label({:cache, 42})
            :ets.new(test, [:named_table, :public])
          end}
       )
 
     :ets.insert(test, for(number <- 1..50_000, do: {number, number}))
     view = open("/runtime/ets")
-    assert has_element?(view, "tbody tr", "{:cache, *} (#{inspect(owner)})")
-    refute render(view) =~ "ada@example.com"
+    assert has_element?(view, "tbody tr", "{:cache, 42} (#{inspect(owner)})")
   end
 
   test "names each table's node while it shows all of them" do

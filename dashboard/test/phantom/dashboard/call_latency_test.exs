@@ -75,14 +75,13 @@ defmodule Phantom.Dashboard.CallLatencyTest do
     start_supervised!({Billing, MyApp.LabeledBilling})
 
     Traffic.repeat(fn ->
-      Process.set_label({:checkout, "ada@example.com"})
+      Process.set_label({:checkout, 42})
       Billing.charge(MyApp.LabeledBilling)
     end)
 
     view = measure(open_with_traffic(), "MyApp.LabeledBilling")
     assert [[caller | _times]] = rows(view, "Callers")
-    assert caller =~ ~r/^{:checkout, \*} \(#PID<[\d.]+>\)$/
-    refute render(view) =~ "ada@example.com"
+    assert caller =~ ~r/^{:checkout, 42} \(#PID<[\d.]+>\)$/
   end
 
   test "says when the GenServer handled nothing" do

@@ -173,11 +173,11 @@ defmodule Phantom.Dashboard.ProcessReader do
   What to call a process: its label, with its registered name or its pid in parentheses.
   Without a label, its registered name, or what it runs.
 
-      iex> Phantom.Dashboard.ProcessReader.name(%{label: "{:import_job, *}", registered_name: "MyApp.Importer"})
-      "{:import_job, *} (MyApp.Importer)"
+      iex> Phantom.Dashboard.ProcessReader.name(%{label: "{:import_job, 42}", registered_name: "MyApp.Importer"})
+      "{:import_job, 42} (MyApp.Importer)"
 
-      iex> Phantom.Dashboard.ProcessReader.name(%{label: "{:import_job, *}", registered_name: nil, pid: "#PID<21234.598.0>"})
-      "{:import_job, *} (#PID<0.598.0>)"
+      iex> Phantom.Dashboard.ProcessReader.name(%{label: "{:import_job, 42}", registered_name: nil, pid: "#PID<21234.598.0>"})
+      "{:import_job, 42} (#PID<0.598.0>)"
 
       iex> Phantom.Dashboard.ProcessReader.name(%{registered_name: "MyApp.Pricing", initial_call: nil})
       "MyApp.Pricing"
@@ -207,8 +207,8 @@ defmodule Phantom.Dashboard.ProcessReader do
   @doc """
   The label of what has one, with `known_as` in parentheses, or else only `known_as`.
 
-      iex> Phantom.Dashboard.ProcessReader.label_first(%{label: "{:import_job, *}"}, "#PID<0.598.0>")
-      "{:import_job, *} (#PID<0.598.0>)"
+      iex> Phantom.Dashboard.ProcessReader.label_first(%{label: "{:import_job, 42}"}, "#PID<0.598.0>")
+      "{:import_job, 42} (#PID<0.598.0>)"
 
       iex> Phantom.Dashboard.ProcessReader.label_first(%{label: nil}, "#PID<0.598.0>")
       "#PID<0.598.0>"
@@ -371,35 +371,29 @@ defmodule Phantom.Dashboard.ProcessReader do
     end
   end
 
-  defp process(%{label: "" <> label} = process, row) do
-    [_label, known_as] = name_lines(process)
-    lines = [label, from(known_as, process, row)]
-
-    %{
-      kind: kind(process),
-      name:
-        if(kind(process) == :named, do: Enum.join(lines, " "), else: from(label, process, row)),
-      id: nil,
-      label: Enum.join(lines, " "),
-      lines: lines,
-      open: {:process, ref(process)},
-      node: process.node
-    }
-  end
-
+  # A map groups the unnamed by what they run, since their labels can each have an ID.
   defp process(process, row) do
-    id = if kind(process) == :unnamed, do: local_pid(process.pid)
-    name = name(process)
+    name = process.registered_name || runs(process.initial_call)
 
-    %{
+    Map.merge(text(process, row), %{
       kind: kind(process),
       name: from(name, process, row),
-      id: id,
-      label: [name, id] |> Enum.reject(&is_nil/1) |> Enum.join(" ") |> from(process, row),
+      id: if(kind(process) == :unnamed, do: local_pid(process.pid)),
       open: {:process, ref(process)},
       node: process.node
-    }
+    })
   end
+
+  defp text(%{label: "" <> _} = process, row) do
+    [label, known_as] = name_lines(process)
+    lines = [label, from(known_as, process, row)]
+    %{label: Enum.join(lines, " "), lines: lines}
+  end
+
+  defp text(%{registered_name: nil} = process, row),
+    do: %{label: from("#{name(process)} #{local_pid(process.pid)}", process, row)}
+
+  defp text(process, row), do: %{label: from(name(process), process, row)}
 
   defp unread("#PID<0." <> _ = pid, node, _node_of),
     do: %{kind: :unread, name: nil, id: pid, label: pid, open: {:process, pid}, node: node}

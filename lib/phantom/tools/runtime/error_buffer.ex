@@ -108,6 +108,7 @@ defmodule Phantom.Tools.Runtime.ErrorBuffer do
         level: event.level,
         pid: inspect(self()),
         who: nil,
+        who_key: nil,
         where: nil,
         why: "unreadable error",
         why_key: "unreadable",
@@ -116,6 +117,7 @@ defmodule Phantom.Tools.Runtime.ErrorBuffer do
   end
 
   defp describe(%{level: level, meta: meta} = event, seq) do
+    {who, who_key} = who(meta)
     {why, why_key, stack} = reason(event)
 
     %{
@@ -123,7 +125,8 @@ defmodule Phantom.Tools.Runtime.ErrorBuffer do
       time: meta.time,
       level: level,
       pid: inspect(meta[:pid] || self()),
-      who: who(meta),
+      who: who,
+      who_key: who_key,
       where: where(meta, stack),
       why: why,
       why_key: why_key,
@@ -134,21 +137,22 @@ defmodule Phantom.Tools.Runtime.ErrorBuffer do
   # Who failed: the logging process, by its registered name, label or initial
   # call. The handler runs in that process, so these are its own. An error
   # logged on another process's behalf, such as a plain spawn's crash that
-  # :logger_proxy logs, names no one: it's grouped by where it failed.
-  defp who(%{registered_name: name}), do: inspect(name)
-  defp who(%{pid: pid}) when pid != self(), do: nil
+  # :logger_proxy logs, names no one: it's grouped by where it failed. With what
+  # to group it by, which leaves out the IDs in a label.
+  defp who(%{registered_name: name}), do: {inspect(name), inspect(name)}
+  defp who(%{pid: pid}) when pid != self(), do: {nil, nil}
 
   defp who(_meta) do
     case Process.info(self(), :registered_name) do
-      {:registered_name, name} when is_atom(name) -> inspect(name)
+      {:registered_name, name} when is_atom(name) -> {inspect(name), inspect(name)}
       _ -> label_or_initial_call()
     end
   end
 
   defp label_or_initial_call do
     case Process.get(:"$process_label") do
-      nil -> initial_call()
-      label -> Collect.mask_label(label)
+      nil -> {initial_call(), initial_call()}
+      label -> {Collect.format_label(label), Collect.mask_label(label)}
     end
   end
 
