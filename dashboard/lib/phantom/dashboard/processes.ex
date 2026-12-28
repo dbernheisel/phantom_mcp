@@ -244,7 +244,9 @@ defmodule Phantom.Dashboard.Processes do
       </:controls>
       <.not_running :if={not_running?(@live_view, result)} />
       <p :if={result.rows == [] and result.errors == [] and not not_running?(@live_view, result)}>
-        No messages are waiting. To draw the largest processes, sort the table by memory.
+        The map is empty because no process here has messages waiting. It draws the 5 processes
+        with the most of the column the table is sorted by, now Messages waiting. To fill the
+        map, sort the table by Memory, Heap (words) or Reductions.
       </p>
       <.map
         :if={result.rows != []}
