@@ -38,8 +38,8 @@ defmodule Phantom.Dashboard.SystemCountsTest do
     view
   end
 
-  defp rows(view, table \\ "table") do
-    for tr <- view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("#{table} tbody tr"),
+  defp rows(view, within \\ "#system") do
+    for tr <- view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("#{within} tbody tr"),
         do: tr |> LazyHTML.query("td") |> Enum.map(&text/1) |> Enum.take(4)
   end
 
@@ -89,12 +89,14 @@ defmodule Phantom.Dashboard.SystemCountsTest do
     on_exit(fn -> Peer.stop(peer, node) end)
     {:ok, _} = :erpc.call(node, :application, :ensure_all_started, [:elixir])
 
+    # Agents alone: a supervisor hibernates a second after its last call, and has less
+    # memory then.
     Stub.define(node, Ledger, """
     use Application
 
     def start(_type, _args) do
-      children = for id <- 1..3, do: Supervisor.child_spec({Agent, fn -> id end}, id: id)
-      Supervisor.start_link(children, strategy: :one_for_one, name: Ledger.Supervisor)
+      {:ok, _busy} = Agent.start_link(fn -> 1 end, name: Ledger.Busy)
+      Agent.start_link(fn -> 2 end)
     end
     """)
 
@@ -104,13 +106,10 @@ defmodule Phantom.Dashboard.SystemCountsTest do
     :ok = :erpc.call(node, :application, :load, [spec])
     :ok = :erpc.call(node, :application, :start, [:ledger])
 
-    [{_id, agent, _type, _modules} | _] =
-      :erpc.call(node, Supervisor, :which_children, [Ledger.Supervisor])
-
-    Busy.pile_up(agent, 7)
+    node |> :erpc.call(Process, :whereis, [Ledger.Busy]) |> Busy.pile_up(7)
     [count, memory, waiting] = measured(node, :ledger)
-    # The supervisor, its three agents, and those that OTP adds.
-    assert count > 4 and waiting == 7
+    # The two agents, and those that OTP adds.
+    assert count > 2 and waiting == 7
 
     view = open("/runtime/system?node=#{node}")
 
@@ -233,6 +232,22 @@ defmodule Phantom.Dashboard.SystemCountsTest do
     assert has_element?(view, ".notes li", note)
     assert rows(view) == [["shop", "100,000", "2.0 KB", "0"], ["bandit", "–", "", ""]]
   end
+
+  test "says it for the node with more processes only", %{nodes: [node, other]} do
+    note = "Looked at the first 100000 processes only."
+    seed(node, ~w[bandit shop], counted([{"shop", 100_000, 2_048, 0}], [note]))
+    seed(other, ~w[bandit shop], counted([{"shop", 2, 2_048, 0}]))
+    view = open("/runtime/system?node=all")
+
+    assert ["bandit", "–", "", ""] in rows(view, section(node))
+    assert has_element?(view, "#{section(node)} .notes li", note)
+    assert ["bandit", "none", "", ""] in rows(view, section(other))
+    refute has_element?(view, "#{section(other)} .notes")
+  end
+
+  # This node is first, and then those connected, in the order of `Node.list/0`.
+  defp section(node),
+    do: "#system section:nth-of-type(#{Enum.find_index(Node.list(), &(&1 == node)) + 2})"
 
   test "has the counts of the nodes that answered", %{nodes: [node, other]} do
     seed(node, ~w[bandit shop], counted([{"shop", 2, 2_048, 0}]))

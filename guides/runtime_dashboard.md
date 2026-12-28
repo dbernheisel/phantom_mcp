@@ -209,7 +209,7 @@ rest. Supervisors sorts the children it read, 1,000 on each node.
 applications, which shows first. Pick **Recount processes** to count again without reading the
 rest. The header says when they were counted.
 
-- An application that runs no processes, as most libraries, says **none**. It's last when you
+- An application that runs no processes, like most libraries, says **none**. It's last when you
   sort by a count, in both directions.
 - **No application** has the processes that belong to none, such as those Erlang starts before
   any application, so that the rows add up to all of the node's processes.

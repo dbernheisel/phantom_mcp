@@ -109,14 +109,12 @@ defmodule Phantom.Dashboard.SystemTest do
   end
 
   test "keeps the counts from before when a count fails" do
-    count = %{node: "a@host", key: "elixir", count: 4, memory: 2_048, message_queue_len: 0}
+    count = %{key: "elixir", count: 4, memory: 2_048, message_queue_len: 0}
 
     counted =
       AsyncResult.ok(%{
-        rows: [count],
-        total: 1,
-        notes: [],
-        errors: [],
+        by_node: %{"a@host" => %{rows: [count], notes: [], errors: []}},
+        processes: 4,
         read_at: DateTime.utc_now(),
         took_ms: 10
       })

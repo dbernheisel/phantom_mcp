@@ -51,8 +51,7 @@ defmodule Phantom.Dashboard.System do
   def handle_event("sort", %{"by" => by}, socket)
       when by in ~w[name count memory message_queue_len version description started] do
     %{sort: sort, counts: counts} = socket.assigns
-    counted? = counts.ok? and counts.result.rows != []
-    {:noreply, assign(socket, sort: sort |> shown_sort(counted?) |> toggle_sort(by))}
+    {:noreply, assign(socket, sort: sort |> shown_sort(counted?(counts)) |> toggle_sort(by))}
   end
 
   def handle_event("recount", _params, socket), do: {:noreply, count_processes(socket)}
@@ -70,7 +69,15 @@ defmodule Phantom.Dashboard.System do
   defp count_processes(socket),
     do: Page.read(socket, :counts, &processes/2, %{"group_by" => "application"})
 
-  defp processes(args, opts), do: Page.read_whole(&Runtime.processes/2, args, opts)
+  # Each node apart, as one read of them all doesn't say whose processes it cut.
+  defp processes(%{"nodes" => [picked]} = args, opts) do
+    nodes = if picked == "all", do: Page.every_node(picked), else: [picked]
+    by_node = nodes |> Page.read_each(&count_whole/2, args, opts) |> Map.new()
+    rows = Enum.flat_map(by_node, fn {_node, result} -> result.rows end)
+    {:ok, %{by_node: by_node, processes: Enum.sum_by(rows, & &1.count)}}
+  end
+
+  defp count_whole(args, opts), do: Page.read_whole(&Runtime.processes/2, args, opts)
 
   @impl true
   def render(assigns) do
@@ -88,7 +95,7 @@ defmodule Phantom.Dashboard.System do
       >
         <:meta :let={system}>
           <span :if={system.rows != []}>{summary(system.rows)}</span>
-          <span :if={@counts.ok? and @counts.result.rows != []}>{counted(@counts.result)}</span>
+          <span :if={counted?(@counts)}>{counted(@counts.result)}</span>
         </:meta>
         <:controls>
           <button type="button" phx-click={!@counts.loading && "recount"} phx-target={@myself}>
@@ -98,14 +105,14 @@ defmodule Phantom.Dashboard.System do
         <p :if={@counts.failed} role="alert">
           Couldn't count the processes. {if @counts.ok?, do: "These are the counts from before."}
         </p>
-        <ul :if={@counts.ok? and @counts.result.notes != []} class="notes">
-          <li :for={note <- @counts.result.notes}>{note}</li>
-        </ul>
         <section :for={row <- system.rows}>
           <h2>
             {row.node} <span :if={length(system.rows) > 1}>{applications(row)}</span>
           </h2>
           <p :if={problem = problem(@counts, row.node)} role="alert">{problem}</p>
+          <ul :if={notes(@counts, row.node) != []} class="notes">
+            <li :for={note <- notes(@counts, row.node)}>{note}</li>
+          </ul>
           <.application_table
             applications={row.applications}
             counts={node_counts(@counts, row.node)}
@@ -180,14 +187,23 @@ defmodule Phantom.Dashboard.System do
     do: shown_sort(sort, columns(counted?), {"memory", :desc})
 
   # A node's counts by application, and whether every process was looked at. Nil without any.
-  defp node_counts(%{ok?: true, result: %{rows: rows, notes: notes}}, node) do
-    case for(%{node: ^node} = row <- rows, into: %{}, do: {row.key, row}) do
-      none when none == %{} -> nil
-      by_application -> %{by_application: by_application, whole?: notes == []}
+  defp node_counts(counts, node) do
+    with %{rows: [_ | _] = rows, notes: notes} <- of_node(counts, node),
+         do: %{by_application: Map.new(rows, &{&1.key, &1}), whole?: notes == []},
+         else: (_uncounted -> nil)
+  end
+
+  defp notes(counts, node) do
+    case of_node(counts, node) do
+      %{notes: notes} -> notes
+      nil -> []
     end
   end
 
-  defp node_counts(_uncounted, _node), do: nil
+  defp of_node(%{ok?: true, result: %{by_node: by_node}}, node), do: by_node[node]
+  defp of_node(_uncounted, _node), do: nil
+
+  defp counted?(counts), do: counts.ok? and counts.result.processes > 0
 
   defp rows(applications, nil), do: applications
 
@@ -207,16 +223,17 @@ defmodule Phantom.Dashboard.System do
     %{name: nil, version: nil, description: "Started outside every application", started: nil}
   end
 
-  defp problem(%{ok?: true, loading: nil, result: result}, node) do
-    if error = Enum.find(result.errors, &(&1.node == node)),
-      do: "Couldn't count the processes: #{missing_node(error, result.took_ms)}"
+  defp problem(%{loading: nil} = counts, node) do
+    with %{errors: [error | _]} <- of_node(counts, node),
+         do: "Couldn't count the processes: #{missing_node(error, counts.result.took_ms)}",
+         else: (_answered -> nil)
   end
 
-  defp problem(_uncounted, _node), do: nil
+  defp problem(_counting, _node), do: nil
 
-  defp counted(%{rows: rows, read_at: read_at}) do
-    processes = rows |> Enum.sum_by(& &1.count) |> count("process", "processes")
-    "#{processes}, counted at #{Calendar.strftime(read_at, "%H:%M:%S")} UTC"
+  defp counted(%{processes: processes, read_at: read_at}) do
+    "#{count(processes, "process", "processes")}, " <>
+      "counted at #{Calendar.strftime(read_at, "%H:%M:%S")} UTC"
   end
 
   defp value(app, {"name", _direction}), do: app.name
