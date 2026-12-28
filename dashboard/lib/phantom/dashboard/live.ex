@@ -69,7 +69,7 @@ defmodule Phantom.Dashboard.Live do
     %{path: "os", title: "OS", group: "Node", component: OS},
     %{path: "processes", title: "Processes", group: "Processes", component: Processes},
     %{path: "supervisors", title: "Supervisors", group: "Processes", component: Supervisors},
-    %{path: "ets", title: "ETS", group: "Processes", component: ETS},
+    %{path: "ets", title: "Tables", group: "Processes", component: ETS},
     %{path: "ports", title: "Ports", group: "Processes", component: Ports},
     %{path: "errors", title: "Errors", group: "Activity", component: Errors},
     %{path: "call-latency", title: "Call latency", group: "Activity", component: CallLatency},

@@ -95,26 +95,26 @@ defmodule Phantom.Dashboard.SortTest do
 
     defp shown?(view, name), do: inspect(name) in cells(view, 1)
 
-    test "opens with the most memory first, which its header marks" do
+    test "opens with the largest first, which its header marks" do
       view = open("/runtime/ets")
-      assert has_element?(view, "th.num[aria-sort=descending]", "Memory")
-      assert has_element?(view, "header .meta", ~r/Top 100 of [\d,]+, most memory first/)
+      assert has_element?(view, "th.num[aria-sort=descending]", "Size")
+      assert has_element?(view, "header .meta", ~r/Top 100 of [\d,]+, largest first/)
       assert shown?(view, :dashboard_sort_large)
       refute shown?(view, :" dashboard_first")
-      assert_sorted(cells(view, 5), :desc, &bytes/1)
+      assert_sorted(cells(view, 6), :desc, &bytes/1)
     end
 
     test "sorts by each column before it cuts to 100" do
       view = open("/runtime/ets")
       text = &Function.identity/1
 
-      for {title, column} <- [{"Table", 1}, {"Owner", 2}, {"Type", 3}] do
+      for {title, column} <- [{"Table", 1}, {"Owner", 3}, {"Type", 4}] do
         both_ways(view, title, column, text, fn direction ->
           assert shown?(view, :" dashboard_first") == (direction == :asc)
         end)
       end
 
-      for {title, column, value} <- [{"Size", 4, &number/1}, {"Memory", 5, &bytes/1}] do
+      for {title, column, value} <- [{"Objects", 5, &number/1}, {"Size", 6, &bytes/1}] do
         both_ways(view, title, column, value, fn direction ->
           assert shown?(view, :dashboard_sort_large) == (direction == :desc)
         end)
@@ -128,8 +128,9 @@ defmodule Phantom.Dashboard.SortTest do
             {"Table", "names from A to Z", "names from Z to A"},
             {"Owner", "owners from A to Z", "owners from Z to A"},
             {"Type", "types from A to Z", "types from Z to A"},
-            {"Size", "fewest rows first", "most rows first"},
-            {"Memory", "least memory first", "most memory first"}
+            {"Kind", "kinds from A to Z", "kinds from Z to A"},
+            {"Objects", "fewest objects first", "most objects first"},
+            {"Size", "smallest first", "largest first"}
           ],
           said <- [ascending, descending] do
         click(view, "th button", title)
@@ -257,14 +258,17 @@ defmodule Phantom.Dashboard.SortTest do
     {peer, other} = Peer.start(name)
     on_exit(fn -> Peer.stop(peer, other) end)
     opts = [timeout: to_timeout(minute: 1)]
-    for read <- [:ets, :ports], do: {:ok, _} = :erpc.call(other, Runtime, read, [%{}, opts])
+
+    for {read, args} <- [ets: %{"kind" => "all"}, ports: %{}],
+        do: {:ok, _} = :erpc.call(other, Runtime, read, [args, opts])
+
     other
   end
 
   test "stays on Refresh and on another node" do
     other = start_peer(:dashboard_sorted)
 
-    for {page, column} <- [{"ets", 3}, {"ports", 2}] do
+    for {page, column} <- [{"ets", 4}, {"ports", 2}] do
       view = open("/runtime/#{page}")
       click(view, "th button", "Type")
       click(view, "th button", "Type")
@@ -286,7 +290,7 @@ defmodule Phantom.Dashboard.SortTest do
     # The other's tables are first, and this one's when it's the other way.
     [first, last] = Enum.sort([to_string(node()), to_string(other)])
 
-    for {page, default} <- [{"ets", "Memory"}, {"ports", "Queue"}] do
+    for {page, default} <- [{"ets", "Size"}, {"ports", "Queue"}] do
       view = open("/runtime/#{page}?node=all")
       click(view, "th button", "Node")
       assert has_element?(view, "th[aria-sort=ascending]", "Node")

@@ -27,11 +27,17 @@ defmodule Phantom.Dashboard.ETSTest do
     assert has_element?(
              view,
              "header .meta",
-             ~r/(Top 100 of [\d,]+|[\d,]+ tables), most memory first/
+             ~r/(Top 100 of [\d,]+|[\d,]+ tables), largest first/
            )
 
     assert has_element?(view, row, inspect(test))
-    assert has_element?(view, row, ~r/:dashboard_table_owner\s+ordered_set\s+50,000\s+[\d.]+ MB/)
+
+    assert has_element?(
+             view,
+             row,
+             ~r/ETS\s+:dashboard_table_owner\s+ordered_set\s+50,000\s+[\d.]+ MB/
+           )
+
     refute render(view) =~ "a secret row"
     refute has_element?(view, "th", "Node")
   end

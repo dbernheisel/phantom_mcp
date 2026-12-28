@@ -130,6 +130,7 @@ defmodule Phantom.Dashboard.Components do
   attr :result, Phoenix.LiveView.AsyncResult, required: true, doc: "as `Page.read/5` assigns it"
   attr :picker, :boolean, default: true, doc: "whether it has a node picker"
   attr :verb, :string, default: "read", doc: "what Refresh did, with when"
+  attr :notes_below, :boolean, default: false, doc: "whether the notes are after what's in it"
 
   slot :meta, doc: "what was read, in a few words"
   slot :controls
@@ -167,12 +168,19 @@ defmodule Phantom.Dashboard.Components do
       </div>
       <%= if @result.ok? do %>
         <.missing_nodes result={@result.result} asked={asked(@result.result, @nodes, @selected)} />
-        <ul :if={@result.result.notes != []} class="notes">
-          <li :for={note <- @result.result.notes}>{note}</li>
-        </ul>
+        <.notes :if={!@notes_below} notes={@result.result.notes} />
         {render_slot(@inner_block, @result.result)}
+        <.notes :if={@notes_below} notes={@result.result.notes} />
       <% end %>
     </div>
+    """
+  end
+
+  defp notes(assigns) do
+    ~H"""
+    <ul :if={@notes != []} class="notes">
+      <li :for={note <- @notes}>{note}</li>
+    </ul>
     """
   end
 

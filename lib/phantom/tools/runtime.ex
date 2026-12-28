@@ -2,8 +2,8 @@ defmodule Phantom.Tools.Runtime do
   @moduledoc """
   Tools that let an agent look inside your running application: versions and
   loaded applications, memory, the machine's CPU, memory, swap and disks,
-  processes, ETS tables, ports, supervision trees, database connection pools
-  and statistics, short traces, recent errors, a Phoenix application's
+  processes, ETS, DETS and Mnesia tables, ports, supervision trees, database
+  connection pools and statistics, short traces, recent errors, a Phoenix application's
   endpoints, routes, LiveViews, channels and PubSub topics, timings from
   telemetry, your own `Telemetry.Metrics`, Oban's queues and jobs, and code
   evaluation. Mount them in your router with
@@ -15,7 +15,7 @@ defmodule Phantom.Tools.Runtime do
   and how to limit them to your staff.
 
   All of them except `runtime_eval` are read-only and collect metadata only:
-  never process state, process dictionaries, ETS contents or message
+  never process state, process dictionaries, what's in a table or message
   contents, except that `runtime_phoenix` reads the state of a few
   LiveViews to report the names and sizes of their assigns, never their
   values (see `:max_assigns`). `runtime_db_pool` reads only who holds and
@@ -138,6 +138,7 @@ defmodule Phantom.Tools.Runtime do
   alias Phantom.Tools.Runtime.OsCollect
   alias Phantom.Tools.Runtime.PhoenixCollect
   alias Phantom.Tools.Runtime.PortCollect
+  alias Phantom.Tools.Runtime.TableCollect
   alias Phantom.Tools.Runtime.TelemetryCollect
   alias Phantom.Tools.Runtime.Trace
 
@@ -175,7 +176,12 @@ defmodule Phantom.Tools.Runtime do
   @stuck_after_s 600
 
   # What each can be sorted by from code. Its tool ranks by the numbers only.
-  @ets_columns ~w[name node owner type size memory]
+  @table_columns %{
+    "ets" => ~w[name node owner type size memory],
+    "dets" => ~w[name node type size file_size],
+    "mnesia" => ~w[name node type size memory],
+    "all" => ~w[name kind node owner type size bytes]
+  }
   @port_columns ~w[name node type state local_address peer_address queue_size input output]
   @error_columns ~w[why where node count last_at]
 
@@ -341,23 +347,49 @@ defmodule Phantom.Tools.Runtime do
     end
   end
 
-  @doc "ETS tables with their size and memory, never their contents."
+  @doc "ETS, DETS or Mnesia tables with their size and memory, never their contents."
   def runtime_ets(args, session, opts \\ []), do: args |> ets(opts) |> reply(session)
 
   @doc group: "Reading from code"
   @doc """
-  Reads what `runtime_ets` returns: ETS tables with their size and memory.
+  Reads what `runtime_ets` returns: ETS tables with their size and memory, or the
+  DETS or Mnesia tables.
 
-  Arguments: `"order_by"` (`"memory"` or `"size"`), `"name"`, `"limit"`,
-  `"window_ms"` and `"nodes"`. From code only, `"order_by"` can also be `"name"`,
-  `"node"`, `"owner"` or `"type"`, and `"direction"` `"desc"`, the default, or
-  `"asc"`. By `"owner"`, each row has the `owner_name` it's sorted by.
+  Arguments: `"kind"` (`"ets"`, the default, `"dets"`, `"mnesia"` or `"all"`), `"order_by"`
+  (`"memory"` or `"size"`), `"name"`, `"limit"`, `"window_ms"` and `"nodes"`. From
+  code only, `"order_by"` can also be `"name"`, `"node"`, `"owner"` or `"type"`, and
+  `"direction"` `"desc"`, the default, or `"asc"`. By `"owner"`, each row has the
+  `owner_name` it's sorted by.
+
+  An ETS or DETS table that Mnesia keeps has its `mnesia_storage`, such as
+  `ram_copies`.
+
+  A DETS table has a `type`, a `size` in objects and a `file_size` in bytes, which
+  `"memory"` ranks by. From code, `"order_by"` can also be `"name"`, `"node"`,
+  `"type"` or `"file_size"`.
+
+  A Mnesia table is listed on each node that has a copy of it, with its `type`, its
+  `storage` there, `size` in objects, `memory` in bytes, and the nodes in `copies`. The
+  `memory` of one with the storage `disc_only_copies` is the size of its file. From
+  code, `"order_by"` can also be `"name"`, `"node"` or `"type"`. Where Mnesia doesn't run, a note
+  says so. It's never started.
+
+  Each DETS and Mnesia table has a tenth of `:timeout` to answer. One that doesn't
+  has a row with the reason in `error`, as does one whose file fails during this read, but
+  not in later reads. Those come first, whatever the order. `"window_ms"` only measures with
+  the kind `"ets"`.
+
+  With `"all"`, each row has its `kind` and its `bytes`: its memory, or the size of its
+  file, which `"memory"` ranks by. A table that Mnesia keeps is listed once, as Mnesia's.
+  From code, `"order_by"` can also be what it can for ETS, or `"kind"`.
   """
   def ets(args \\ %{}, opts \\ []) do
+    kind = args["kind"] || "ets"
     opts = merge(opts, args)
-    {window, notes} = window(args, opts)
+    {window, notes} = table_window(kind, args, opts)
 
-    with {:ok, column} <- column(args["order_by"] || "memory", @ets_columns) do
+    with {:ok, columns} <- table_columns(kind),
+         {:ok, column} <- column(table_order(kind, args["order_by"] || "memory"), columns) do
       order_by = order_by(column, window)
       direction = direction(args["direction"])
 
@@ -367,15 +399,42 @@ defmodule Phantom.Tools.Runtime do
         direction: direction,
         limit: limit(args, opts),
         window_ms: window,
-        max_collect: opts[:max_collect]
+        max_collect: opts[:max_collect],
+        timeout: opts[:timeout]
       }
 
       args
-      |> on_nodes(opts, :ets, [collect_opts], window)
-      |> sort(order_by, direction)
+      |> on_nodes(opts, table_collector(kind), [collect_opts], window)
+      |> sort_tables(order_by, direction)
       |> result(opts, notes)
     end
   end
+
+  defp table_columns(kind) do
+    with :error <- Map.fetch(@table_columns, kind),
+         do: {:error, "There's no kind of table #{inspect(kind)}, only ets, dets, mnesia, all."}
+  end
+
+  defp table_window("ets", args, opts), do: window(args, opts)
+
+  defp table_window(_kind, args, opts) do
+    case window(args, opts) do
+      {0, notes} -> {0, notes}
+      {_window, _notes} -> {0, ["window_ms only measures with kind ets."]}
+    end
+  end
+
+  defp table_order("dets", "memory"), do: "file_size"
+  defp table_order("all", "memory"), do: "bytes"
+  defp table_order(_kind, column), do: column
+
+  defp table_collector("ets"), do: :ets
+  defp table_collector("dets"), do: {TableCollect, :dets}
+  defp table_collector("mnesia"), do: {TableCollect, :mnesia}
+  defp table_collector("all"), do: {TableCollect, :all}
+
+  defp sort_tables(result, field, direction),
+    do: %{result | rows: TableCollect.sort(result.rows, field, direction)}
 
   @doc group: "Reading from code"
   @doc """
@@ -1032,13 +1091,21 @@ defmodule Phantom.Tools.Runtime do
             description: """
             ETS tables with their name, owner, type, protection, size and memory, \
             ranked by memory or size. Never their contents. With window_ms, also \
-            size and memory changes over that window, which finds growing tables.\
+            size and memory changes over that window, which finds growing tables. \
+            With kind dets, the open DETS tables with their type, size and file \
+            size. With kind mnesia, the Mnesia tables with their storage, size, \
+            memory and the nodes that have a copy. With kind all, all of them, each \
+            with its kind, and its bytes in memory or else on disk.\
             """,
             read_only: true,
             output_schema: unquote(rows_schema) do
+            field :kind, :string,
+              enum: ~w[ets dets mnesia all],
+              description: "Which tables to list. Default ets."
+
             field :order_by, :string,
               enum: ~w[memory size],
-              description: "What to rank by. Default memory."
+              description: "What to rank by. Default memory, which for dets is the file size."
 
             field :name, :string, description: "Only tables whose name contains this."
             unquote(limit)
@@ -1415,7 +1482,7 @@ defmodule Phantom.Tools.Runtime do
   @fields Map.new(
             ~w[memory total_heap_size reductions message_queue_len size queue_size input output
                initial_call registered_name application last_at count name node owner type
-               state local_address peer_address why where]a,
+               state local_address peer_address why where file_size kind bytes]a,
             &{to_string(&1), &1}
           )
 

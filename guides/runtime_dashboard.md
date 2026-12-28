@@ -96,7 +96,7 @@ shows.
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
 | Processes | The processes with the most messages waiting, memory, heap or reductions, and any one in detail, on every node side by side |
 | Supervisors | One application's supervision tree on each node, with how many of its children run and restart. Each leads to its process |
-| ETS | The ETS tables that take the most memory, with their owners, and any one in detail, never what's in them. See [One ETS table](#one-ets-table) |
+| Tables | The largest ETS, DETS and Mnesia tables in one list, with the owners of the ETS ones, and any one of those in detail, never what's in them. See [DETS and Mnesia tables](#dets-and-mnesia-tables) and [One ETS table](#one-ets-table) |
 | Ports | Ports and sockets, with their addresses and how many bytes wait to be sent, on request the bytes in and out per second, and any one in detail. See [Traffic](#traffic) and [One port](#one-port) |
 | Errors | The errors logged, grouped by who failed, where and why |
 | Call latency | How long one GenServer's messages wait and take to handle, how busy it is, and who's blocked on it, when you ask |
@@ -159,7 +159,7 @@ table of a page has its own sort:
 | OS | The fullest disk first | Every column |
 | Processes | The most messages waiting first | Messages waiting, memory, heap and reductions |
 | Supervisors | The children in their supervisor's own order | Every column |
-| ETS | The most memory first | Every column |
+| Tables | The largest first | Every column but the nodes with a copy |
 | Ports | The most bytes waiting first | Every column |
 | Registry | By router, and then by name | Every column |
 | Errors | The latest first | Every column |
@@ -565,7 +565,7 @@ that row's node. You can sort them, draw their map and pick another node, and
 
 A process with a label, set with `Process.set_label/1`, shows the label first, with its
 registered name or pid in parentheses, such as `{:import_job, 42} (MyApp.Importer)`. It has the
-same name on Worth a look, ETS and Ports, and as a caller on Call latency. On Supervisors, a
+same name on Worth a look, Tables and Ports, and as a caller on Call latency. On Supervisors, a
 child's ID is in the parentheses when it has one.
 
 The page never shows a process's state or messages. It shows a label as it is, so everyone who
@@ -581,9 +581,28 @@ process has messages waiting. To fill it, sort the table by **Memory**, **Heap (
 where a supervisor has more than 10. The dashboard serves the script that draws them, [Pele](https://pele.run),
 itself, and loads it with the first map or diagram you open.
 
+## DETS and Mnesia tables
+
+**Tables** lists every kind of table together, with its **Kind**:
+
+| Kind | Shows |
+| --- | --- |
+| ETS | Who owns it, its type, how many objects it has and its memory |
+| DETS | Its type, how many objects it has and the size of its file. Only those open on the node are listed |
+| Mnesia | Where it's kept, its type, how many objects it has, its memory, and every node with a copy. For one kept on disk only, it's the size of its file |
+
+The page has the largest 100. Sort by **Kind** to bring the DETS or Mnesia tables
+together, however small. Mnesia keeps its tables in ETS and DETS, but each is listed once,
+as Mnesia's. One that's in memory opens as an ETS table does.
+
+A table that doesn't answer within half a second, a tenth of the runtime's `:timeout`, is
+first in the list, with an error. So is one whose file fails while it's read, but only that
+once: DETS doesn't report it to later reads. Where Mnesia isn't in the release or doesn't
+run, a note below the list says so. The page never starts it.
+
 ## One ETS table
 
-Pick a table on **ETS** to open it on its own node. The page shows its name, ID, type,
+Pick an ETS table on **Tables**, or a Mnesia table in memory, to open it on its own node. The page shows its name, ID, type,
 protection, size and memory, and the processes around it, which lead to their page on
 **Processes**:
 

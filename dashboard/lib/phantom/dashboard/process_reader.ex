@@ -119,19 +119,22 @@ defmodule Phantom.Dashboard.ProcessReader do
   defp monitored_by({:ok, row}), do: row.monitored_by
   defp monitored_by({:error, _why}), do: []
 
-  @doc "Puts the name of each row's owner in it, as `owner_name`."
+  @doc "Puts the name of each row's owner in it, as `owner_name`, if it has one."
   def put_owner_names(rows, opts) do
-    found = read(Enum.map(rows, &owner/1), opts)
+    found = read(for(%{owner: _pid} = row <- rows, do: owner(row)), opts)
+    Enum.map(rows, &put_owner_name(&1, found))
+  end
 
-    for row <- rows do
-      {_node, pid} = owner = owner(row)
+  defp put_owner_name(%{owner: _pid} = row, found) do
+    {_node, pid} = owner = owner(row)
 
-      case found[owner] do
-        {:ok, process} -> Map.put(row, :owner_name, name(process))
-        {:error, _why} -> Map.put(row, :owner_name, pid)
-      end
+    case found[owner] do
+      {:ok, process} -> Map.put(row, :owner_name, name(process))
+      {:error, _why} -> Map.put(row, :owner_name, pid)
     end
   end
+
+  defp put_owner_name(row, _found), do: row
 
   defp owner(row), do: {row.node, local_pid(row.owner)}
 

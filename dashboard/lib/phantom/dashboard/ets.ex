@@ -1,8 +1,8 @@
 defmodule Phantom.Dashboard.ETS do
   @moduledoc """
-  The dashboard's ETS page: a node's largest ETS tables, with who owns them,
-  and any one of them in detail, with the processes around it. It never shows
-  what's in them.
+  The dashboard's Tables page: a node's largest ETS, DETS and Mnesia tables, with
+  who owns the ETS ones, and any one of those in detail, with the processes around
+  it. It never shows what's in a table, and never starts Mnesia.
 
   Show it in a LiveView of your own with only an `id`. That LiveView decides
   who may see it:
@@ -22,7 +22,8 @@ defmodule Phantom.Dashboard.ETS do
   alias Phantom.Dashboard.ProcessReader
   alias Phantom.Tools.Runtime
 
-  @default_sort {"memory", :desc}
+  @default_sort {"bytes", :desc}
+  @kinds %{"ets" => "ETS", "dets" => "DETS", "mnesia" => "Mnesia"}
 
   @impl true
   def mount(socket), do: {:ok, assign(socket, table: nil, base_path: nil, sort: @default_sort)}
@@ -38,7 +39,7 @@ defmodule Phantom.Dashboard.ETS do
     do: {:noreply, Page.update(%{table: nil}, socket, &read/1)}
 
   def handle_event("sort", %{"by" => by}, socket)
-      when by in ~w[name node owner type size memory],
+      when by in ~w[name node kind owner type size bytes],
       do: {:noreply, socket |> assign(sort: toggle_sort(socket.assigns.sort, by)) |> read()}
 
   def handle_event(event, params, socket),
@@ -51,7 +52,8 @@ defmodule Phantom.Dashboard.ETS do
     do: Page.read(socket, :detail, &ETSReader.on_each_node/2, %{"table" => table})
 
   defp read_tables(args, opts) do
-    with {:ok, result} <- args |> Runtime.ets(opts) |> Page.without_count_note(),
+    with {:ok, result} <-
+           args |> Map.put("kind", "all") |> Runtime.ets(opts) |> Page.without_count_note(),
          do: {:ok, %{result | rows: ProcessReader.put_owner_names(result.rows, opts)}}
   end
 
@@ -91,65 +93,107 @@ defmodule Phantom.Dashboard.ETS do
     <.page
       :let={tables}
       id={@id}
-      title="ETS"
+      title="Tables"
       nodes={@nodes}
       selected={@selected}
       picker_target={@picker_target}
       myself={@myself}
       result={@tables}
+      notes_below
     >
       <:meta :let={tables}>
         <span :if={tables.rows != []}>{top(tables, "table", "tables")}, {first(tables.sort)}</span>
       </:meta>
       <div :if={tables.rows != []} class="scroll">
-        <table>
-          <thead>
-            <tr>
-              <.sort_header by="name" sort={tables.sort} myself={@myself}>Table</.sort_header>
-              <.sort_header :if={@selected == "all"} by="node" sort={tables.sort} myself={@myself}>
-                Node
-              </.sort_header>
-              <.sort_header by="owner" sort={tables.sort} myself={@myself}>Owner</.sort_header>
-              <.sort_header by="type" sort={tables.sort} myself={@myself}>Type</.sort_header>
-              <.sort_header by="size" sort={tables.sort} myself={@myself} class="num">
-                Size
-              </.sort_header>
-              <.sort_header by="memory" sort={tables.sort} myself={@myself} class="num">
-                Memory
-              </.sort_header>
-            </tr>
-          </thead>
-          <tbody>
-            <tr :for={table <- tables.rows}>
-              <td class="wrap">
-                <button
-                  type="button"
-                  class="link"
-                  phx-click="open_table"
-                  phx-value-table={ETSReader.ref(table)}
-                  phx-value-node={table.node}
-                  phx-target={@picker_target}
-                >
-                  <code>{table.name}</code>
-                </button>
-              </td>
-              <td :if={@selected == "all"}>{table.node}</td>
-              <td class="wrap"><code>{table.owner_name}</code></td>
-              <td>{table.type}</td>
-              <td class="num">{format_number(table.size)}</td>
-              <td class="num"><.quantity text={format_bytes(table.memory)} /></td>
-            </tr>
-          </tbody>
-        </table>
+        <.list {assigns} tables={tables} copies?={Enum.any?(tables.rows, & &1[:copies])} />
       </div>
     </.page>
     """
   end
 
-  defp first({"memory", :asc}), do: "least memory first"
-  defp first({"memory", :desc}), do: "most memory first"
-  defp first({"size", :asc}), do: "fewest rows first"
-  defp first({"size", :desc}), do: "most rows first"
+  defp list(assigns) do
+    ~H"""
+    <table>
+      <thead>
+        <tr>
+          <.sort_header by="name" sort={@tables.sort} myself={@myself}>Table</.sort_header>
+          <.sort_header :if={@selected == "all"} by="node" sort={@tables.sort} myself={@myself}>
+            Node
+          </.sort_header>
+          <.sort_header by="kind" sort={@tables.sort} myself={@myself}>Kind</.sort_header>
+          <.sort_header by="owner" sort={@tables.sort} myself={@myself}>Owner</.sort_header>
+          <.sort_header by="type" sort={@tables.sort} myself={@myself}>Type</.sort_header>
+          <.sort_header by="size" sort={@tables.sort} myself={@myself} class="num">
+            Objects
+          </.sort_header>
+          <.sort_header by="bytes" sort={@tables.sort} myself={@myself} class="num">
+            Size
+          </.sort_header>
+          <th :if={@copies?} class="after-num">Nodes with a copy</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr :for={table <- @tables.rows}>
+          <td class="wrap">
+            <.table_name table={table} ref={opened_by(table)} picker_target={@picker_target} />
+          </td>
+          <td :if={@selected == "all"}>{table.node}</td>
+          <td>
+            {kind(table.kind)}
+            <small :if={table[:storage]}>{ETSReader.storage(table.storage)}</small>
+          </td>
+          <td class="wrap"><code :if={table[:owner_name]}>{table.owner_name}</code></td>
+          <td>{table.type}</td>
+          <%= if table[:error] do %>
+            <td colspan="2" class="num bad">{:string.titlecase(table.error)}</td>
+          <% else %>
+            <td class="num">{format_number(table.size)}</td>
+            <td class="num">
+              <.quantity :if={table.bytes} text={format_bytes(table.bytes)} />
+              <small :if={on_disk?(table)}>on disk</small>
+            </td>
+          <% end %>
+          <td :if={@copies?} class="wrap after-num">{Enum.join(table[:copies] || [], ", ")}</td>
+        </tr>
+      </tbody>
+    </table>
+    """
+  end
+
+  defp table_name(%{ref: nil} = assigns), do: ~H"<code>{@table.name}</code>"
+
+  defp table_name(assigns) do
+    ~H"""
+    <button
+      type="button"
+      class="link"
+      phx-click="open_table"
+      phx-value-table={@ref}
+      phx-value-node={@table.node}
+      phx-target={@picker_target}
+    >
+      <code>{@table.name}</code>
+    </button>
+    """
+  end
+
+  # Mnesia's tables in memory are ETS tables too, of the same name.
+  defp opened_by(%{kind: "ets"} = table), do: ETSReader.ref(table)
+
+  defp opened_by(%{storage: storage, error: nil, name: name})
+       when storage in ~w[ram_copies disc_copies],
+       do: name
+
+  defp opened_by(_table), do: nil
+
+  defp kind(kind), do: @kinds[kind]
+
+  defp on_disk?(table), do: table.kind == "dets" or table[:storage] == "disc_only_copies"
+
+  defp first({"bytes", :asc}), do: "smallest first"
+  defp first({"bytes", :desc}), do: "largest first"
+  defp first({"size", :asc}), do: "fewest objects first"
+  defp first({"size", :desc}), do: "most objects first"
   defp first({text, :asc}), do: "#{text}s from A to Z"
   defp first({text, :desc}), do: "#{text}s from Z to A"
 end

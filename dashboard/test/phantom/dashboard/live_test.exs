@@ -56,7 +56,7 @@ defmodule Phantom.Dashboard.LiveTest do
           os: "OS",
           processes: "Processes",
           supervisors: "Supervisors",
-          ets: "ETS",
+          ets: "Tables",
           ports: "Ports",
           errors: "Errors",
           "call-latency": "Call latency",
