@@ -290,7 +290,7 @@ defmodule Phantom.Tools.Runtime do
 
   Arguments: `"order_by"` (`"memory"`, `"total_heap_size"`, `"reductions"` or
   `"message_queue_len"`), `"group_by"` (`"initial_call"`, `"registered_name"`
-  or `"application"`), `"registered_name"`, `"initial_call"`,
+  or `"application"`), `"name"`, `"registered_name"`, `"initial_call"`,
   `"application"`, `"live_view"`, `"limit"`, `"window_ms"` and `"nodes"`. From
   code only, also `"direction"`: `"desc"`, the default, or `"asc"`, which ranks the
   smallest first.
@@ -307,6 +307,7 @@ defmodule Phantom.Tools.Runtime do
     direction = direction(args["direction"])
 
     collect_opts = %{
+      name: args["name"],
       registered_name: args["registered_name"],
       initial_call: args["initial_call"],
       application: args["application"],
@@ -1075,7 +1076,7 @@ defmodule Phantom.Tools.Runtime do
           tool :runtime_processes,
             description: """
             Processes ranked by memory, heap size, reductions or message queue length, \
-            optionally filtered by registered name, initial call or application, or \
+            optionally filtered by name, label, initial call or application, or \
             grouped by one of those with counts and sums. With live_view, only one \
             LiveView's processes. With window_ms, ranks by the change over that \
             window (*_delta fields), which finds what is busy or growing now. Each \
@@ -1091,6 +1092,11 @@ defmodule Phantom.Tools.Runtime do
             field :group_by, :string,
               enum: ~w[initial_call registered_name application],
               description: "Group processes by this field, with counts and sums."
+
+            field :name, :string,
+              description:
+                "Only processes whose label, registered name or initial call contains this, " <>
+                  "in uppercase or lowercase."
 
             field :registered_name, :string,
               description: "Only processes whose registered name contains this."

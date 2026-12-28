@@ -569,6 +569,50 @@ defmodule Phantom.Tools.RuntimeTest do
       assert row.label == ~s({Phoenix.LiveView, ShopWeb.HomeLive, "lv:phx-1"})
     end
 
+    test "finds a part of the label, the registered name or the initial call", ctx do
+      named = labeled(nil, :"#{ctx.test} Pricing")
+      labeled = labeled({:import_job, ctx.test}, :"#{ctx.test} labeled")
+      holder = start_supervised!({Holder, nil})
+
+      for {name, pid} <- [
+            {"#{ctx.test} Pricing", named},
+            {"{:import_job, :\"#{ctx.test}", labeled},
+            {"RuntimeTest.Holder.init", holder}
+          ],
+          name <- [name, String.upcase(name)] do
+        pid = inspect(pid)
+
+        assert %{rows: [%{pid: ^pid}]} =
+                 ctx.session |> call_tool(:runtime_processes, %{name: name}) |> structured()
+      end
+    end
+
+    test "finds a name together with another filter only where both match", ctx do
+      labeled({:import_job, 1}, :"#{ctx.test} one")
+      two = labeled({:import_job, 2}, :"#{ctx.test} two")
+
+      find = fn name ->
+        args = %{name: name, registered_name: "#{ctx.test} two"}
+        ctx.session |> call_tool(:runtime_processes, args) |> structured()
+      end
+
+      assert %{rows: [row]} = find.("import_job")
+      assert row.pid == inspect(two)
+      assert %{rows: []} = find.("{:import_job, 1}")
+    end
+
+    test "finds no process by the masked ID in a Phoenix socket's label", ctx do
+      labeled({Phoenix.Socket, MyApp.UserSocket, "users_sessions:c3VwZXI"}, :"#{ctx.test}")
+
+      find = fn name ->
+        args = %{name: name, registered_name: "#{ctx.test}"}
+        ctx.session |> call_tool(:runtime_processes, args) |> structured()
+      end
+
+      assert %{rows: [_]} = find.("users_sessions:")
+      assert %{rows: []} = find.("c3VwZXI")
+    end
+
     test "ranks by heap size, in words as runtime_process has it", ctx do
       small = labeled(:small, :"#{ctx.test} small")
 
@@ -621,7 +665,9 @@ defmodule Phantom.Tools.RuntimeTest do
       assert waiting.(Map.merge(args, %{"direction" => "asc", "limit" => 2})) == [9, 10]
     end
 
-    test "answers a node on 0.10.0-rc.1, which sends no live_view or direction", %{test: test} do
+    test "answers a node on 0.10.0-rc.1, which sends no live_view, name or direction", %{
+      test: test
+    } do
       labeled(:rc_1, :"#{test}")
 
       opts = %{
