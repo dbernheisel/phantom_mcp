@@ -47,6 +47,19 @@ defmodule Phantom.SessionInactivityTest do
     assert is_integer(Process.read_timer(state.timer))
   end
 
+  test "its label has only the end of the session's ID, which lets whoever has it act as the client" do
+    for {id, ending} <- [{"0197f1c0-5a10-7000-8000-0000a90c11e2", "…a90c11e2"}, {"short-id", "…"}] do
+      pid =
+        start_supervised!(
+          {Task, fn -> Session.start_loop(session: Session.new(id), timeout: @timeout) end},
+          id: id
+        )
+
+      :sys.get_state(pid)
+      assert :proc_lib.get_label(pid) == {Session, ending}
+    end
+  end
+
   test "progress replaces the timer and ignores its queued timeout", ctx do
     pid = start_session(ctx)
     before = :sys.get_state(pid)

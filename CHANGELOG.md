@@ -7,6 +7,8 @@
   logs a warning when others have access to it, and `chmod 700` closes it.
 - Security: `runtime_ports` shows only the program of a port that runs a command. The
   rest can hold a secret.
+- Security: the label of a session's process has only the last 8 characters of the
+  session's ID. Whoever has a whole one can act as that client.
 - New: five runtime tools. The [Runtime Tools](guides/runtime_tools.md) guide describes
   each.
   - `runtime_system`: the OTP, Elixir, Phoenix and app versions, and every loaded
