@@ -28,11 +28,11 @@ defmodule Phantom.Dashboard.Page do
   end
 
   # What the page is about: the node picked, on Processes the one opened or the LiveView
-  # whose processes it lists, on Session trace the ID to find, on Ports and Tables the one
-  # opened, and on Tables the kind listed. Processes and Session trace match on it.
+  # whose processes it lists, on Session trace the ID to find, and on Ports and ETS the one
+  # opened.
   defp shown(assigns) do
     {assigns.selected, assigns[:process], assigns[:find], assigns[:live_view], assigns[:port],
-     {assigns[:table_kind], assigns[:table]}}
+     assigns[:table]}
   end
 
   defp defaults(%{assigns: %{selected: _node}}, _opens_on), do: %{}

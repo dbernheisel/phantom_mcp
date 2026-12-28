@@ -15,8 +15,8 @@
     One with a label shows the label first, with its name or pid in parentheses. Labels
     show as they are, but for the ID in a Phoenix socket's label.
   - Supervisors: each application's supervision tree, as a table or a map.
-  - Tables: the ETS tables with their memory and owners, and any one in detail, and the DETS
-    and Mnesia tables with their size, never the contents.
+  - Tables: the largest ETS, DETS and Mnesia tables in one list, with the owners of the ETS
+    ones, and any one of those in detail, never the contents.
   - Ports: ports and sockets, any one in detail, and on request their bytes per second.
   - Errors: the errors logged, grouped. `Phantom.Tools.Runtime.ErrorBuffer` keeps them.
   - Call latency: how long one GenServer's messages wait and take, when you ask.
