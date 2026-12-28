@@ -50,7 +50,8 @@ defmodule Phantom.Dashboard.SystemTest do
     assert has_element?(view, ".notes", "Cut the applications to fit")
   end
 
-  test "counts each node's applications while it shows more than one" do
+  # The page of two nodes while their processes are counted.
+  defp render_counting(counts) do
     app = %{name: "elixir", version: "1.20.2", description: "elixir", started: true}
 
     row = %{
@@ -73,21 +74,57 @@ defmodule Phantom.Dashboard.SystemTest do
       took_ms: 10
     }
 
-    headings =
-      (&Phantom.Dashboard.System.render/1)
-      |> render_component(%{
-        id: "system",
-        myself: %Phoenix.LiveComponent.CID{cid: 1},
-        picker_target: nil,
-        nodes: ["a@host", "b@host"],
-        selected: "all",
-        sort: {"name", :asc},
-        system: AsyncResult.ok(result)
-      })
-      |> LazyHTML.from_fragment()
-      |> LazyHTML.query("h2")
-      |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.join(" ")))
+    (&Phantom.Dashboard.System.render/1)
+    |> render_component(%{
+      id: "system",
+      myself: %Phoenix.LiveComponent.CID{cid: 1},
+      picker_target: nil,
+      nodes: ["a@host", "b@host"],
+      selected: "all",
+      sort: nil,
+      system: AsyncResult.ok(result),
+      counts: counts
+    })
+    |> LazyHTML.from_fragment()
+  end
 
+  defp texts(page, selector) do
+    page
+    |> LazyHTML.query(selector)
+    |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.join(" ")))
+  end
+
+  test "counts each node's applications while it shows more than one" do
+    headings = AsyncResult.loading() |> render_counting() |> texts("h2")
     assert headings == ["a@host 1 application", "b@host 1 of 90 applications"]
+  end
+
+  test "lists the applications while it counts their processes" do
+    page = render_counting(AsyncResult.loading())
+    assert texts(page, "tbody td:first-child") == ["elixir", "elixir"]
+    refute "Processes" in texts(page, "th")
+    assert "Counting each application's processes…" in texts(page, "[role=status]")
+    assert "Counting…" in texts(page, "header button")
+    assert texts(page, "header button[phx-click=recount]") == []
+  end
+
+  test "keeps the counts from before when a count fails" do
+    count = %{key: "elixir", count: 4, memory: 2_048, message_queue_len: 0}
+
+    counted =
+      AsyncResult.ok(%{
+        by_node: %{"a@host" => %{rows: [count], notes: [], errors: []}},
+        processes: 4,
+        read_at: DateTime.utc_now(),
+        took_ms: 10
+      })
+
+    page = counted |> AsyncResult.failed({:exit, :killed}) |> render_counting()
+
+    assert texts(page, "[role=alert]") == [
+             "Couldn't count the processes. These are the counts from before."
+           ]
+
+    assert "2.0 KB" in texts(page, "td.num")
   end
 end

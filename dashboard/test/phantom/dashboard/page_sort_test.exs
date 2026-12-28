@@ -441,7 +441,8 @@ defmodule Phantom.Dashboard.PageSortTest do
   end
 
   describe "System" do
-    defp seed_system(node, apps) do
+    # Without `counts`, the page has only the applications.
+    defp seed_system(node, apps, counts \\ nil) do
       apps =
         for {name, version, description, started} <- apps,
             do: %{name: name, version: version, description: description, started: started}
@@ -455,7 +456,22 @@ defmodule Phantom.Dashboard.PageSortTest do
         applications: apps
       }
 
-      Stub.answer(node, Collect, :system, [row])
+      count_rows = for {name, count} <- counts || %{}, do: Map.put(count, :key, name)
+
+      Stub.answer(
+        node,
+        Collect,
+        :system,
+        [row],
+        counts &&
+          """
+          def processes(_opts) do
+            rows = for row <- #{inspect(count_rows)}, do: Map.put(row, :node, node())
+            %{rows: rows, total: length(rows), notes: []}
+          end
+          """
+      )
+
       Enum.map(apps, &Map.put(&1, :id, &1.name))
     end
 
@@ -478,6 +494,30 @@ defmodule Phantom.Dashboard.PageSortTest do
       assert_sorts(view, seeds, [
         {"Application", & &1.name},
         {"Version", &Enum.find_index(~w[1.9.0 1.10.0 2.0.0], fn vsn -> vsn == &1.version end)},
+        {"Description", & &1.description},
+        {"Started", & &1.started}
+      ])
+    end
+
+    test "sorts by each count", %{nodes: [node, _other]} do
+      counts = %{
+        "bandit" => %{count: 12, memory: 900 * 1_024, message_queue_len: 3},
+        "mint" => %{count: 2, memory: 2 * 1_024 ** 2, message_queue_len: 40},
+        "plug" => %{count: 100, memory: 10_000, message_queue_len: 0}
+      }
+
+      seeds = seed_system(node, @apps ++ [{"zlib", "1.0", "Unused", true}], counts)
+      view = open("system", node)
+      assert marked(view) == [{"Memory", "descending"}]
+      assert cells(view, "tbody td:first-child") == ~w[mint bandit plug zlib]
+
+      assert_sorts(view, seeds, [
+        {"Application", & &1.name},
+        {"Processes", &counts[&1.name][:count]},
+        {"Memory", &counts[&1.name][:memory]},
+        {"Messages waiting", &counts[&1.name][:message_queue_len]},
+        {"Version",
+         &Enum.find_index(~w[1.0 1.9.0 1.10.0 2.0.0], fn vsn -> vsn == &1.version end)},
         {"Description", & &1.description},
         {"Started", & &1.started}
       ])

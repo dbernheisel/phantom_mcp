@@ -8,7 +8,8 @@
   have is dimmed in the sidebar and says what to add.
   - Worth a look: what needs someone on any node, worst first. The dashboard opens on it.
   - Overview: uptime, memory, allocators, and counts against their limits.
-  - System: versions, loaded applications, and the environment variables you name in `:env_keys`.
+  - System: versions, loaded applications with their processes, memory and messages waiting,
+    and the environment variables you name in `:env_keys`.
   - OS: the machine's CPU, memory, swap and disks. It needs `os_mon`.
   - Processes: the busiest processes, and any one in detail, with a map of those around it.
     One with a label shows the label first, with its name or pid in parentheses. Labels
