@@ -12,6 +12,8 @@ defmodule Phantom.TelemetryTest.Router do
   alias Phantom.Tasks
   alias Phantom.Tool
 
+  import Plug.Conn, only: [get_req_header: 2]
+
   @created_at ~U[2026-12-23 10:30:00Z]
 
   @form Elicit.form(%{
@@ -72,6 +74,15 @@ defmodule Phantom.TelemetryTest.Router do
 
   @description "The settings"
   resource "myapp://settings", :settings, mime_type: "text/plain"
+
+  def connect(session, %Plug.Conn{} = conn) do
+    case get_req_header(conn, "x-principal") do
+      [principal] -> {:ok, Session.put_principal(session, principal)}
+      [] -> {:ok, session}
+    end
+  end
+
+  def connect(session, _stdio), do: {:ok, session}
 
   def ok(_params, session), do: {:reply, Tool.text("héllo"), session}
 
@@ -234,9 +245,12 @@ defmodule Phantom.TelemetryTest do
 
   defp modern(id, method, params, opts \\ []) do
     {meta, opts} = Keyword.pop(opts, :meta, %{})
+    {principal, opts} = Keyword.pop(opts, :principal)
     name = params["name"] || params["uri"] || params["taskId"] || ""
 
     headers = fn conn ->
+      conn = if principal, do: put_req_header(conn, "x-principal", principal), else: conn
+
       conn
       |> put_req_header("mcp-protocol-version", "2026-07-28")
       |> put_req_header("mcp-method", method)
@@ -1011,6 +1025,39 @@ defmodule Phantom.TelemetryTest do
       assert %{outcome: :exception, mcp_session_id: "header"} = ended(ref, "boom #{id}")
       modern("ask #{id}", "tools/call", tool("ask_briefly"), session_id: "header")
       assert %{mcp_session_id: "header"} = requested(ref, "ask #{id}")
+    end
+  end
+
+  describe "the principal" do
+    test "is the one that connect/2 set, or nil", %{ref: ref, id: id} do
+      modern("ada #{id}", "tools/call", tool("ok"), principal: "user:ada")
+      assert %{principal: "user:ada"} = ended(ref, "ada #{id}")
+      modern("boom #{id}", "tools/call", tool("boom"), principal: "user:ada")
+      assert %{outcome: :exception, principal: "user:ada"} = ended(ref, "boom #{id}")
+      modern("none #{id}", "tools/call", tool("ok"))
+      assert %{principal: nil} = ended(ref, "none #{id}")
+    end
+  end
+
+  describe "the error_message" do
+    test "is the text that a tool or Phantom answered with", %{ref: ref, id: id} do
+      modern("tool #{id}", "tools/call", tool("slow_error"))
+      assert %{outcome: :tool_error, error_message: "failed"} = ended(ref, "tool #{id}")
+      modern("text #{id}", "tools/call", tool("text_error"))
+      assert %{outcome: :jsonrpc_error, error_message: "just text"} = ended(ref, "text #{id}")
+      modern("unknown #{id}", "tools/call", tool("missing"))
+
+      assert %{outcome: :jsonrpc_error, error_message: "" <> message} =
+               ended(ref, "unknown #{id}")
+
+      assert message != ""
+    end
+
+    test "is nil for a call that worked, and one that raised", %{ref: ref, id: id} do
+      modern("ok #{id}", "tools/call", tool("ok"))
+      assert %{outcome: :ok, error_message: nil} = ended(ref, "ok #{id}")
+      modern("boom #{id}", "tools/call", tool("boom"))
+      assert %{outcome: :exception, error_message: nil} = ended(ref, "boom #{id}")
     end
   end
 

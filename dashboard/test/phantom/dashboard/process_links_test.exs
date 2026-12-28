@@ -298,7 +298,7 @@ defmodule Phantom.Dashboard.ProcessLinksTest do
       assert path in drawn_links(view)
     end
 
-    test "lists each of several that the diagram draws as one box" do
+    test "lists and draws each of several that run the same" do
       pid = agent()
       watchers = for _ <- 1..3, do: Busy.watch(pid)
       on_exit(fn -> Enum.each(watchers, &Busy.kill/1) end)
@@ -306,17 +306,16 @@ defmodule Phantom.Dashboard.ProcessLinksTest do
 
       paths = for {path, _text} <- links(view, @around, "Monitored by"), do: path
       assert Enum.sort(paths) == watchers |> Enum.map(&path/1) |> Enum.sort()
-      assert source(view) =~ "3 processes"
-      for path <- paths, do: refute(path in drawn_links(view))
+      for path <- paths, do: assert(path in drawn_links(view))
     end
 
-    test "lists the first 50 of a kind, and how many more there are" do
+    test "lists the first 250 of a kind, and how many more there are" do
       pid = agent()
-      watchers = for _ <- 1..60, do: Busy.watch(pid)
+      watchers = for _ <- 1..260, do: Busy.watch(pid)
       on_exit(fn -> Enum.each(watchers, &Busy.kill/1) end)
       view = open_process(pid)
 
-      assert length(links(view, @around, "Monitored by")) == 50
+      assert length(links(view, @around, "Monitored by")) == 250
       assert view |> cell(@around, "Monitored by") |> text() =~ ~r/and 10 more$/
     end
 

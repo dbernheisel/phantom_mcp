@@ -227,6 +227,79 @@ defmodule Phantom.Dashboard.CallsTest do
     end
   end
 
+  describe "the calls of one caller" do
+    defp pick_caller(view, name) do
+      [value] =
+        for option <-
+              view
+              |> render()
+              |> LazyHTML.from_fragment()
+              |> LazyHTML.query("#calls-caller option"),
+            LazyHTML.text(option) =~ name,
+            value <- LazyHTML.attribute(option, "value"),
+            do: value
+
+      view |> element("#calls-caller") |> render_change(%{"caller" => value})
+      render_async(view, @timeout)
+      value
+    end
+
+    test "are the only ones counted once that caller is picked" do
+      for _call <- 1..2, do: record(principal: "user:ada")
+      record(principal: "user:ada", client_version: "2.4.0", outcome: :tool_error)
+      record(principal: "user:grace", name: "greet", outcome: :tool_error)
+      record(principal: nil, client_name: nil, name: "echo")
+
+      view = open()
+      assert length(rows(view)) == 3
+
+      assert texts(view, "#calls-caller option") == [
+               "All",
+               "acme-support, user:ada (3)",
+               "Gave no name (1)",
+               "acme-support, user:grace (1)"
+             ]
+
+      pick_caller(view, "user:ada")
+      assert ["refund_order tools/call 3 33.3% " <> _rest] = rows(view)
+      assert [failure] = failures(view)
+      assert failure =~ "refund_order"
+      assert has_element?(view, "#calls header", "3 calls")
+
+      pick_caller(view, "All")
+      assert length(rows(view)) == 3
+    end
+
+    test "stay picked on Refresh, also once the history has dropped them" do
+      record(principal: "user:ada")
+      record(principal: "user:grace")
+      view = open()
+      pick_caller(view, "user:ada")
+
+      History.trim(0)
+      record(principal: "user:grace")
+      click(view, "#calls header button", "Refresh")
+      assert has_element?(view, "#calls", "No calls from this caller")
+      pick_caller(view, "All")
+      assert length(rows(view)) == 1
+    end
+
+    test "open in order in Session trace, without the principal in the address" do
+      record(principal: "ada@example.com")
+      record(principal: "user:grace")
+      view = open()
+      caller = pick_caller(view, "ada@example.com")
+      refute caller =~ "ada"
+      click(view, "#calls a", "Show these in order")
+      assert_patch(view, "/runtime/session-trace?caller=#{caller}")
+    end
+
+    test "aren't a choice when there's one caller" do
+      record([])
+      refute has_element?(open(), "#calls-caller")
+    end
+  end
+
   describe "a call that asked the client a question" do
     setup do
       record(name: "ask", outcome: :ok)
@@ -439,6 +512,21 @@ defmodule Phantom.Dashboard.CallsTest do
       assert has_element?(view, ".more")
     end
 
+    test "has the text of its error, when that's recorded" do
+      message = "A trace is already running.\nTry again when it ends."
+      view = open_failure(outcome: :tool_error, stacktrace: nil, error_message: message)
+      assert [row] = failures(view)
+      assert row =~ "A trace is already running."
+      refute row =~ "Try again"
+      assert has_element?(view, ".more pre", "Try again when it ends.")
+      refute has_element?(view, ".more", "error_messages: true")
+    end
+
+    test "says how to record the text of its error, when that's off" do
+      view = open_failure(outcome: :tool_error, stacktrace: nil)
+      assert has_element?(view, ".more", "error_messages: true")
+    end
+
     test "that isn't an exception has no stack trace" do
       view = open_failure(outcome: :tool_error, stacktrace: nil)
       assert has_element?(view, ".more h3", "Request")
@@ -511,7 +599,7 @@ defmodule Phantom.Dashboard.CallsTest do
     # Written whole it takes 400 MB, as each level is indented further.
     {pid, ref} =
       :erlang.spawn_opt(
-        fn -> exit({:read, CallReader.on_node("all", 5, {"at", :desc})}) end,
+        fn -> exit({:read, CallReader.on_node("all", 5, {"at", :desc}, nil)}) end,
         [:monitor, max_heap_size: %{size: 5_000_000, include_shared_binaries: true}]
       )
 

@@ -403,6 +403,43 @@ defmodule Phantom.Dashboard.History.CaptureTest do
     end
   end
 
+  describe "a call's principal" do
+    test "is kept for calls and other requests, and lists by it", %{id: id} do
+      modern("ada #{id}", "tools/call", tool("echo"), principal: "user:ada")
+      modern("list #{id}", "tools/list", %{}, principal: "user:ada")
+      modern("none #{id}", "tools/call", tool("echo"))
+
+      assert %{principal: "user:ada", name: "echo"} = entry(principal: "user:ada")
+      assert %{method: "tools/list"} = entry(principal: "user:ada", kind: :request)
+      assert %{principal: nil} = entry(principal: nil)
+    end
+  end
+
+  describe "the text of an error" do
+    test "isn't kept until that's turned on", %{id: id} do
+      modern(id, "tools/call", tool("slow_error"))
+      assert %{outcome: :tool_error} = entry = entry(name: "slow_error")
+      refute Map.has_key?(entry, :error_message)
+    end
+
+    test "is kept once it's on, but an exception's never is", %{id: id} do
+      Application.put_env(:phantom_mcp_dashboard, :history, error_messages: true)
+      modern("tool #{id}", "tools/call", tool("slow_error"))
+      assert %{error_message: "failed"} = entry(name: "slow_error")
+
+      modern("boom #{id}", "tools/call", tool("boom", %{"text" => "s3cret"}))
+      refute inspect(entry(name: "boom").error_class) =~ "s3cret"
+      refute Map.get(entry(name: "boom"), :error_message)
+    end
+
+    test "is cut when it's long" do
+      Application.put_env(:phantom_mcp_dashboard, :history, error_messages: true)
+      long = String.duplicate("é", 20_000)
+      stop(event(%{name: "long", outcome: :tool_error, error_message: long}))
+      assert byte_size(entry(name: "long").error_message) < 10_010
+    end
+  end
+
   describe "a call's client" do
     test "is kept for both protocols, and lists by name and version", %{id: id} do
       session_id = initialize(id)

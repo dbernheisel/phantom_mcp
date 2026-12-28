@@ -179,6 +179,19 @@ defmodule Phantom.Tools.Runtime.Collect do
     |> finish(opts, notes)
   end
 
+  # A named table is listed by its name, and another by its ID.
+  def ets_table(ref) do
+    low_priority()
+
+    rows =
+      for table <- :ets.all(),
+          inspect(table) == ref,
+          row = table_row(table),
+          do: Map.put(row, :fixed_by, fixed_by(table))
+
+    %{rows: rows, total: length(rows), notes: []}
+  end
+
   def ports(opts) do
     low_priority()
     ports = Port.list() ++ :socket.which_sockets()
@@ -475,6 +488,13 @@ defmodule Phantom.Tools.Runtime.Collect do
           size: info[:size],
           memory: info[:memory] * :erlang.system_info(:wordsize)
         }
+    end
+  end
+
+  defp fixed_by(table) do
+    case :ets.info(table, :safe_fixed) do
+      {_since, processes} -> for {pid, _times} <- processes, do: pid
+      _not_fixed_or_gone -> []
     end
   end
 

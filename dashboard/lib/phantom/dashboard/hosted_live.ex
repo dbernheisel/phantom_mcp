@@ -2,7 +2,7 @@ defmodule Phantom.Dashboard.HostedLive do
   @moduledoc false
   # Shows one of the application's LiveDashboard pages beside the dashboard's
   # own. It does for the page what LiveDashboard's PageLive does, except that it
-  # refreshes only when asked, and never allows destructive actions.
+  # refreshes only when asked.
   #
   # The page shares this LiveView's assigns, so all but the ones that PageBuilder
   # promises it are in `runtime_dashboard`.
@@ -56,7 +56,8 @@ defmodule Phantom.Dashboard.HostedLive do
             route: page.path,
             node: node,
             params: params,
-            info: params["info"]
+            info: params["info"],
+            allow_destructive_actions: session["allow_destructive_actions"]
           )
       )
 

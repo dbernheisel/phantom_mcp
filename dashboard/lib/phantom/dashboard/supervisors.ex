@@ -2,7 +2,8 @@ defmodule Phantom.Dashboard.Supervisors do
   @moduledoc """
   The dashboard's Supervisors page: one application's supervision tree on each
   node, with the processes linked to its workers that no supervisor started. A
-  tab for each node says how many of its children run and restart.
+  tab for each node says how many of its children run and restart. In the
+  dashboard, each of them leads to its process.
 
   It opens on the application your endpoint belongs to.
 
@@ -37,7 +38,9 @@ defmodule Phantom.Dashboard.Supervisors do
   def mount(socket) do
     app = Application.get_application(socket.endpoint) || :phantom_mcp_dashboard
     app = to_string(app)
-    {:ok, assign(socket, application: app, view: "table", map_script: nil, sort: nil)}
+
+    {:ok,
+     assign(socket, application: app, view: "table", map_script: nil, base_path: nil, sort: nil)}
   end
 
   @impl true
@@ -158,6 +161,7 @@ defmodule Phantom.Dashboard.Supervisors do
           application={@application}
           script={@view == "map" && @map_script}
           sort={@sort}
+          base_path={@base_path}
           myself={@myself}
         />
       </.page>
@@ -193,8 +197,12 @@ defmodule Phantom.Dashboard.Supervisors do
             <td class="wrap">
               <span :for={_level <- 1..row.level//1} class="indent"></span>
               <span :if={row.error} class="bad">Couldn't list the children: {row.error}</span>
-              <code :if={!row.error}>{row.name}</code>
-              <code :if={row.module not in [nil, row.name]} class="mute">{row.module}</code>
+              <.member_link
+                :if={!row.error}
+                member={member(row, row.name, @node)}
+                base_path={@base_path}
+              />
+              {" "}<code :if={row.module not in [nil, row.name]} class="mute">{row.module}</code>
             </td>
             <td>
               {kind(row.kind)}
@@ -210,7 +218,13 @@ defmodule Phantom.Dashboard.Supervisors do
   end
 
   defp tree(assigns) do
-    {boxes, edges, total} = SupervisorTree.map(assigns.read.tree)
+    %{read: read, node: node, base_path: base_path} = assigns
+    {boxes, edges, total} = SupervisorTree.map(read.tree)
+
+    boxes =
+      for box <- boxes,
+          do: Map.put(box, :href, box |> member(hd(box.lines), node) |> member_path(base_path))
+
     assigns = assign(assigns, boxes: boxes, edges: edges, total: total)
 
     ~H"""
@@ -223,10 +237,14 @@ defmodule Phantom.Dashboard.Supervisors do
       source={Flowchart.source(@boxes, @edges)}
       label={"The supervision tree of #{@application} on #{@node}: #{health(@read)}"}
       script={@script}
+      links={@base_path != nil}
     />
     <p class="mute">Solid arrow: supervises. Dashed line: linked, not supervised.</p>
     """
   end
+
+  defp member(%{ref: ref}, label, node),
+    do: %{label: label, open: ref && {:process, ref}, node: node}
 
   defp cut(assigns) do
     ~H"""

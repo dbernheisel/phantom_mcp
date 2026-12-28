@@ -84,6 +84,11 @@ defmodule Phantom.Router do
     its response, which is also how a `subscriptions/listen` ends. It's `:exception` in
     `[:phantom, :dispatch, :exception]`.
   - `:error_code` — the code of a JSON-RPC error, or `nil`.
+  - `:error_message` — the message of a JSON-RPC error, or the text of a result with
+    `isError`, or `nil`. Unlike `:params`, nothing in it is masked, so it can hold what
+    your handler put there. It's `nil` in `[:phantom, :dispatch, :exception]`.
+  - `:principal` — who is calling, as `Phantom.Session.put_principal/2` set it, or `nil`.
+    Under MCP `2026-07-28`, it's what ties the requests of one caller together.
   - `:request_id`, `:session_id` and `:protocol_version`. Under MCP `2026-07-28`
     each request has a session of its own, so group those by `:trace_id`, or by
     `:mcp_session_id` when the client sends one.
@@ -1097,6 +1102,10 @@ defmodule Phantom.Router do
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes, :runtime_ets]
 
+  Or all but some. A tool that a later version of Phantom adds is then mounted too:
+
+      mount_runtime_tools except: [:runtime_eval]
+
   Any other option is passed to the tools, such as `:max_rows` or `:timeout`:
 
       mount_runtime_tools only: [:runtime_eval], timeout: 5_000
@@ -1121,7 +1130,7 @@ defmodule Phantom.Router do
         mount_dev_tools repo: MyApp.Repo
       end
 
-  Takes `:only` and the options of `Phantom.Tools.Dev`, as
+  Takes `:only` or `:except`, and the options of `Phantom.Tools.Dev`, as
   `mount_runtime_tools/1` does.
   """
   defmacro mount_dev_tools(opts \\ []),

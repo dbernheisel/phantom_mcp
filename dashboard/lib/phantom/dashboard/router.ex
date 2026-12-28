@@ -28,6 +28,7 @@ defmodule Phantom.Dashboard.Router do
     :on_mount,
     :csp_nonce_assign_key,
     additional_pages: [],
+    allow_destructive_actions: false,
     live_session_name: :runtime_dashboard,
     live_socket_path: "/live",
     runtime_opts: []
@@ -62,6 +63,10 @@ defmodule Phantom.Dashboard.Router do
     them: `[checkouts: MyAppWeb.CheckoutsPage]`, or
     `[checkouts: {MyAppWeb.CheckoutsPage, opts}]`. They need
     `phoenix_live_dashboard` in your application. Default: none.
+  - `:allow_destructive_actions` - whether those pages may offer actions that
+    change something, as in `live_dashboard/2`. It also lets LiveDashboard's
+    details of a process, which such a page can open, kill that process. The
+    dashboard's own pages never change anything. Default: `false`.
   """
   defmacro runtime_dashboard(path, opts \\ []) do
     # Naming a hook here doesn't need it compiled before the router.
@@ -120,7 +125,8 @@ defmodule Phantom.Dashboard.Router do
       opts[:live_socket_path],
       nonce_keys(opts[:csp_nonce_assign_key]),
       opts[:runtime_opts],
-      pages
+      pages,
+      opts[:allow_destructive_actions]
     ]
 
     [own, hosted] =
@@ -142,7 +148,7 @@ defmodule Phantom.Dashboard.Router do
   # The paths of the dashboard and of its socket, as the browser sees them: with
   # the endpoint's own path, and for the dashboard, its scope's params filled in.
   # The dashboard's is empty at the root, since a link to `//page` is another host.
-  def __session__(conn, kind, live_socket_path, nonce_keys, runtime_opts, pages) do
+  def __session__(conn, kind, live_socket_path, nonce_keys, runtime_opts, pages, destructive?) do
     mounted_at = Enum.drop(conn.path_info, -page_depth(kind, conn.path_params))
 
     %{
@@ -150,7 +156,8 @@ defmodule Phantom.Dashboard.Router do
       "live_socket_path" => conn.private.phoenix_endpoint.path(live_socket_path),
       "csp_nonces" => Map.new(nonce_keys, fn {tag, key} -> {tag, conn.assigns[key]} end),
       "runtime_opts" => runtime_opts,
-      "additional_pages" => HostedPages.init(pages)
+      "additional_pages" => HostedPages.init(pages),
+      "allow_destructive_actions" => destructive?
     }
   end
 

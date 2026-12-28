@@ -43,8 +43,9 @@ defmodule Phantom.Dashboard.Flowchart do
   The Mermaid text of a flowchart.
 
   A box has an `:id`, its `:lines` of text, and optionally the `:group` it's
-  drawn in, the `:href` it links to, and a `:level` of `:hot` or `:warn`, which the
-  stylesheet finds at the start of its ID. An edge is `{from, kind, to}`.
+  drawn in, the `:href` it links to, and a `:level` of `:hot` or `:warn`, or a `:tie` to the
+  box it's around: `:link`, or `:apart`, which is drawn as a pill. The stylesheet finds
+  either at the start of its ID. An edge is `{from, kind, to}`.
   """
   def source(boxes, edges) do
     ids = Map.new(boxes, &{&1.id, drawn_id(&1)})
@@ -66,12 +67,16 @@ defmodule Phantom.Dashboard.Flowchart do
     |> Enum.map_join(&(&1 <> "\n"))
   end
 
-  defp box(box), do: ~s(#{drawn_id(box)}["#{Enum.map_join(box.lines, "<br/>", &escape/1)}"])
+  defp box(%{tie: :apart} = box), do: ~s{#{drawn_id(box)}(["#{text(box)}"])}
+  defp box(box), do: ~s(#{drawn_id(box)}["#{text(box)}"])
+
+  defp text(box), do: Enum.map_join(box.lines, "<br/>", &escape/1)
 
   # An address is already encoded, but for what the host's path has in it.
   defp link(id, href), do: ~s(click #{id} href "#{URI.encode(href, &(&1 not in ~c("\n\r)))}")
 
   defp drawn_id(%{level: level, id: id}) when level != nil, do: "#{level}_#{id}"
+  defp drawn_id(%{tie: tie, id: id}), do: "#{tie}_#{id}"
   defp drawn_id(%{id: id}), do: id
 
   @doc "A text for a diagram. It can hold anything, so all but the plainest characters are entities."

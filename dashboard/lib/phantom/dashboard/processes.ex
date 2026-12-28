@@ -89,7 +89,7 @@ defmodule Phantom.Dashboard.Processes do
 
   # Another column of the same process shows what was read until it's read again.
   defp read(%{assigns: %{process: process, read: read}} = socket) do
-    keep? = match?({_node, ^process, _find, _live_view, _port}, read)
+    keep? = match?({_node, ^process, _find, _live_view, _port, _table}, read)
     args = %{"process" => process}
     Page.read(socket, :detail, &ProcessReader.on_each_node/2, args, keep: keep?)
   end
@@ -410,26 +410,8 @@ defmodule Phantom.Dashboard.Processes do
       pid: if(leader.kind == :named, do: ProcessReader.local_pid(row.group_leader))
     }
 
-    ~H"{opening(@leader, @base_path)} <code :if={@pid}>{@pid}</code>"
+    ~H"<.member_link member={@leader} base_path={@base_path} /> <code :if={@pid}>{@pid}</code>"
   end
-
-  # A process or a port, which links to its page when the dashboard is around it.
-  defp opening(member, base_path) do
-    assigns = %{label: member.label, path: path(member, base_path)}
-
-    if assigns.path,
-      do: ~H"<.link patch={@path}><code>{@label}</code></.link>",
-      else: ~H"<code>{@label}</code>"
-  end
-
-  defp path(_member, nil), do: nil
-  defp path(%{open: nil}, _base_path), do: nil
-
-  defp path(%{open: {:process, ref}, node: node}, base_path),
-    do: page_path(base_path, %{path: "processes"}, node, ref)
-
-  defp path(%{open: {:port, _ref} = port, node: node}, base_path),
-    do: page_path(base_path, %{path: "ports"}, node, nil, port)
 
   defp processes_count(list), do: count(length(Enum.uniq(list)), "process", "processes")
 
@@ -457,7 +439,7 @@ defmodule Phantom.Dashboard.Processes do
         <tbody>
           <tr :for={{heading, members, more} <- members(@row)}>
             <th scope="row">{heading}</th>
-            <td phx-no-format><%= for {member, index} <- Enum.with_index(members) do %>{if index > 0, do: ", "}{opening(member, @base_path)}<% end %>{if more > 0, do: " and #{format_number(more)} more"}</td>
+            <td phx-no-format><%= for {member, index} <- Enum.with_index(members) do %>{if index > 0, do: ", "}<.member_link member={member} base_path={@base_path} /><% end %>{if more > 0, do: " and #{format_number(more)} more"}</td>
           </tr>
         </tbody>
       </table>
@@ -474,10 +456,18 @@ defmodule Phantom.Dashboard.Processes do
       script={@script}
       links={@base_path != nil}
     />
-    <p class="mute">
-      Solid arrow: supervises. Plain line: linked. Dashed: monitors, which is how a caller waits for a
-      reply.
-    </p>
+    <ul class="legend">
+      <li>
+        <i class="link" aria-hidden="true"></i>
+        Linked, solid line: when one crashes, the other exits too, unless it traps exits. An arrow
+        leads from a supervisor to its child.
+      </li>
+      <li>
+        <i class="apart" aria-hidden="true"></i>
+        Not linked, dashed line: it only monitors the other, or is monitored, which is how a caller
+        waits for a reply. A crash doesn't spread.
+      </li>
+    </ul>
     """
   end
 
@@ -499,17 +489,25 @@ defmodule Phantom.Dashboard.Processes do
       group: group
     }
 
+    # The one process of the page has each of those around it apart.
     {boxes, edges} =
-      row.around
+      row
+      |> Map.get(:drawn, row.around)
       |> Enum.with_index(fn group, index ->
         other = "#{id}_#{index}"
-        href = group.only && path(group.only, base_path)
-        box = %{id: other, lines: lines(group), group: box.group, href: href}
+        href = group.only && member_path(group.only, base_path)
+        tie = tie(group.relations)
+        box = %{id: other, lines: lines(group), group: box.group, href: href, tie: tie}
         {box, Enum.map(group.relations, &edge(&1, id, other))}
       end)
       |> Enum.unzip()
 
     {[box | boxes], edges}
+  end
+
+  # A supervisor is linked to its children too. One that's both linked and monitored is linked.
+  defp tie(relations) do
+    if Enum.all?(relations, &(&1 in [:monitored_by, :monitors])), do: :apart, else: :link
   end
 
   defp measure(row, "memory"), do: format_bytes(row.memory)

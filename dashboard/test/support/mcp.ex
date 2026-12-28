@@ -17,8 +17,8 @@ defmodule Phantom.DashboardTest.MCP do
   end
 
   @doc """
-  A request of MCP 2026-07-28. `opts` has the rest of its `:meta`, and an `:mcp_session_id`
-  to send as the header that this version no longer has.
+  A request of MCP 2026-07-28. `opts` has the rest of its `:meta`, an `:mcp_session_id`
+  to send as the header that this version no longer has, and the `:principal` who sends it.
   """
   def modern(id, method, params, opts \\ []) do
     meta =
@@ -40,7 +40,8 @@ defmodule Phantom.DashboardTest.MCP do
     ]
 
     sent = for sent <- List.wrap(opts[:mcp_session_id]), do: {"mcp-session-id", sent}
-    post(id, method, Map.put(params, "_meta", meta), headers: headers ++ sent)
+    by = for principal <- List.wrap(opts[:principal]), do: {"x-principal", principal}
+    post(id, method, Map.put(params, "_meta", meta), headers: headers ++ sent ++ by)
   end
 
   def send_message(message, opts \\ []) do

@@ -5,6 +5,8 @@ defmodule Phantom.Dashboard.CallDetail do
 
   import Phantom.Dashboard.Components, only: [count: 3]
 
+  alias Phantom.Dashboard.History
+
   @masked "**redacted**"
 
   # What Phantom calls each JSON-RPC error. A handler can answer with others.
@@ -55,6 +57,31 @@ defmodule Phantom.Dashboard.CallDetail do
     <% end %>
     """
   end
+
+  @doc "The text of the error that the client got, or how to record it."
+  attr :call, :map, required: true
+
+  def error_message(%{call: %{outcome: outcome}} = assigns)
+      when outcome in [:tool_error, :jsonrpc_error] do
+    assigns = assign(assigns, off?: not History.error_messages?())
+
+    ~H"""
+    <h3 :if={@call.error_message}>Error</h3>
+    <pre :if={@call.error_message}>{@call.error_message}</pre>
+    <p :if={!@call.error_message and @off?} class="fine">
+      The error's text isn't recorded. To record it from now on, add <code>error_messages: true</code>
+      beside <code>capture: true</code>. Nothing in it is masked.
+    </p>
+    """
+  end
+
+  def error_message(assigns), do: ~H""
+
+  @doc "The first line of the error's text, or nil."
+  def first_line(%{error_message: "" <> message}),
+    do: message |> String.split("\n", trim: true) |> List.first()
+
+  def first_line(_call), do: nil
 
   defp masked, do: @masked
 

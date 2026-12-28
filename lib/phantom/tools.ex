@@ -15,7 +15,27 @@ defmodule Phantom.Tools do
     end
 
     declarations = module.__tools__()
-    {only, call_opts} = Keyword.pop(opts, :only, Keyword.keys(declarations))
+    names = Keyword.keys(declarations)
+    {except, opts} = Keyword.pop(opts, :except)
+
+    if except && Keyword.has_key?(opts, :only) do
+      raise CompileError,
+        file: caller.file,
+        line: caller.line,
+        description: "#{mount_name(module)} takes :only or :except, not both"
+    end
+
+    except = List.wrap(except)
+
+    if invalid = Enum.find(except, &(not is_atom(&1))) do
+      raise CompileError,
+        file: caller.file,
+        line: caller.line,
+        description:
+          "#{mount_name(module)} takes tool names in :except, got: #{Macro.to_string(invalid)}"
+    end
+
+    {only, call_opts} = Keyword.pop(opts, :only, names -- except)
 
     # Each entry is a tool name, or a name with options of its own:
     # [:runtime_memory, runtime_processes: [max_rows: 500]]
@@ -36,7 +56,7 @@ defmodule Phantom.Tools do
                 "got: #{Macro.to_string(other)}"
       end)
 
-    case Keyword.keys(tools) -- Keyword.keys(declarations) do
+    case (Keyword.keys(tools) ++ except) -- names do
       [] ->
         :ok
 
@@ -46,7 +66,7 @@ defmodule Phantom.Tools do
           line: caller.line,
           description:
             "#{mount_name(module)} has no tools named #{inspect(unknown)}. " <>
-              "It has #{inspect(Keyword.keys(declarations))}"
+              "It has #{inspect(names)}"
     end
 
     for {name, tool_opts} <- tools, available?(name) do

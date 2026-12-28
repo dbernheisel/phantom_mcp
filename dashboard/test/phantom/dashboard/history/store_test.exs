@@ -70,7 +70,7 @@ defmodule Phantom.Dashboard.History.StoreTest do
       entry(1),
       entry(2, %{trace_id: "t1", trace_origin: :client, client_name: "a", client_version: "1"}),
       entry(3, %{trace_id: "t1", trace_origin: :generated, client_name: "a", client_version: "2"}),
-      entry(4, %{client_name: nil, task_id: "task-1"})
+      entry(4, %{client_name: nil, task_id: "task-1", principal: "user:ada"})
     ])
 
     assert recorded_at(store.list(name, trace_id: "t1")) == [3, 2]
@@ -78,6 +78,8 @@ defmodule Phantom.Dashboard.History.StoreTest do
     assert recorded_at(store.list(name, client_name: "a", client_version: "2")) == [3]
     assert recorded_at(store.list(name, client_name: nil)) == [4, 1]
     assert recorded_at(store.list(name, task_id: "task-1")) == [4]
+    assert recorded_at(store.list(name, principal: "user:ada")) == [4]
+    assert recorded_at(store.list(name, principal: nil)) == [3, 2, 1]
     assert store.counts(name, trace_id: "t1") == %{{"tools/call", "greet"} => 2}
   end
 

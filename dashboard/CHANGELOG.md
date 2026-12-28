@@ -40,6 +40,16 @@
   the history only, and finds a `2026-07-28` client's calls by the `mcp-session-id` it sends.
 - New: an entry of `Phantom.Dashboard.History` has `:mcp_session_id`, the header that a client on
   `2026-07-28` sent, or `nil`. When it's there, it's the `:session_id` too.
+- New: `runtime_dashboard` takes `allow_destructive_actions: true`, as `live_dashboard` does, for
+  the pages in `:additional_pages` to offer what changes something. It's off by default.
+- New: the Calls page can count one caller's calls: a principal, as
+  `Phantom.Session.put_principal/2` sets it, with one client. Session trace shows them in order,
+  which ties together the calls of a client on `2026-07-28`. An entry of
+  `Phantom.Dashboard.History` has the `:principal`, which `list/1` and `counts/1` filter by. A
+  `Phantom.Dashboard.History.Store` of your own gets that filter too.
+- New: `error_messages: true` beside `capture: true` records the text of a tool's error or a
+  JSON-RPC error, which Calls and Session trace then show. It's off by default, as nothing in it
+  is masked.
 - New: `Phantom.Dashboard.History.list(kind: :request)` has the other requests of a client,
   such as `tools/list`, without their params, and `list(kind: :auth_failure)` the ones that
   were turned away. A `Phantom.Dashboard.History.Store` gets both in `record/2`, marked with
@@ -64,9 +74,16 @@
 - New: a port on the Ports page opens in detail: its traffic, socket options, memory, OS
   process, links and monitors, and for a TLS connection its protocol, cipher and the subject
   of the peer's certificate. Its owner and links lead to their processes.
+- New: the DB pool page draws each pool as a box, with a square for each connection, filled
+  while it's checked out, and the callers that wait for one in a queue outside it.
+- New: a table on the ETS page opens in detail, with the processes around it: its owner, its
+  heir, those that have it fixed, and those linked to its owner. They lead to their pages.
+- New: each running process on the Supervisors page leads to its page, in the table and in the
+  map.
 - New: a process on the Processes page links to its group leader, its supervisor, and each
   process and port that it's linked to, that it monitors, or that monitors it, in a list and
-  in the map.
+  in the map. The map draws each of the first 250 of each kind, and
+  tells those that are linked from those that only monitor or are monitored.
 - New: a LiveView on the Phoenix page links to the Processes page, which then lists only
   the processes that run it.
 - New: Processes shows each process's heap size, and sorts by it.

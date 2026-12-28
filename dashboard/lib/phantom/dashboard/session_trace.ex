@@ -1,7 +1,7 @@
 defmodule Phantom.Dashboard.SessionTrace do
   @moduledoc """
-  The dashboard's Session trace page: the calls of one session, or those with one trace ID,
-  in the order they were received, on whichever node. Each has its trace and span ID, its
+  The dashboard's Session trace page: the calls of one session, of one caller, or those with
+  one trace ID, in the order they were received, on whichever node. Each has its trace and span ID, its
   masked request and how it was answered. It draws them as a diagram too.
 
   The calls are from `Phantom.Dashboard.History`, which records nothing until you turn on
@@ -127,7 +127,8 @@ defmodule Phantom.Dashboard.SessionTrace do
   end
 
   # The calls of another ID don't stay while this one's are read.
-  defp same?(%{selected: node, find: find, read: read}), do: match?({^node, _, ^find, _, _}, read)
+  defp same?(%{selected: node, find: find, read: read}),
+    do: match?({^node, _, ^find, _, _, _}, read)
 
   ## The ID that's looked for
 
@@ -191,6 +192,7 @@ defmodule Phantom.Dashboard.SessionTrace do
   """
   def linked(%{"trace" => id}), do: linked(:trace, id)
   def linked(%{"session" => id}), do: linked(:session, id)
+  def linked(%{"caller" => id}), do: {:caller, id}
   def linked(_neither), do: nil
 
   defp linked(kind, id) when byte_size(id) == 8, do: {kind, id}
@@ -202,9 +204,11 @@ defmodule Phantom.Dashboard.SessionTrace do
   def find(nil), do: nil
   def find({:trace, ending}), do: %{id: ending, scopes: [:trace_ending]}
   def find({:session, ending}), do: ending(ending)
+  def find({:caller, id}), do: %{id: id, scopes: [:caller]}
 
   # What the page shows of the ID. Only a trace's can be whole.
   defp shown(%{find: nil}), do: nil
+  defp shown(%{find: %{scopes: [:caller]}}), do: nil
   defp shown(%{trace_id: "" <> id}), do: id
   defp shown(%{find: find, scope: :ending}), do: "…#{find.id}"
   defp shown(%{find: find}), do: "…#{end_of(find)}"
@@ -297,6 +301,13 @@ defmodule Phantom.Dashboard.SessionTrace do
     """
   end
 
+  defp found(%{trace: %{scope: nil, find: %{scopes: [:caller]}}} = assigns) do
+    ~H"""
+    <p>No calls from this caller{on_nodes_read(@trace)}.</p>
+    <p class="fine">The history may have dropped them.</p>
+    """
+  end
+
   defp found(%{trace: %{scope: nil}} = assigns) do
     ~H"""
     <p>No calls with this ID{on_nodes_read(@trace)}.</p>
@@ -315,6 +326,16 @@ defmodule Phantom.Dashboard.SessionTrace do
 
     ~H"""
     <.session :if={@trace.session} id={@id} trace={@trace} />
+    <dl :if={@trace.caller} id={"#{@id}-session"} class="sum">
+      <div>
+        <dt>Caller</dt>
+        <dd>{@trace.caller}</dd>
+      </div>
+      <div>
+        <dt>Calls</dt>
+        <dd>{format_number(@trace.total)}</dd>
+      </div>
+    </dl>
     <p :for={scope <- @trace.others}>
       <button
         type="button"
@@ -499,6 +520,7 @@ defmodule Phantom.Dashboard.SessionTrace do
         <div>
           <h3>Response</h3>
           <p>{response(@call)}</p>
+          <CallDetail.error_message call={@call} />
         </div>
       </div>
       <CallDetail.exception call={@call} />

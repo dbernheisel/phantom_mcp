@@ -385,6 +385,31 @@ defmodule Phantom.Tools.Runtime do
     end
   end
 
+  @doc group: "Reading from code"
+  @doc """
+  Reads one ETS table: what `ets/2` has of it, and the processes that have it fixed, as
+  `fixed_by`. Never its contents.
+
+  Arguments: `"table"`, the `name` of a named table or the `id` of another, as `ets/2`
+  has them, and `"nodes"`, where to look for it. A named one is a row for each node
+  that has it.
+
+      iex> {:ok, %{rows: [row]}} = Phantom.Tools.Runtime.ets_table(%{"table" => ":ac_tab"})
+      iex> row.named_table
+      true
+
+      iex> Phantom.Tools.Runtime.ets_table(%{"table" => ":no_such_table"})
+      {:error, "There's no ETS table :no_such_table."}
+  """
+  def ets_table(%{"table" => ref} = args, opts \\ []) do
+    opts = Keyword.merge(@defaults, opts)
+
+    case on_nodes(args, opts, :ets_table, [ref], 0) do
+      %{rows: [], errors: []} -> {:error, "There's no ETS table #{ref}."}
+      result -> result(result, opts, [])
+    end
+  end
+
   @doc "Ports and sockets with their owner, addresses, state, type and I/O counters."
   def runtime_ports(args, session, opts \\ []), do: args |> ports(opts) |> reply(session)
 

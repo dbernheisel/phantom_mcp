@@ -22,14 +22,18 @@ defmodule Phantom.Dashboard.ProcessReader do
   @max_read 50
   @max_names 8
 
+  # How many are read, and drawn each as a box of its own, around the one process of a page.
+  @max_drawn 250
+
   @doc """
   One process on each node, or an unnamed one on its own, and what's around it
   on the node picked. With all nodes picked, that's where it has the most
   messages waiting.
 
-  Each row has its group leader as `leader`, and the one drawn has those around it, each
-  as a map of its `label`, what opens it as `open` (`{:process, ref}`, `{:port, ref}`, or
-  nil when nothing does) and the `node` it's on.
+  Each row has its group leader as `leader`, and the one drawn has those around it as
+  `members`, each as a map of its `label`, what opens it as `open` (`{:process, ref}`,
+  `{:port, ref}`, or nil when nothing does) and the `node` it's on. Its `drawn` has a group
+  for each of them, for the map.
   """
   def on_each_node(%{"process" => ref, "nodes" => [picked]}, opts) do
     nodes = nodes_of(ref, picked)
@@ -48,9 +52,9 @@ defmodule Phantom.Dashboard.ProcessReader do
     drawn = drawn(rows, picked, nodes)
     relations = [:supervisor, :monitored_by, :links, :monitors]
     leaders = for row <- rows, do: {row.node, row.group_leader}
-    found = read(leaders ++ targets(drawn, relations), opts)
+    found = read(leaders ++ targets(drawn, relations, @max_drawn), opts)
     found = Map.merge(found, nodes_of_unread(found, opts))
-    drawn = put_around(drawn, relations, found)
+    drawn = drawn |> put_around(relations, found, @max_drawn) |> Enum.map(&put_drawn/1)
 
     {:ok,
      %{
@@ -132,6 +136,32 @@ defmodule Phantom.Dashboard.ProcessReader do
   defp owner(row), do: {row.node, local_pid(row.owner)}
 
   @doc """
+  Puts the processes around each ETS table in its row, as `on_each_node/2` does around a
+  process: its owner, its heir, who has it fixed, and who is linked to its owner.
+  """
+  def put_around_tables(rows, opts) do
+    owners = read(Enum.map(rows, &owner/1), opts)
+
+    rows =
+      for row <- rows do
+        Map.merge(row, %{
+          owner: local_pid(row.owner),
+          heir: row.heir && local_pid(row.heir),
+          fixed_by: Enum.map(row.fixed_by, &local_pid/1),
+          owner_links: linked_processes(owners[owner(row)]),
+          supervisor: nil,
+          initial_call: nil
+        })
+      end
+
+    relations = [:owner, :heir, :fixed_by, :owner_links]
+    put_around(rows, relations, rows |> targets(relations) |> read(opts))
+  end
+
+  defp linked_processes({:ok, owner}), do: Enum.filter(owner.links, &pid?/1)
+  defp linked_processes({:error, _why}), do: []
+
+  @doc """
   A pid as its own node writes it, for the pid of a process on another node.
 
       iex> Phantom.Dashboard.ProcessReader.local_pid("#PID<21234.598.0>")
@@ -165,10 +195,10 @@ defmodule Phantom.Dashboard.ProcessReader do
   ## Around a process
 
   # Those that put_around/3 names.
-  defp targets(rows, relations) do
+  defp targets(rows, relations, max \\ @max_read) do
     for row <- rows,
         relation <- relations,
-        ref <- row |> refs(relation) |> Enum.take(@max_read),
+        ref <- row |> refs(relation) |> Enum.take(max),
         relation == :supervisor or pid?(ref) or String.starts_with?(ref, "{"),
         do: target(ref, row.node)
   end
@@ -185,20 +215,26 @@ defmodule Phantom.Dashboard.ProcessReader do
   # what they're called, and how many are. Those that couldn't be read, and those
   # past the ones shown, are groups without a name. `members` has each of them on
   # its own, and `more` how many others there are for each relation.
-  defp put_around(rows, relations, found) do
-    for row <- rows, do: Map.merge(row, around(row, relations -- [:supervisor], found))
+  defp put_around(rows, relations, found, max \\ @max_read) do
+    for row <- rows, do: Map.merge(row, around(row, relations -- [:supervisor], found, max))
+  end
+
+  # Each of its members apart, and how many weren't read.
+  defp put_drawn(row) do
+    more = for {relation, count} <- row.more, do: more([relation], count)
+    Map.put(row, :drawn, Enum.map(row.members, &group([&1])) ++ more)
   end
 
   defp refs(row, relation),
     do: row |> Map.fetch!(relation) |> List.wrap() |> Enum.uniq() |> List.delete(":undefined")
 
   # A process related in several ways is in one group with all of them.
-  defp around(row, relations, found) do
+  defp around(row, relations, found, max) do
     supervisor = supervisor(row, found)
 
     first =
       for relation <- relations,
-          ref <- Enum.take(refs(row, relation), @max_read),
+          ref <- Enum.take(refs(row, relation), max),
           do: {ref, relation}
 
     members =
@@ -211,7 +247,7 @@ defmodule Phantom.Dashboard.ProcessReader do
 
     unread =
       for relation <- relations,
-          count = length(refs(row, relation)) - @max_read,
+          count = length(refs(row, relation)) - max,
           count > 0,
           do: {relation(relation, supervisor?(row)), count}
 

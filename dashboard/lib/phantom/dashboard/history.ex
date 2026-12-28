@@ -77,6 +77,13 @@ defmodule Phantom.Dashboard.History do
     * `:path` - where your router forwards to Phantom.
     * `:origin` - the one that was refused, as the client sent it, when that's the reason.
 
+  ### The text of errors
+
+  The text that a client got with an error is recorded only when you turn that on beside
+  `:capture`, since nothing marks what's sensitive in what a tool answers:
+
+      config :phantom_mcp_dashboard, :history, capture: true, error_messages: true
+
   ### What a call has
 
   A call has these keys besides the ones of `t:Phantom.Dashboard.History.Store.entry/0`:
@@ -86,15 +93,20 @@ defmodule Phantom.Dashboard.History do
       `:input_required` when it answered with a question, or `:cancelled`. For an A2A
       push, `:delivery_failed` or `:dropped`.
     * `:error_code` - of a JSON-RPC error, or a webhook's HTTP status.
+    * `:error_message` - only with `:error_messages`: the text of a tool's error, or the
+      message of a JSON-RPC error, up to 10 KB.
     * `:params` and `:request_size` - its name and arguments, or a resource's template
       as its `"uri"`, and their bytes as JSON.
     * `:response_size` - in bytes, or `nil` when there was no response.
+    * `:principal` - who called, as your router set it with
+      `Phantom.Session.put_principal/2`, or `nil`.
     * `:protocol_version`, and `:client_name` and `:client_version`, which nothing
       verifies.
     * `:task_id` and `:task_status` - of the task it answered with.
     * `:mcp_session_id` - the `mcp-session-id` header that a client on MCP `2026-07-28`
       sent all the same, or `nil`. It's then the `:session_id` too. Without it, each request
-      of that client has a `:session_id` of its own, so group its calls by `:trace_id`.
+      of that client has a `:session_id` of its own, so group its calls by `:principal`
+      and `:client_name`, or by `:trace_id`.
     * `:trace_id`, `:span_id`, `:parent_span_id` and `:trace_origin`. Your tracing tool
       doesn't know a trace whose origin is `:generated`.
     * `:error_class` and `:stacktrace` - only for an exception. A frame has a `:module`,
@@ -117,6 +129,7 @@ defmodule Phantom.Dashboard.History do
       `myapp://orders/{id}`.
     * A client's answer to an elicitation, or the request's `_meta`.
     * An A2A message, or more of a webhook's URL than its host.
+    * The text of an error that a client got, unless you turn on `:error_messages`.
     * An exception's text, which can hold any of these, or the arguments in its stack
       trace.
     * A token or a header of a request that was turned away, except for an origin that was
@@ -150,7 +163,7 @@ defmodule Phantom.Dashboard.History do
     {store, opts} = Keyword.pop(config, :store, ETSStore)
 
     opts
-    |> Keyword.drop([:capture, :auth_failures])
+    |> Keyword.drop([:capture, :auth_failures, :error_messages])
     |> Keyword.put(:name, __MODULE__)
     |> store.child_spec()
     |> Supervisor.child_spec(id: __MODULE__)
@@ -186,6 +199,7 @@ defmodule Phantom.Dashboard.History do
     * `:trace_origin` - `:client`, `:opentelemetry` or `:generated`.
     * `:client_name` and `:client_version` - the client's application, as it reports
       itself.
+    * `:principal` - who called.
     * `:task_id` - the task it answered with, or whose state was sent.
     * `:since` - at this time or later, in microseconds of system time.
     * `:until` - before this time, in microseconds of system time.
@@ -296,6 +310,10 @@ defmodule Phantom.Dashboard.History do
   @doc false
   # Whether the application turned on recording and showing the requests turned away.
   def auth_failures?, do: config()[:auth_failures] == true
+
+  @doc false
+  # Whether the application turned on recording the text of the errors clients got.
+  def error_messages?, do: config()[:error_messages] == true
 
   @typedoc "See `t:Phantom.Dashboard.History.Store.entry/0`."
   @type entry :: Store.entry()

@@ -67,6 +67,20 @@ defmodule Phantom.Dashboard.SupervisorTreeTest do
     assert %{name: nil, error: "timed out listing children"} = failed
   end
 
+  test "each process has what opens it on its own node, and one that doesn't run has nothing" do
+    rows = [
+      row(0, "MyApp.Repo", pid: "#PID<21234.7.0>"),
+      row(0, "MyApp.Mailer", pid: nil, status: "restarting")
+    ]
+
+    tree = SupervisorTree.build(rows, 2)
+    refs = ["MyApp.Supervisor", "#PID<0.7.0>", nil]
+    assert tree |> SupervisorTree.rows() |> Enum.map(& &1.ref) == refs
+
+    {boxes, _edges, 3} = SupervisorTree.map(tree)
+    assert Enum.map(boxes, & &1.ref) == refs
+  end
+
   test "an application without a tree has none" do
     assert SupervisorTree.build([], 0) == nil
   end

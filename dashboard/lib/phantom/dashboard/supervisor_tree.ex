@@ -2,7 +2,7 @@ defmodule Phantom.Dashboard.SupervisorTree do
   @moduledoc false
   # An application's supervision tree on one node, from the rows of
   # Phantom.Tools.Runtime.supervisors/2: each child after its supervisor, with
-  # its depth.
+  # its depth. Each has what opens its process as `ref`, or nil when it doesn't run.
 
   import Phantom.Dashboard.Components, only: [sort_rows: 3]
 
@@ -20,6 +20,7 @@ defmodule Phantom.Dashboard.SupervisorTree do
 
     %{
       name: first.supervisor,
+      ref: first.supervisor,
       module: nil,
       kind: "supervisor",
       status: "running",
@@ -38,6 +39,7 @@ defmodule Phantom.Dashboard.SupervisorTree do
 
     child = %{
       name: name(row),
+      ref: row.pid && ProcessReader.local_pid(row.pid),
       module: row.module,
       kind: row.type,
       status: row.status,
@@ -78,7 +80,7 @@ defmodule Phantom.Dashboard.SupervisorTree do
   defp rows(child, level) do
     row =
       child
-      |> Map.take([:name, :module, :kind, :status, :error])
+      |> Map.take([:name, :ref, :module, :kind, :status, :error])
       |> Map.merge(%{level: level, children: children(child)})
 
     [row | Enum.flat_map(child.below, &rows(&1, level + 1))]
@@ -130,6 +132,7 @@ defmodule Phantom.Dashboard.SupervisorTree do
 
     box = %{
       id: "n" <> id,
+      ref: child.ref,
       lines: lines,
       level: if(restarting?(child) or restarting > 0, do: :warn),
       level_down: id |> String.split("_") |> length(),
@@ -159,6 +162,7 @@ defmodule Phantom.Dashboard.SupervisorTree do
         [
           %{
             id: "n#{id}_linked",
+            ref: nil,
             lines: [
               "Linked, not supervised",
               if(count == 1, do: "1 process", else: "#{count} processes")

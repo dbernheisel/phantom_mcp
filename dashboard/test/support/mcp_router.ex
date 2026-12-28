@@ -73,7 +73,14 @@ defmodule Phantom.DashboardTest.MCPRouter do
   @description "An order that can't be read"
   resource("myapp://broken/:id", :broken, mime_type: "text/plain")
 
-  def connect(session, _auth), do: {:ok, Session.assign(session, :api_token, "assign_s3cret")}
+  def connect(session, conn) do
+    session = Session.assign(session, :api_token, "assign_s3cret")
+
+    case Plug.Conn.get_req_header(conn, "x-principal") do
+      [principal] -> {:ok, Session.put_principal(session, principal)}
+      [] -> {:ok, session}
+    end
+  end
 
   def echo(_params, session), do: {:reply, Tool.text("ok"), session}
 

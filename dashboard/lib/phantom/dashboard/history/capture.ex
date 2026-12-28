@@ -12,6 +12,7 @@ defmodule Phantom.Dashboard.History.Capture do
   alias Phantom.A2A
   alias Phantom.Dashboard.History
   alias Phantom.Dashboard.History.Recorder
+  alias Phantom.Dashboard.HistoryReader
   alias Phantom.Request
   alias Phantom.Webhook
 
@@ -34,6 +35,9 @@ defmodule Phantom.Dashboard.History.Capture do
 
   # Longer than any method that Phantom has. A client can send any string as one.
   @method_length 100
+
+  # A tool can answer with an error as long as it wants.
+  @max_error_bytes 10_000
 
   def attach(recorder) do
     events = if History.auth_failures?(), do: [@rejected | @events], else: @events
@@ -225,6 +229,7 @@ defmodule Phantom.Dashboard.History.Capture do
       error_code: meta.error_code,
       session_id: meta[:mcp_session_id] || meta.session_id,
       mcp_session_id: meta[:mcp_session_id],
+      principal: meta[:principal],
       client_name: meta.client_info[:name],
       client_version: meta.client_info[:version],
       protocol_version: meta.protocol_version,
@@ -277,6 +282,13 @@ defmodule Phantom.Dashboard.History.Capture do
       error_class: error_class(meta.kind, meta.reason, meta.stacktrace),
       stacktrace: Enum.map(meta.stacktrace, &frame/1)
     }
+  end
+
+  # Nothing marks what's sensitive in it, so an application has to turn this on.
+  defp failure(%{error_message: "" <> message}) do
+    if History.error_messages?(),
+      do: %{error_message: HistoryReader.cut(message, @max_error_bytes)},
+      else: %{}
   end
 
   defp failure(_meta), do: %{}

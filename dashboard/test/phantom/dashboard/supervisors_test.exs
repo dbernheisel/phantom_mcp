@@ -31,6 +31,13 @@ defmodule Phantom.Dashboard.SupervisorsTest do
     assert has_element?(view, "tbody tr:nth-child(1) td.num", "1")
     assert has_element?(view, "tbody tr:nth-child(2)", "Phantom.Dashboard.History")
     assert has_element?(view, "tbody tr:nth-child(2) .indent")
+
+    assert has_element?(
+             view,
+             "tbody tr:nth-child(2) td",
+             ~r/History\s+Phantom.Dashboard.History.ETSStore/
+           )
+
     assert has_element?(view, ".tabs button", "1 running")
   end
 
@@ -147,6 +154,43 @@ defmodule Phantom.Dashboard.SupervisorsTest do
 
     assert has_element?(view, ~s([data-source*="-->"]))
     assert has_element?(view, "[data-label*='The supervision tree of phantom_mcp_dashboard']")
+  end
+
+  # As its own node writes it.
+  defp local_pid(pid), do: pid |> inspect() |> Phantom.Dashboard.ProcessReader.local_pid()
+
+  test "each running process links to its page, on the node shown" do
+    {peer, other} = Peer.start(:dashboard_tree_links)
+    on_exit(fn -> Peer.stop(peer, other) end)
+    view = open("/runtime/supervisors?#{URI.encode_query(node: other)}")
+    pick(view, "kernel")
+
+    # The top is known by its name only, and the others by their pids.
+    assert has_element?(view, "tbody tr:nth-child(1) a[href*='process=%3Akernel_sup']")
+    pid = other |> :erpc.call(Process, :whereis, [:code_server]) |> local_pid()
+    link = "tbody a[href*='#{URI.encode_www_form(pid)}']"
+    assert has_element?(view, link, ":code_server")
+
+    view |> element(link) |> render_click()
+    assert_patch(view, "/runtime/processes?#{URI.encode_query(node: other, process: pid)}")
+    render_async(view, @timeout)
+    assert has_element?(view, "h1", pid)
+  end
+
+  test "the map's boxes link to their processes" do
+    view = open("/runtime/supervisors")
+    view |> element(".seg button", "Map") |> render_click()
+    pid = Phantom.Dashboard.History |> Process.whereis() |> inspect() |> URI.encode_www_form()
+
+    assert has_element?(view, "[data-source*='click n0_0 href'][data-source*='#{pid}']")
+    assert has_element?(view, "[phx-hook=RuntimeMap] [role=group]")
+  end
+
+  test "has no links in a host's own LiveView, which has no page for a process" do
+    {:ok, view, _html} = live_isolated(build_conn(), PageLive, session: %{"page" => Supervisors})
+    render_async(view, @timeout)
+    assert has_element?(view, "tbody tr", "Phantom.Dashboard.Supervisor")
+    refute has_element?(view, "tbody a")
   end
 
   test "has only the table without the script that draws maps" do

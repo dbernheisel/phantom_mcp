@@ -1,7 +1,8 @@
 defmodule Phantom.Dashboard.DBPool do
   @moduledoc """
   The dashboard's DB pool page: a node's `DBConnection` pools, such as an Ecto
-  repo's, with how many connections are checked out and who waits for one.
+  repo's, each drawn as a box with its connections in it, checked out or idle,
+  and the callers that wait for one outside it.
 
   Show it in a LiveView of your own with only an `id`. That LiveView decides
   who may see it:
@@ -17,6 +18,9 @@ defmodule Phantom.Dashboard.DBPool do
 
   alias Phantom.Dashboard.Page
   alias Phantom.Tools.Runtime
+
+  # What's drawn of a larger pool or a longer queue. The numbers are always whole.
+  @most_drawn 100
 
   @doc false
   # Whether this node can show the page. Another node may differ.
@@ -66,17 +70,30 @@ defmodule Phantom.Dashboard.DBPool do
         <p :if={pools.rows == [] and not available?()}>{how_to_add()}</p>
         <section :for={pool <- pools.rows}>
           <h2>{name(pool)} <span :if={@selected == "all"}>{pool.node}</span></h2>
-          <dl>
-            <dt>Pool size</dt>
-            <dd>{pool.connections}</dd>
-            <dt :if={pool.unconnected not in [nil, 0]}>Not connected</dt>
-            <dd :if={pool.unconnected not in [nil, 0]} class="warn">{pool.unconnected}</dd>
-            <dt>Checked out</dt>
-            <dd>{pool.in_use}</dd>
-            <dt>Waiting for a connection</dt>
-            <dd class={pool.waiting > 0 && "warn"}>{waiting(pool)}</dd>
-          </dl>
+          <div class={["pool", pool.waiting > 0 && "busy"]}>
+            <div>
+              <div class="connections" aria-hidden="true">
+                <i :for={kind <- connections(pool)} class={kind}></i>
+              </div>
+              <p>
+                <b>{format_number(pool.in_use)} of {format_number(pool.connections)}</b> checked out
+              </p>
+              <p :if={unconnected(pool) > 0} class="warn">
+                {format_number(unconnected(pool))} not connected
+              </p>
+            </div>
+            <div>
+              <div class="queue" aria-hidden="true">
+                <i :for={_caller <- 1..drawn(pool.waiting)//1}></i>
+              </div>
+              <p class={if(pool.waiting > 0, do: "warn", else: "mute")}>{waiting(pool)}</p>
+            </div>
+          </div>
         </section>
+        <p :if={pools.rows != []} class="mute">
+          Each square is a connection: filled is checked out, outlined is idle, and dashed isn't
+          connected. Each dot outside the box is a caller waiting for one.
+        </p>
       </.page>
     </div>
     """
@@ -90,7 +107,20 @@ defmodule Phantom.Dashboard.DBPool do
   def name(pool), do: pool.name || pool.supervisor || pool.pool
 
   defp waiting(%{waiting: waiting, longest_wait_ms: ms}) when waiting > 0 and is_integer(ms),
-    do: "#{format_number(waiting)}, the longest for #{format_duration(ms)}"
+    do: "#{format_number(waiting)} waiting, the longest for #{format_duration(ms)}"
 
-  defp waiting(%{waiting: waiting}), do: format_number(waiting)
+  defp waiting(%{waiting: 0}), do: "Nobody waiting"
+  defp waiting(%{waiting: waiting}), do: "#{format_number(waiting)} waiting"
+
+  defp drawn(count), do: min(count, @most_drawn)
+
+  # The class of each connection's square.
+  defp connections(pool) do
+    [{"used", pool.in_use}, {"unconnected", unconnected(pool)}, {"idle", pool.idle}]
+    |> Enum.flat_map(fn {kind, count} -> List.duplicate(kind, count) end)
+    |> Enum.take(@most_drawn)
+  end
+
+  # Nil when the runtime couldn't count them.
+  defp unconnected(pool), do: pool.unconnected || 0
 end

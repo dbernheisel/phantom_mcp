@@ -100,8 +100,9 @@ defmodule Phantom.Dashboard.HostedTest do
       assert page_title(view) =~ "Sample"
     end
 
-    test "never gets to offer destructive actions" do
+    test "gets to offer destructive actions only when the router allows them" do
       assert has_element?(open(), "#kill", "false")
+      assert has_element?(open("/orgs/acme/hosting/pages/sample"), "#kill", "true")
     end
 
     test "gets its own events and messages, whatever their names" do

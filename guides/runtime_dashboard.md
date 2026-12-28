@@ -95,15 +95,15 @@ shows.
 | System | Every application loaded, with its version and whether it's started, OTP, Elixir, the architecture, and the environment variables you name |
 | OS | The machine's CPU, memory, swap and disks, from OTP's `os_mon` |
 | Processes | The processes with the most messages waiting, memory, heap or reductions, and any one in detail, on every node side by side |
-| Supervisors | One application's supervision tree on each node, with how many of its children run and restart |
-| ETS | The ETS tables that take the most memory, with their owners, never what's in them |
+| Supervisors | One application's supervision tree on each node, with how many of its children run and restart. Each leads to its process |
+| ETS | The ETS tables that take the most memory, with their owners, and any one in detail, never what's in them. See [One ETS table](#one-ets-table) |
 | Ports | Ports and sockets, with their addresses and how many bytes wait to be sent, and any one in detail. See [One port](#one-port) |
 | Errors | The errors logged, grouped by who failed, where and why |
 | Call latency | How long one GenServer's messages wait and take to handle, how busy it is, and who's blocked on it, when you ask |
 | Metrics | Your application's own `Telemetry.Metrics`, measured for 10 seconds |
 | Trace | The calls to a module's functions, who sends messages to a process, or what a process starts, links to and how it exits, when you ask |
 | Phoenix | Channels and LiveViews with how many processes run each, and the endpoints. A LiveView links to its processes |
-| DB pool | Each database connection pool: its size, the connections checked out, and who waits for one |
+| DB pool | Each database connection pool as a box, with its connections checked out, idle or not connected, and the callers that wait for one outside it |
 | DB stats | One of the statistics the database of an Ecto repo keeps at a time, such as cache hits, index use, table sizes or locks |
 | Oban | Each queue with its available, executing and retryable jobs, how much of its limit it uses, and its oldest job's wait, never a job's args. With Oban Met, also its last ten minutes |
 
@@ -266,10 +266,17 @@ request, and an exception's stack trace:
   A request over 10 KB is cut short.
 - An exception has its module and stack trace, never its text, which can quote what
   the client sent.
+- The text of another error shows once you [record it](#call-history).
 - The trace ID says where it's from. Phantom makes one only when the client sent none
   and no OpenTelemetry span was current, and your tracing tool doesn't know that one.
 - Pick the session or the trace ID to see the calls around it in
   [Session trace](#session-trace).
+
+With calls of several callers, pick a **Caller** to count only theirs, and **Show these in
+order** to see them in [Session trace](#session-trace). A caller is the principal that your
+router sets with `Phantom.Session.put_principal/2`, and the name of the client. So two windows
+of one application that the same person uses are one caller. Without a principal, it's all who
+use that client.
 
 The page counts what the history still has. At the end it says how far back that goes
 on each node, and whether the history is full. Other traffic, such as A2A requests,
@@ -467,9 +474,12 @@ column, such as **Took**, for the first 20 of all of them, and **Show the next c
   sessions' IDs end the same, it asks for a whole one.
 - **A trace ID**, for the requests that have it.
 
+A link from Calls shows those of one [caller](#calls). Its address has a hash of the caller, not
+the principal.
+
 The session's ID is the `mcp-session-id` header. Protocol `2026-07-28` no longer has it, but when
 a client sends it all the same, its requests are found by it. Phantom only records that one.
-Without it, only a trace ID ties those requests together.
+Without it, their [caller](#calls) or a trace ID ties those requests together.
 
 A client can choose a session ID that looks like a trace's. An ID that's both is taken as the
 session's, with a button for the trace. What you enter isn't in the page's address, so a reload
@@ -487,7 +497,8 @@ says so, and isn't a failure. The client answers in a later call.
 
 Pick a request to see its whole IDs, what was sent, masked as on Calls, and how it was answered:
 the outcome and size of a response, never its text, since `redact: true` marks what a client
-sends and nothing marks what a tool answers. Requests other than tool, prompt and resource
+sends and nothing marks what a tool answers. Only the text of an error can be
+[recorded](#call-history). Requests other than tool, prompt and resource
 calls, such as `tools/list`, are stored without their params.
 
 **Diagram** draws the ones shown, in the order they were received, from the client to each
@@ -508,9 +519,11 @@ node. A pid means something on its own node only, so a process without a name
 has one column.
 
 From there you can open its group leader, its supervisor, and each process that it's
-linked to, that it monitors, or that monitors it. Under the map, a list has the first 50 of
-each kind, and says how many more there are. In the map, a box for one process is a link
-too. A box for several isn't: the list has each of them. A linked port opens on
+linked to, that it monitors, or that monitors it. The map draws each of the first 250 of each
+kind as a box, which is a link too, and the list under it has them by name. Both say how many
+more there are. A process that's linked, as a supervisor and its children are, is a square box
+with a solid line in color. One that only monitors the other, or is monitored, is a pill with a
+dashed line: a crash of one doesn't take the other with it. Zoom in on the map when it has many. A linked port opens on
 [Ports](#one-port).
 
 - A process with a registered name opens by that name, with a column for each node.
@@ -537,6 +550,21 @@ it draws the 5 with the most of the column you sorted by, in either direction, a
 monitors them. On Supervisors, it draws the tree, with a number in place of the children
 where a supervisor has more than 10. The dashboard serves the script that draws them, [Pele](https://pele.run),
 itself, and loads it with the first map or diagram you open.
+
+## One ETS table
+
+Pick a table on **ETS** to open it on its own node. The page shows its name, ID, type,
+protection, size and memory, and the processes around it, which lead to their page on
+**Processes**:
+
+| Row | Shows |
+| --- | --- |
+| Owner | The process that the table is deleted with, unless it has an heir |
+| Heir | The process that gets the table when its owner exits |
+| Fixed by | The processes that have it fixed with `:ets.safe_fixtable/2`, such as while they go through it |
+| Linked to its owner | The processes whose crash can take the owner, and the table, with them |
+
+A named table has a column for each node, as a process with a registered name has.
 
 ## One port
 
@@ -673,13 +701,21 @@ The page runs as it does in LiveDashboard and keeps its look, which is for light
 screens only. A few things differ:
 
 - It refreshes only when you pick **Refresh**.
-- `allow_destructive_actions` is always false, so LiveDashboard's own details of
-  a process never offer to kill it. The rest is up to the page: the dashboard
-  can't keep one that changes something from doing so.
 - It shows one node at a time. As LiveDashboard does, it loads LiveDashboard's
   `Phoenix.LiveDashboard.SystemInfo` module on a node that doesn't have it.
 - Hooks that the page adds to LiveDashboard's JavaScript work, registered from
   the `:on_mount` of `runtime_dashboard`.
+
+A page that can change something offers to only with `allow_destructive_actions: true`, as in
+`live_dashboard`. LiveDashboard's own details of a process then offer to kill it too. It's off by
+default. It only tells the page what to offer: a page can still act without it, so your router's
+checks are what decide who may.
+
+```elixir
+runtime_dashboard "/runtime",
+  allow_destructive_actions: true,
+  additional_pages: [checkouts: MyAppWeb.CheckoutsPage]
+```
 
 The page's options and what its `init/1` returns are kept in the page's signed
 session, which its viewer can decode, so never put a secret in them.
@@ -738,7 +774,7 @@ exists, and logs a warning when it starts if other users have access to it: they
 may read the file while it's created or repaired.
 
 With `:capture`, each `tools/call`, `prompts/get` and `resources/read` is an entry
-with its duration, outcome, client, arguments, trace ID and span ID. The states of
+with its duration, outcome, client, principal, arguments, trace ID and span ID. The states of
 tasks, elicitations, A2A requests and A2A pushes are recorded too. The values of
 fields declared with `redact: true`, the parameters in a resource's URI, a client's
 answers to elicitations and the text of exceptions are never stored, but other
@@ -749,6 +785,10 @@ A client's other requests, such as `tools/list`, are kept apart, without their p
 can poll a task every few seconds, so they have a limit of their own and never push out a call.
 The history also has one record for each task, with the last 30 states that were sent and when. Of
 many polls that were told the same, it keeps only some.
+
+The text of an error that a client got, from a tool or from Phantom, is recorded only with
+`error_messages: true` beside `capture: true`, up to 10 KB. Nothing in it is masked, so check
+what your tools answer with first. An exception's text is never stored.
 
 The requests that Phantom turned away are recorded only with
 [`:auth_failures`](#auth-failures) too.
@@ -762,7 +802,7 @@ between nodes, and each node needs its own file. Read another node's history
 with `:erpc.call(node, Phantom.Dashboard.History, :list, [])`.
 
 `Phantom.Dashboard.History.list/1` and `Phantom.Dashboard.History.counts/1`
-filter by method, name, session, trace, client, task and time.
+filter by method, name, session, trace, client, principal, task and time.
 `Phantom.Dashboard.History.elicitations/1` lists the questions that wait for a
 client's answer, and how the others ended, `Phantom.Dashboard.History.tasks/0`
 the tasks, `Phantom.Dashboard.History.list(kind: :request)` the other requests, and

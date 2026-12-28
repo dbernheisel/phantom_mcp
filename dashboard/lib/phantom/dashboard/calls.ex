@@ -40,6 +40,7 @@ defmodule Phantom.Dashboard.Calls do
        rows_page: nil,
        sorts: @default_sorts,
        kind: "all",
+       caller: nil,
        limit: @shown_first,
        opened: MapSet.new(),
        tasks_path: nil,
@@ -53,6 +54,11 @@ defmodule Phantom.Dashboard.Calls do
   @impl true
   def handle_event("show_kind", %{"kind" => kind}, socket) when kind in @kind_names,
     do: {:noreply, socket |> assign(kind: kind, limit: @shown_first) |> read()}
+
+  def handle_event("show_caller", %{"caller" => caller}, socket) do
+    caller = if caller != "", do: caller
+    {:noreply, socket |> assign(caller: caller, limit: @shown_first, rows_page: nil) |> read()}
+  end
 
   def handle_event("show_more", _params, socket),
     do: {:noreply, socket |> as_shown() |> update(:limit, &(&1 + @shown_more)) |> read()}
@@ -89,7 +95,7 @@ defmodule Phantom.Dashboard.Calls do
   # After a read fails, the page still shows the calls of the one before.
   defp as_shown(%{assigns: %{calls: %{ok?: true, failed: failed, result: shown}}} = socket)
        when failed != nil,
-       do: assign(socket, kind: shown.kind, limit: shown.limit, sorts: shown.sorts)
+       do: assign(socket, Map.take(shown, [:kind, :caller, :limit, :sorts]))
 
   defp as_shown(socket), do: socket
 
@@ -97,12 +103,14 @@ defmodule Phantom.Dashboard.Calls do
     # Node is a column of the failures only while all nodes show.
     shown = %{selected: assigns.selected, sort: sorts.failures}
     sorts = %{sorts | failures: Page.sort(shown, @default_sorts.failures)}
-    args = %{"kind" => kind, "limit" => limit, "sorts" => sorts}
+    args = %{"kind" => kind, "limit" => limit, "sorts" => sorts, "caller" => assigns.caller}
     Page.read(socket, :calls, &CallReader.read/2, args)
   end
 
   @impl true
   def render(assigns) do
+    assigns = assign(assigns, another?: another_caller?(assigns))
+
     ~H"""
     <div>
       <.page
@@ -116,10 +124,26 @@ defmodule Phantom.Dashboard.Calls do
         result={@calls}
       >
         <:meta :let={calls}>
-          <span :if={calls.total > 0}>{count(calls.total, "call", "calls")}</span>
+          <span :if={calls.total > 0 and !@another?}>{count(calls.total, "call", "calls")}</span>
         </:meta>
-        <.no_calls :if={calls.total == 0} calls={calls} />
-        <%= if calls.total > 0 do %>
+        <:controls>
+          <.caller_picker
+            :if={@calls.ok?}
+            id={@id}
+            callers={@calls.result.callers}
+            picked={if @calls.loading, do: @caller, else: @calls.result.caller}
+            myself={@myself}
+          />
+        </:controls>
+        <div :if={@another?} role="status" class="loading"><span>Loading…</span></div>
+        <.no_calls :if={calls.total == 0 and calls.caller == nil} calls={calls} />
+        <p :if={calls.total == 0 and calls.caller != nil and !@another?}>
+          No calls from this caller{on_nodes_read(Map.put(calls, :picked, @selected))}.
+        </p>
+        <p :if={(calls.total > 0 and calls.caller != nil and @trace_path) && !@another?}>
+          <.link patch={trace_path(@trace_path, caller: calls.caller)}>Show these in order</.link>
+        </p>
+        <%= if calls.total > 0 and !@another? do %>
           <.by_name
             id={@id}
             calls={calls}
@@ -140,6 +164,40 @@ defmodule Phantom.Dashboard.Calls do
         <.histories id={@id} read={calls} />
       </.page>
     </div>
+    """
+  end
+
+  ## Whose calls
+
+  # Those of the caller picked before don't show as this one's while the page reads.
+  defp another_caller?(%{calls: %{ok?: true, loading: loading, result: shown}, caller: caller}),
+    do: loading != nil and shown.caller != caller
+
+  defp another_caller?(_unread), do: false
+
+  defp caller_picker(%{callers: callers, picked: nil} = assigns) when length(callers) < 2,
+    do: ~H""
+
+  defp caller_picker(assigns) do
+    ~H"""
+    <form id={"#{@id}-caller"} phx-change="show_caller" phx-target={@myself}>
+      <label>
+        Caller
+        <select name="caller">
+          <option value="" selected={@picked == nil}>All</option>
+          <option :for={caller <- @callers} value={caller.id} selected={caller.id == @picked}>
+            {caller.name} ({format_number(caller.calls)})
+          </option>
+          <option
+            :if={@picked != nil and not Enum.any?(@callers, &(&1.id == @picked))}
+            value={@picked}
+            selected
+          >
+            No longer in the history
+          </option>
+        </select>
+      </label>
+    </form>
     """
   end
 
@@ -365,6 +423,15 @@ defmodule Phantom.Dashboard.Calls do
   defp what_happened(%{failure: %{outcome: :exception}} = assigns),
     do: ~H"<code>{@failure.error_class}</code>"
 
+  defp what_happened(%{failure: %{error_message: "" <> _}} = assigns) do
+    ~H"""
+    <%= if @failure.outcome == :jsonrpc_error do %>
+      {in_short(@failure)}:
+    <% end %>
+    {first_line(@failure)}
+    """
+  end
+
   defp what_happened(%{failure: %{outcome: :tool_error, response_size: size}} = assigns)
        when is_integer(size),
        do: ~H|The tool answered with an error, {count(@failure.response_size, "byte", "bytes")}|
@@ -388,7 +455,13 @@ defmodule Phantom.Dashboard.Calls do
         <dd :if={@failure.trace_id}>
           <.trace_id id={@failure.trace_id} path={@trace_path} /> {trace_origin(@failure.trace_origin)}
         </dd>
+        <dt :if={@failure.caller}>Caller</dt>
+        <dd :if={@failure.caller}>
+          <.link :if={@trace_path} patch={trace_path(@trace_path, caller: @failure.caller.id)}>{@failure.caller.name}</.link>
+          <span :if={!@trace_path}>{@failure.caller.name}</span>
+        </dd>
       </dl>
+      <.error_message call={@failure} />
       <.request :if={@failure.request} call={@failure} />
       <.exception call={@failure} />
     </div>

@@ -9,7 +9,7 @@ defmodule Phantom.Dashboard.CallReader do
   import Phantom.Dashboard.Components, only: [sort_rows: 3]
 
   import Phantom.Dashboard.HistoryReader,
-    only: [check_sorts: 2, client: 2, cut: 2, end_of_session: 1, given: 1]
+    only: [caller: 1, check_sorts: 2, client: 2, cut: 1, cut: 2, end_of_session: 1, given: 1]
 
   alias Phantom.Dashboard.CallDetail
   alias Phantom.Dashboard.History
@@ -20,6 +20,7 @@ defmodule Phantom.Dashboard.CallReader do
   @max_text_bytes 200
   @end_bytes 80
   @max_request_bytes 10_000
+  @max_callers 100
 
   @failures HistoryReader.failures()
 
@@ -31,15 +32,21 @@ defmodule Phantom.Dashboard.CallReader do
   @doc """
   The calls of the node picked, or of `"all"`, by method and name. It has the first
   `limit` failures whose outcome is `kind`, or of every kind for `"all"`. Its `rows` and
-  its `failures` are each sorted as `sorts` says.
+  its `failures` are each sorted as `sorts` says. With the `caller` of one of its `callers`,
+  by `id`, the rest is of that caller's calls only.
   """
-  def read(%{"nodes" => [picked], "kind" => kind, "limit" => limit, "sorts" => sorts}, opts) do
+  def read(
+        %{"nodes" => [picked], "kind" => kind, "limit" => limit, "sorts" => sorts} = args,
+        opts
+      ) do
     with :ok <- check_sorts(sorts, @columns) do
-      args = [kind, limit, sorts.failures]
+      caller = args["caller"]
+      args = [kind, limit, sorts.failures, caller]
       {answers, errors} = HistoryReader.read(picked, __MODULE__, args, opts)
       read = add_up(answers, limit, sorts, errors)
       failures = SessionIds.hide(read.failures, opts)
-      {:ok, Map.merge(read, %{kind: kind, limit: limit, sorts: sorts, failures: failures})}
+      shown = %{kind: kind, limit: limit, sorts: sorts, caller: caller, failures: failures}
+      {:ok, Map.merge(read, shown)}
     end
   end
 
@@ -59,6 +66,7 @@ defmodule Phantom.Dashboard.CallReader do
 
     %{
       rows: rows,
+      callers: callers(for {_node, answer} <- answers, caller <- answer.callers, do: caller),
       notes: [],
       errors: errors,
       total: sum(rows, & &1.calls),
@@ -70,6 +78,15 @@ defmodule Phantom.Dashboard.CallReader do
         |> Enum.take(limit),
       histories: HistoryReader.histories(answers)
     }
+  end
+
+  # The ones that call most.
+  defp callers(callers) do
+    callers
+    |> Enum.group_by(& &1.id)
+    |> Enum.map(fn {_id, [caller | _] = same} -> %{caller | calls: sum(same, & &1.calls)} end)
+    |> Enum.sort_by(&{-&1.calls, &1.name})
+    |> Enum.take(@max_callers)
   end
 
   defp value({"name", _direction}), do: &given(&1.name || &1.method)
@@ -138,10 +155,17 @@ defmodule Phantom.Dashboard.CallReader do
 
   @doc false
   # Called on each node.
-  def on_node(kind, limit, sort) do
-    %{calls: calls, history: history} = HistoryReader.on_node()
+  def on_node(kind, limit, sort, caller) do
+    %{calls: all, history: history} = HistoryReader.on_node()
+    by_caller = Enum.group_by(all, &caller/1)
+
+    calls =
+      if caller,
+        do: Enum.find_value(by_caller, [], fn {%{id: id}, calls} -> id == caller && calls end),
+        else: all
 
     %{
+      callers: for({caller, calls} <- by_caller, do: Map.put(caller, :calls, length(calls))),
       rows: rows(calls),
       failures:
         calls
@@ -199,6 +223,7 @@ defmodule Phantom.Dashboard.CallReader do
       outcome: entry[:outcome],
       error_code: entry[:error_code],
       error_class: entry[:error_class],
+      error_message: cut(entry[:error_message]),
       response_size: entry[:response_size],
       task_status: entry[:task_status]
     }
@@ -211,7 +236,9 @@ defmodule Phantom.Dashboard.CallReader do
     |> Map.merge(%{
       id: "#{:erlang.phash2({node(), entry})}",
       duration_us: entry[:duration_us],
+      error_message: entry[:error_message],
       client: client(entry[:client_name], entry[:client_version]),
+      caller: if(given(entry[:client_name]) || given(entry[:principal]), do: caller(entry)),
       session: end_of_session(entry),
       trace_id: entry[:trace_id],
       trace_origin: entry[:trace_origin],

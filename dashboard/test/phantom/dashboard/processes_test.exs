@@ -382,8 +382,8 @@ defmodule Phantom.Dashboard.ProcessesTest do
       })
 
       view = open("/runtime/processes?process=:dashboard_child")
-      assert source(view) =~ ~r/p0_0\["#58;dashboard_supervisor"\]/
-      assert source(view) =~ "p0_0 --> p0\n"
+      assert source(view) =~ ~r/link_p0_0\["#58;dashboard_supervisor"\]/
+      assert source(view) =~ "link_p0_0 --> p0\n"
       refute source(view) =~ "---"
       assert has_element?(view, "[data-label*='Supervised by :dashboard_supervisor.']")
 
@@ -404,19 +404,23 @@ defmodule Phantom.Dashboard.ProcessesTest do
 
       source = source(open("/runtime/processes?process=:dashboard_async"))
       assert [_once] = Regex.scan(~r/Process.sleep/, source)
-      assert [_, task] = Regex.run(~r/(p0_\d+)\["Process.sleep/, source)
+      assert [_, task] = Regex.run(~r/(link_p0_\d+)\["Process.sleep/, source)
       assert source =~ "p0 --- #{task}\n"
       assert source =~ "p0 -. monitors .-> #{task}\n"
     end
 
-    test "counts the many that wait on one by what they run" do
+    test "draws each of the many that wait on one, up to 250" do
       pid = busy(:dashboard_awaited, 0)
       for _watcher <- 1..60, do: watch(pid)
       view = open("/runtime/processes?process=:dashboard_awaited")
       assert cells(view, "Monitored by") == ["60 processes"]
-      assert source(view) =~ "50 processes"
-      assert source(view) =~ "10 more processes"
+      assert length(Regex.scan(~r/^apart_p0_\d+ -\. monitors \.-> p0$/m, source(view))) == 60
+      refute source(view) =~ "more process"
       refute source(view) =~ "subgraph"
+
+      for _watcher <- 1..200, do: watch(pid)
+      click(view, "#processes header button", "Refresh")
+      assert source(view) =~ "10 more processes"
     end
 
     test "an unnamed one has a single column, on its own node" do

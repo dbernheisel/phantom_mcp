@@ -884,6 +884,61 @@ code {
   stroke-width: 2;
 }
 
+/* Linked to the process that the map is about, or not. */
+.page .map [data-id^="link_"] rect {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.page .map [data-id^="apart_"] rect {
+  fill: var(--panel);
+  stroke: var(--mute);
+  stroke-dasharray: 4 3;
+}
+
+/* A process can be linked and monitored: the line of the second stays as it is. */
+.page .map .pele-edge[data-id*="link_"] path:not([stroke-dasharray], .pele-marker) {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.page .map .pele-edge[data-id*="link_"] path:not([stroke-dasharray]) + .pele-marker {
+  fill: var(--accent);
+}
+
+.page .legend {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  color: var(--mute);
+  list-style: none;
+}
+
+.page .legend li {
+  display: flex;
+  gap: 10px;
+}
+
+.page .legend i {
+  flex: none;
+  box-sizing: border-box;
+  width: 28px;
+  height: 16px;
+  margin-top: 2px;
+}
+
+.page .legend .link {
+  border: 1.5px solid var(--accent);
+  border-radius: 4px;
+  background: var(--side);
+}
+
+.page .legend .apart {
+  border: 1px dashed var(--mute);
+  border-radius: 8px;
+}
+
 .page .map a text {
   fill: var(--accent);
 }
@@ -900,6 +955,66 @@ code {
 .page .map .failed text {
   fill: var(--bad);
   font-weight: 600;
+}
+
+.page .pool {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 24px;
+}
+
+.page .pool p {
+  margin: 6px 0 0;
+}
+
+.page .pool :is(.connections, .queue) {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 4px;
+  width: fit-content;
+  min-height: 38px;
+}
+
+/* Ten squares or dots to a row. */
+.page .pool .connections {
+  max-width: 254px;
+  padding: 8px;
+  border: 1px solid var(--mute);
+  border-radius: 6px;
+}
+
+.page .pool .queue {
+  max-width: 156px;
+}
+
+.page .pool .connections i {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--mute);
+  border-radius: 3px;
+}
+
+.page .pool .connections .used {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.page .pool.busy .connections .used,
+.page .pool .queue i {
+  border-color: var(--warn);
+  background: var(--warn);
+}
+
+.page .pool .connections .unconnected {
+  border: 1px dashed var(--warn);
+}
+
+.page .pool .queue i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
 }
 
 .page .notes {

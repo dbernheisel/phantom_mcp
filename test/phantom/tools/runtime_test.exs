@@ -28,6 +28,12 @@ defmodule Phantom.Tools.RuntimeTest do
                         max_rows: 2
   end
 
+  defmodule ExceptRouter do
+    use Phantom.Router, name: "RuntimeExcept", vsn: "1.0"
+
+    mount_runtime_tools except: [:runtime_eval, :runtime_os], max_rows: 2
+  end
+
   defmodule EnvRouter do
     use Phantom.Router, name: "RuntimeEnv", vsn: "1.0"
 
@@ -217,6 +223,46 @@ defmodule Phantom.Tools.RuntimeTest do
         defmodule UnknownTool do
           use Phantom.Router, name: "Unknown", vsn: "1.0"
           mount_runtime_tools only: [:runtime_nope]
+        end
+      end
+    end
+
+    test "mounts all but the tools in :except, with the options" do
+      names = Enum.map(ExceptRouter.__phantom__(:info).tools, &String.to_atom(&1.name))
+      assert Enum.sort(names) == Enum.sort(@runtime_tools -- [:runtime_eval, :runtime_os])
+      refute function_exported?(ExceptRouter, :runtime_eval, 2)
+
+      Phantom.Test.start(router: ExceptRouter)
+
+      assert %{rows: [_, _]} =
+               ExceptRouter |> build_session() |> call_tool(:runtime_processes) |> structured()
+    end
+
+    # Ignoring a misspelled name would mount the tool it was meant to leave out.
+    test "an unknown tool name in :except doesn't compile" do
+      assert_raise CompileError, ~r/no tools named \[:runtime_evil\]/, fn ->
+        defmodule UnknownExcept do
+          use Phantom.Router, name: "UnknownExcept", vsn: "1.0"
+          mount_runtime_tools except: [:runtime_evil]
+        end
+      end
+    end
+
+    test "anything but tool names in :except doesn't compile" do
+      assert_raise CompileError, ~r/takes tool names in :except, got: @hidden/, fn ->
+        defmodule InvalidExcept do
+          use Phantom.Router, name: "InvalidExcept", vsn: "1.0"
+          @hidden [:runtime_eval]
+          mount_runtime_tools except: @hidden
+        end
+      end
+    end
+
+    test ":only and :except together don't compile" do
+      assert_raise CompileError, ~r/takes :only or :except, not both/, fn ->
+        defmodule OnlyAndExcept do
+          use Phantom.Router, name: "OnlyAndExcept", vsn: "1.0"
+          mount_runtime_tools only: [:runtime_memory], except: [:runtime_eval]
         end
       end
     end
@@ -764,6 +810,38 @@ defmodule Phantom.Tools.RuntimeTest do
 
       assert byte_size(JSON.encode!(rows)) <= 1_000
       assert length(rows) > 2, "the tool's own max_rows should override the shared one"
+    end
+  end
+
+  describe "ets_table/2" do
+    test "reads one table with its owner, heir and who has it fixed", %{test: test} do
+      heir = start_supervised!({Agent, fn -> :ok end})
+      table = :ets.new(test, [:named_table, :public, {:heir, heir, nil}])
+      :ets.insert(table, {:key, "s3cr3t"})
+      :ets.safe_fixtable(table, true)
+
+      assert {:ok, %{rows: [row]}} = Phantom.Tools.Runtime.ets_table(%{"table" => inspect(table)})
+      assert row.name == inspect(table)
+      assert row.size == 1
+      assert row.owner == inspect(self())
+      assert row.heir == inspect(heir)
+      assert row.fixed_by == [inspect(self())]
+      refute inspect(row) =~ "s3cr3t"
+      # Or the heir gets it, and logs that it did.
+      :ets.delete(table)
+    end
+
+    test "finds an unnamed table by its ID, and says when there's none" do
+      table = :ets.new(:shared_name, [])
+      id = inspect(table)
+
+      assert {:ok, %{rows: [%{id: ^id, heir: nil, fixed_by: []}]}} =
+               Phantom.Tools.Runtime.ets_table(%{"table" => id})
+
+      :ets.delete(table)
+
+      assert Phantom.Tools.Runtime.ets_table(%{"table" => id}) ==
+               {:error, "There's no ETS table #{id}."}
     end
   end
 

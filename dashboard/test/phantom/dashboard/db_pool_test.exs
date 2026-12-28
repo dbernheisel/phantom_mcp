@@ -63,31 +63,40 @@ defmodule Phantom.Dashboard.DBPoolTest do
     wait_for(pool, &(&1.checkout_queue_length == callers))
   end
 
-  defp values(view) do
+  # The squares in the pool's box, and the dots outside it.
+  defp connections(view), do: drawn(view, ".connections i", &LazyHTML.attribute(&1, "class"))
+  defp queued(view), do: view |> drawn(".queue i", &[&1]) |> length()
+
+  defp drawn(view, selector, fun) do
     view
     |> render()
     |> LazyHTML.from_fragment()
-    |> LazyHTML.query("dt, dd")
-    |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+    |> LazyHTML.query(selector)
+    |> Enum.flat_map(fun)
   end
 
-  test "shows a pool's size and how many connections are checked out" do
+  test "draws a pool's connections in its box, those checked out first" do
     start_pool(MyApp.Repo, 3)
     hold(MyApp.Repo)
     view = open()
 
     assert has_element?(view, "header .meta", "MyApp.Repo")
     assert has_element?(view, "h2", "MyApp.Repo")
-    assert ["Pool size", "3", "Checked out", "1", "Waiting for a connection", "0"] = values(view)
+    assert connections(view) == ["used", "idle", "idle"]
+    assert has_element?(view, ".pool p", ~r/1 of 3\s+checked out/)
+    assert queued(view) == 0
+    assert has_element?(view, ".pool p", "Nobody waiting")
   end
 
-  test "says how many callers wait, and how long the longest has" do
+  test "draws the callers that wait outside the box, and says how long the longest has" do
     start_pool(MyApp.Repo, 1)
     hold(MyApp.Repo)
     queue(MyApp.Repo, 2)
     view = open()
 
-    assert has_element?(view, "dd.warn", ~r/^\s*2, the longest for \d+ ms\s*$/)
+    assert connections(view) == ["used"]
+    assert queued(view) == 2
+    assert has_element?(view, ".pool.busy p.warn", ~r/^\s*2 waiting, the longest for \d+ ms\s*$/)
   end
 
   test "keeps to what it shows when more wait than the runtime lists" do
@@ -96,7 +105,8 @@ defmodule Phantom.Dashboard.DBPoolTest do
     queue(MyApp.Repo, 101)
     view = open()
 
-    assert has_element?(view, "dd", "101, the longest for")
+    assert has_element?(view, ".pool p", "101 waiting, the longest for")
+    assert queued(view) == 100
     refute has_element?(view, ".notes")
   end
 
@@ -104,7 +114,11 @@ defmodule Phantom.Dashboard.DBPoolTest do
   test "says how many connections aren't connected" do
     start_pool(MyApp.Repo, 2, refuse: true)
 
-    assert ["Pool size", "2", "Not connected", "2", "Checked out", "0" | _] = values(open())
+    view = open()
+
+    assert connections(view) == ["unconnected", "unconnected"]
+    assert has_element?(view, ".pool p", ~r/0 of 2\s+checked out/)
+    assert has_element?(view, ".pool p.warn", "2 not connected")
   end
 
   test "shows each pool, with its node while it shows all of them" do
@@ -120,7 +134,7 @@ defmodule Phantom.Dashboard.DBPoolTest do
   test "says when no pool runs" do
     view = open()
     assert has_element?(view, ".notes", "No DBConnection pools are running on #{node()}")
-    refute has_element?(view, "dl")
+    refute has_element?(view, ".pool")
   end
 
   test "is dimmed without DBConnection, and names what to add" do

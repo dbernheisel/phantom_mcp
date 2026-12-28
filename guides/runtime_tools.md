@@ -735,6 +735,16 @@ mount_runtime_tools only: [
                     ]
 ```
 
+To mount all but some, name those in `except:` instead:
+
+```elixir
+mount_runtime_tools except: [:runtime_eval], metrics: MyAppWeb.Telemetry
+```
+
+A tool that a later version of Phantom adds is then mounted too, so check the
+changelog when you upgrade, or list the tools in `only:`. A name that isn't a
+tool's doesn't compile.
+
 Mounting tools on separate lines works too.
 
 See `Phantom.Tools.Runtime` and `Phantom.Tools.Dev` for every option.

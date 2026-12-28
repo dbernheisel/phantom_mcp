@@ -25,6 +25,24 @@ defmodule Phantom.Dashboard.FlowchartTest do
            """
   end
 
+  test "tells the boxes that are linked from those that aren't" do
+    boxes = [
+      %{id: "a", lines: ["A"]},
+      %{id: "b", lines: ["B"], tie: :link},
+      %{id: "c", lines: ["C"], tie: :apart, href: "/c"}
+    ]
+
+    assert Flowchart.source(boxes, [{"a", :linked, "b"}, {"c", :monitors, "a"}]) == """
+           flowchart LR
+           a["A"]
+           link_b["B"]
+           apart_c(["C"])
+           a --- link_b
+           apart_c -. monitors .-> a
+           click apart_c href "/c"
+           """
+  end
+
   test "a name can't break out of its box, whatever is in it" do
     name = ~s(x"]; click a "javascript:1" <img> #lt; `b` $$c$$ {:é})
     source = Flowchart.source([%{id: "a", lines: [name]}], [])

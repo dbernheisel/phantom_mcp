@@ -34,6 +34,7 @@ defmodule Phantom.Dashboard.History.Store do
           optional(:trace_origin) => :client | :opentelemetry | :generated | nil,
           optional(:client_name) => String.t() | nil,
           optional(:client_version) => String.t() | nil,
+          optional(:principal) => String.t() | nil,
           optional(:task_id) => String.t() | nil,
           optional(atom()) => term()
         }
@@ -78,6 +79,7 @@ defmodule Phantom.Dashboard.History.Store do
           | {:trace_origin, atom()}
           | {:client_name, String.t() | nil}
           | {:client_version, String.t() | nil}
+          | {:principal, String.t() | nil}
           | {:task_id, String.t() | nil}
           | {:since, integer()}
           | {:until, integer()}

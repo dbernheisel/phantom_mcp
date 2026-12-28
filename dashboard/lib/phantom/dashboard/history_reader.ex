@@ -149,6 +149,28 @@ defmodule Phantom.Dashboard.HistoryReader do
   def client(name, version),
     do: if(name = given(name), do: cut(String.trim("#{name} #{version}")))
 
+  @doc """
+  Who made a call: the principal that the host's router set, and the client's name. It has no
+  version, so an update doesn't make another caller. Its `id` stands for both in an address, as
+  a principal can be someone's email.
+
+      iex> Phantom.Dashboard.HistoryReader.caller(%{principal: "user:ada", client_name: "acme"}).name
+      "acme, user:ada"
+
+      iex> Phantom.Dashboard.HistoryReader.caller(%{client_name: " "}).name
+      "Gave no name"
+  """
+  def caller(entry) do
+    client = given(entry[:client_name])
+    principal = given(entry[:principal])
+    hash = :crypto.hash(:sha256, :erlang.term_to_binary({client, principal}))
+
+    %{
+      id: hash |> binary_part(0, 8) |> Base.encode16(case: :lower),
+      name: Enum.join([cut(client || "Gave no name") | List.wrap(cut(principal))], ", ")
+    }
+  end
+
   @doc "A text that a client gave, or nil when it's blank."
   def given(nil), do: nil
   def given(text), do: if(String.trim(text) != "", do: text)

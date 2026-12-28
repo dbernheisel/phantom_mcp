@@ -29,6 +29,7 @@ defmodule Phantom.Dashboard.SessionTraceReader do
     * `:trace` - a trace ID.
     * `:ending` - the last 8 characters of a session's ID.
     * `:trace_ending` - the last 8 of a trace's.
+    * `:caller` - who called, as `HistoryReader.caller/1` has its ID.
 
   An ending can be that of several, which `:several` counts, and then none is read.
   """
@@ -69,7 +70,16 @@ defmodule Phantom.Dashboard.SessionTraceReader do
   end
 
   defp found(_answers, nil, _sort) do
-    %{calls: [], cursor: nil, total: 0, skipped: 0, several: nil, session: nil, trace_id: nil}
+    %{
+      calls: [],
+      cursor: nil,
+      total: 0,
+      skipped: 0,
+      several: nil,
+      session: nil,
+      caller: nil,
+      trace_id: nil
+    }
   end
 
   defp found(answers, scope, sort) do
@@ -91,6 +101,7 @@ defmodule Phantom.Dashboard.SessionTraceReader do
       skipped: found |> Enum.map(fn {_node, found} -> found.skipped end) |> Enum.sum(),
       several: several,
       session: session(known),
+      caller: Enum.find_value(found, fn {_node, found} -> found.caller end),
       trace_id: if(scope in [:trace, :trace_ending] and !several, do: hd(ids))
     }
   end
@@ -155,10 +166,12 @@ defmodule Phantom.Dashboard.SessionTraceReader do
       total: length(calls),
       skipped: length(calls) - length(left),
       sessions: sessions,
-      ids: Enum.uniq(Enum.map(sessions, & &1.id) ++ traces(scope, calls))
+      caller: if(scope == :caller and calls != [], do: HistoryReader.caller(hd(calls)).name),
+      ids: Enum.uniq(Enum.map(sessions, & &1.id) ++ traces(scope, calls) ++ callers(scope, calls))
     }
   end
 
+  defp call?(:caller, call, id), do: HistoryReader.caller(call).id == id
   defp call?(:trace, call, id), do: call[:trace_id] == String.downcase(id)
 
   defp call?(:trace_ending, %{trace_id: "" <> trace_id}, id),
@@ -213,7 +226,10 @@ defmodule Phantom.Dashboard.SessionTraceReader do
 
   defp traces(_scope, _calls), do: []
 
-  defp sessions(scope, _calls) when scope in [:trace, :trace_ending], do: []
+  defp callers(:caller, [call | _]), do: [HistoryReader.caller(call).id]
+  defp callers(_scope, _calls), do: []
+
+  defp sessions(scope, _calls) when scope in [:trace, :trace_ending, :caller], do: []
 
   defp sessions(_scope, calls) do
     calls

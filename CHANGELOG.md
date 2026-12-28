@@ -15,6 +15,8 @@
   throws or exits emits it too.
 - Fix: a tool or prompt called in an HTTP batch is answered when another request
   follows it. The next request made Phantom forget it, and its response never came.
+- New: `mount_runtime_tools` and `mount_dev_tools` take `:except`, which mounts every tool
+  but those named.
 - New: `Phantom.Tools.Runtime.processes/2` takes `"direction"`, and with `"asc"` ranks the
   smallest first. The `runtime_processes` tool doesn't have it.
 - New: `ets/2`, `ports/2` and `errors/2` of `Phantom.Tools.Runtime` take `"direction"` too,
@@ -52,6 +54,10 @@
 - New: the telemetry of a request, a task's state and an elicitation has `:mcp_session_id`, the
   `mcp-session-id` header of a client on `2026-07-28`. That version no longer has the header, so
   Phantom only records it: it isn't the `:session_id`, and it's never sent back.
+- New: `[:phantom, :dispatch, :stop]` and `[:phantom, :dispatch, :exception]` telemetry have the
+  `:principal` that `Phantom.Session.put_principal/2` set, and the `:error_message` that the
+  client got. Nothing in that message is masked, so leave it out of what you store if a tool of
+  yours can answer with something sensitive.
 - Fix: a `Phantom.App` renders on Phoenix 1.6, and `runtime_phoenix` finds its routers there.
   Every app raised, with or without a layout.
 - New: Phoenix is declared as an optional dependency, from version 1.6. An application without it
@@ -73,6 +79,8 @@
   caller. See `Phantom.Tools.Runtime`.
 - New: `runtime_processes` takes `live_view`, to read only the processes that run a
   LiveView, and can rank by `total_heap_size`.
+- New: `Phantom.Tools.Runtime.ets_table/2` reads one ETS table, with the processes that
+  have it fixed. No runtime tool has it.
 - New: the Runtime Dashboard, read-only LiveView pages for people, in a package
   of its own, `phantom_mcp_dashboard`. Your router must enforce who may open
   it. See the [Runtime Dashboard](guides/runtime_dashboard.md) guide.

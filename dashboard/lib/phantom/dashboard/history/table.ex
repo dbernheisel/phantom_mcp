@@ -11,7 +11,7 @@ defmodule Phantom.Dashboard.History.Table do
   # be many of them for each call. Erlang orders integers before atoms before tuples, so
   # the rows are the calls, then the bound's own row, then each of the other kinds.
 
-  @entry_keys [:trace_id, :trace_origin, :client_name, :client_version, :task_id]
+  @entry_keys [:trace_id, :trace_origin, :client_name, :client_version, :principal, :task_id]
   @filters [:method, :name, :session_id, :since, :until] ++ @entry_keys ++ [kind: nil]
   @default_max_entries 1_000
 

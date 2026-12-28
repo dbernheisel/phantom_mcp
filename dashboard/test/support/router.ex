@@ -68,6 +68,7 @@ defmodule Phantom.DashboardTest.Router do
 
     runtime_dashboard "/hosting",
       live_session_name: :org_hosting_runtime_dashboard,
+      allow_destructive_actions: true,
       additional_pages: @additional_pages
   end
 

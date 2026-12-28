@@ -467,6 +467,48 @@ defmodule Phantom.Dashboard.SessionTraceTest do
     end
   end
 
+  describe "a caller's calls" do
+    test "are found over the sessions and traces of a client that keeps none" do
+      for ms <- 0..1 do
+        record(ms,
+          principal: "user:ada",
+          session_id: Sessions.id(60, "0000000#{ms}"),
+          trace_id: String.duplicate("#{ms}", 32),
+          protocol_version: "2026-07-28",
+          outcome: :tool_error,
+          error_message: "no such order"
+        )
+      end
+
+      record(2, principal: "user:grace", name: "greet")
+      view = open("/runtime/calls")
+
+      id =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#calls-failures button.row")
+        |> LazyHTML.attribute("phx-value-failure")
+        |> hd()
+
+      view |> element("#calls-failures button[phx-value-failure='#{id}']") |> render_click()
+      click(view, ".more dd a", "acme-support, user:ada")
+      assert "/runtime/session-trace?caller=" <> _ = assert_patch(view)
+
+      assert length(rows(view)) == 2
+      assert facts(view) == ["Caller acme-support, user:ada", "Calls 2"]
+      assert box(view) == []
+      open_call(view, ".001")
+      assert has_element?(view, ".more pre", "no such order")
+    end
+
+    test "say when there are none" do
+      record(0, principal: "user:ada")
+      view = open("/runtime/session-trace?caller=0123456789abcdef")
+      assert has_element?(view, "#session-trace", "No calls from this caller")
+    end
+  end
+
   describe "calls with a trace ID" do
     test "are found over the sessions of a client that has one for each request" do
       for {ms, session} <- [{0, "session-one"}, {10, "session-two"}, {20, "session-three"}],
@@ -850,7 +892,7 @@ defmodule Phantom.Dashboard.SessionTraceTest do
       view = open("/runtime/calls")
       click(view, "#calls-failures button.row", ":")
       assert has_element?(view, ".more dd code", "…")
-      refute has_element?(view, ".more dd a")
+      refute has_element?(view, ".more dd a:not([href*='caller='])")
     end
   end
 

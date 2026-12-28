@@ -289,6 +289,31 @@ defmodule Phantom.Dashboard.Components do
   def process_link(assigns), do: ~H"<code>{@name}</code>"
 
   @doc """
+  A process or a port, as `ProcessReader` has it: its `label`, what opens it as `open` and its
+  `node`. It links to its page when the dashboard is around it.
+  """
+  attr :member, :map, required: true
+  attr :base_path, :string, required: true
+
+  def member_link(assigns) do
+    assigns = assign(assigns, :path, member_path(assigns.member, assigns.base_path))
+
+    if assigns.path,
+      do: ~H"<.link patch={@path}><code>{@member.label}</code></.link>",
+      else: ~H"<code>{@member.label}</code>"
+  end
+
+  @doc "Where `member_link/1` leads, or nil."
+  def member_path(_member, nil), do: nil
+  def member_path(%{open: nil}, _base_path), do: nil
+
+  def member_path(%{open: {:process, ref}, node: node}, base_path),
+    do: page_path(base_path, %{path: "processes"}, node, ref)
+
+  def member_path(%{open: {:port, _ref} = port, node: node}, base_path),
+    do: page_path(base_path, %{path: "ports"}, node, nil, port)
+
+  @doc """
   What a port is, from its runtime type.
 
       iex> Phantom.Dashboard.Components.port_type(%{type: "stream", local_address: "127.0.0.1:80"})

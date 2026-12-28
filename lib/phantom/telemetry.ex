@@ -91,6 +91,7 @@ defmodule Phantom.Telemetry do
       |> Map.merge(%{
         outcome: :exception,
         error_code: if(kind == :error, do: Request.internal_error().code),
+        error_message: nil,
         response_size: nil,
         task: nil
       })
@@ -157,6 +158,7 @@ defmodule Phantom.Telemetry do
       |> Map.merge(%{
         outcome: outcome(payload),
         error_code: error_code(payload),
+        error_message: error_message(payload),
         response_size: response_size,
         task: task(request, payload, session)
       })
@@ -183,6 +185,7 @@ defmodule Phantom.Telemetry do
       request_id: request.id,
       session_id: session.id,
       mcp_session_id: copy(session.mcp_session_id),
+      principal: copy(session.principal),
       client_info: client_info(request, session),
       protocol_version: protocol_version(request, session)
     })
@@ -204,6 +207,25 @@ defmodule Phantom.Telemetry do
 
   defp error_code(%{error: %{} = error}), do: field(error, :code)
   defp error_code(_payload), do: nil
+
+  # What the client was told. A handler can answer with an error that isn't a map.
+  defp error_message(%{error: error}) when is_binary(error), do: error
+
+  defp error_message(%{error: %{} = error}) do
+    message = field(error, :message)
+    if is_binary(message), do: message
+  end
+
+  defp error_message(%{result: %{} = result}) do
+    content = field(result, :content)
+
+    if field(result, :isError) == true and is_list(content) do
+      texts = for %{} = part <- content, text = field(part, :text), is_binary(text), do: text
+      if texts != [], do: Enum.join(texts, "\n")
+    end
+  end
+
+  defp error_message(_payload), do: nil
 
   # Handlers build results and errors with either kind of key.
   defp field(map, key), do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
