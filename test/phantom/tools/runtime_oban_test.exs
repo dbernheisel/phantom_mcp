@@ -169,7 +169,11 @@ defmodule Phantom.Tools.RuntimeObanTest do
     )
   end
 
-  defp uptime_s, do: (:erlang.statistics(:wall_clock) |> elem(0)) / 1_000
+  # In whole seconds, as the tool counts it.
+  defp uptime_s do
+    uptime = System.monotonic_time() - :erlang.system_info(:start_time)
+    System.convert_time_unit(uptime, :native, :second)
+  end
 
   defp native(ms), do: System.convert_time_unit(ms, :millisecond, :native)
 
@@ -372,7 +376,9 @@ defmodule Phantom.Tools.RuntimeObanTest do
                eventually(fn ->
                  Oban.Notifier.notify(@oban, :insert, %{queue: "busy"})
                  %{rows: [row]} = oban(session, "queues", %{queue: "busy"})
-                 if row.finished_per_min not in [nil, 0.0], do: row
+                 # Met stores a job's count before its times.
+                 times? = Enum.all?([row.run_p95_ms, row.wait_p95_ms])
+                 if row.finished_per_min not in [nil, 0.0] and times?, do: row
                end)
 
       assert is_integer(run) and is_integer(wait)
