@@ -320,9 +320,10 @@ Mnesia keeps its tables in ETS and DETS, so those are listed there too, with the
 `mnesia_storage`. Where Mnesia isn't in the release or doesn't run, a note says so. The
 tool never starts it.
 
-Each DETS and Mnesia table has a tenth of `:timeout` to answer. One that doesn't,
-or whose file fails, such as on a full disk, has a row with the reason in `error`, and the
-other rows still come back. `window_ms` measures ETS tables only.
+Each DETS and Mnesia table has a tenth of `:timeout` to answer. One that doesn't
+has a row with the reason in `error`, and the other rows still come back. So does one whose
+file fails while it's read, such as on a full disk. DETS reports that only once: later reads
+have the table's size again, even if it can't be used. `window_ms` measures ETS tables only.
 
 `runtime_ports` lists the node's ports and its open sockets: those of the
 default `inet` backend, which are ports, and those of the newer `socket`

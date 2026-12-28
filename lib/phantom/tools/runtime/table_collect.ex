@@ -87,12 +87,17 @@ defmodule Phantom.Tools.Runtime.TableCollect do
   # It writes what it still has to before it answers, which can fail.
   defp dets_info(table) do
     case :dets.info(table) do
+      info when is_list(info) -> info
       :undefined -> :gone
-      {:error, {:file_error, _file, why}} -> %{error: "file error: #{:file.format_error(why)}"}
-      {:error, _why} -> %{error: "file error"}
-      info -> info
+      {:error, {:file_error, _file, why}} -> %{error: file_error(why)}
+      _damaged_file -> %{error: "file error"}
     end
   end
+
+  # Of a write, with how many were written before it.
+  defp file_error({written, why}) when is_integer(written), do: file_error(why)
+  defp file_error(why) when is_atom(why), do: "file error: #{:file.format_error(why)}"
+  defp file_error(_why), do: "file error"
 
   # Not from Mnesia, which says that a table whose file fails has no objects.
   defp mnesia_figures(table, :disc_only_copies) do

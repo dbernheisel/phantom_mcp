@@ -63,15 +63,22 @@ defmodule Phantom.Tools.RuntimeTablesTest do
     for key <- 1..50, do: :ok = call(vm, :mnesia, :dirty_write, [{name, key, @secret}])
   end
 
-  # Its process can then write no more, as on a full disk. Only it may close its file.
-  defp break_file(vm, name) do
-    close = """
-    server = :dets.info(name, :owner)
-    :sys.replace_state(server, fn head -> with :ok <- :file.close(elem(head, 4)), do: head end)
-    :ok
-    """
+  # Only the table's process may use its file, which it then can't read.
+  @close_file """
+  :sys.replace_state(server, fn head -> with :ok <- :file.close(elem(head, 4)), do: head end)
+  """
 
-    {:ok, _binding} = call(vm, Code, :eval_string, [close, [name: name]])
+  # Which it then can't write, as on a full disk.
+  @lock_file """
+  :sys.replace_state(server, fn head ->
+    {:ok, read_only} = :file.open(file, [:raw, :binary, :read])
+    put_elem(head, 4, read_only)
+  end)
+  """
+
+  defp break_file(vm, name, how) do
+    [server, file] = for item <- [:owner, :filename], do: call(vm, :dets, :info, [name, item])
+    call(vm, Code, :eval_string, [how <> "\n:ok", [server: server, file: file]])
     :ok = call(vm, :mnesia, :dirty_write, [{name, :unwritten, @secret}])
   end
 
@@ -234,19 +241,24 @@ defmodule Phantom.Tools.RuntimeTablesTest do
          %{tmp_dir: tmp_dir} do
       vm = start_vm(tmp_dir)
       start_mnesia(vm)
-      create_table(vm, :broken, :disc_only_copies)
-      create_table(vm, :fine, :disc_only_copies)
-      break_file(vm, :broken)
 
-      for {kind, bytes} <- [{"dets", :file_size}, {"mnesia", :memory}, {"dets", :file_size}] do
-        assert %{errors: [], rows: rows} = result = tables_on(vm, kind)
-        assert %{size: 50, error: nil} = Enum.find(rows, &(&1.name == ":fine"))
-        assert %{^bytes => nil, name: ":broken", size: nil} = broken = List.last(rows)
-        assert "file error" <> _ = broken.error
+      # Only the read that meets a failed write is told of it, so each has tables of its own.
+      for {kind, bytes} <- [{"dets", :file_size}, {"mnesia", :memory}],
+          {how, break, error} <- [
+            {"closed", @close_file, "file error"},
+            {"locked", @lock_file, "file error: bad file number"}
+          ] do
+        [fine, broken] = for name <- ~w[fine broken], do: :"#{kind}_#{how}_#{name}"
+        for table <- [fine, broken], do: create_table(vm, table, :disc_only_copies)
+        break_file(vm, broken, break)
+
+        result = tables_on(vm, kind, %{"name" => "#{kind}_#{how}"})
+        assert %{errors: [], rows: [%{size: 50, error: nil} = answered, failed]} = result
+        assert answered.name == inspect(fine)
+        assert %{^bytes => nil, size: nil, error: ^error} = failed
+        assert failed.name == inspect(broken)
         refute inspect(result, limit: :infinity) =~ tmp_dir
       end
-
-      assert List.last(tables_on(vm, "mnesia").rows).error == "file error: invalid argument"
     end
 
     test "says that Mnesia isn't running, and doesn't start it", %{tmp_dir: tmp_dir} do
