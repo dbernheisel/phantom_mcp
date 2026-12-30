@@ -380,6 +380,14 @@ defmodule Phantom.Plug do
         |> put_status(405)
         |> request_error(Request.not_found("Method not allowed"))
 
+      not valid_mcp_headers?(conn) ->
+        error =
+          if conn.private.phantom.modern,
+            do: Request.header_mismatch("Invalid header value"),
+            else: Request.invalid("Invalid header value")
+
+        conn |> put_status(400) |> request_error(error)
+
       not supported_protocol_version?(conn) ->
         conn
         |> put_status(400)
@@ -443,6 +451,15 @@ defmodule Phantom.Plug do
       nil -> true
       version -> version in Request.supported_protocols()
     end
+  end
+
+  # Header values can be any bytes, but an error that quotes one is sent as JSON,
+  # which has to be UTF-8.
+  defp valid_mcp_headers?(conn) do
+    Enum.all?(conn.req_headers, fn
+      {"mcp-" <> _, value} -> String.valid?(value)
+      _header -> true
+    end)
   end
 
   # A missing Accept header means the client accepts any media type.
@@ -929,11 +946,11 @@ defmodule Phantom.Plug do
   end
 
   # A value is Base64 only with both the `=?base64?` prefix and the `?=`
-  # suffix; anything else is literal.
+  # suffix; anything else is literal. What it decodes to has to be UTF-8.
   defp decode_header_value("=?base64?" <> rest = value) do
     if String.ends_with?(rest, "?=") do
       case rest |> String.replace_suffix("?=", "") |> Base.decode64() do
-        {:ok, decoded} -> decoded
+        {:ok, decoded} -> if String.valid?(decoded), do: decoded, else: :invalid_base64_header
         :error -> :invalid_base64_header
       end
     else
