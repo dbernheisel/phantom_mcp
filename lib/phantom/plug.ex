@@ -1082,9 +1082,8 @@ defmodule Phantom.Plug do
     handle_dispatch_result(result, state, request, exceptions)
   rescue
     exception ->
-      error =
-        Request.error(request.id, Request.internal_error(Exception.message(exception)))
-
+      # The message can quote the application's data, so the client doesn't get it.
+      error = Request.error(request.id, Request.internal_error())
       state = state.stream_fun.(state, request.id, "message", error)
       release_in_flight(state.session.id, request)
       {state, [{request, exception, __STACKTRACE__} | exceptions]}

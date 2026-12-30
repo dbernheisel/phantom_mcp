@@ -2474,8 +2474,15 @@ defmodule Phantom.Router do
           call_handler(kind, spec, params, task_session)
         rescue
           exception ->
+            # The message can quote the application's data, so it's logged, and the
+            # client doesn't get it.
+            Logger.error(
+              "#{inspect(spec.handler)}.#{spec.function}/2 raised: " <>
+                Exception.format(:error, exception, __STACKTRACE__)
+            )
+
             handler_raised(:error, exception, __STACKTRACE__, params, task_session)
-            respond_error_to_caller(Request.internal_error(Exception.message(exception)))
+            respond_error_to_caller(Request.internal_error())
         catch
           kind, reason ->
             handler_raised(kind, reason, __STACKTRACE__, params, task_session)

@@ -1538,7 +1538,8 @@ defmodule Phantom.Session do
           "Phantom.Stdio dispatch error: #{Exception.message(exception)}\n#{Exception.format_stacktrace(__STACKTRACE__)}"
         )
 
-        error = Request.error(request.id, Request.internal_error(Exception.message(exception)))
+        # The message can quote the application's data, so the client doesn't get it.
+        error = Request.error(request.id, Request.internal_error())
 
         state
         |> release_in_flight(request.id)

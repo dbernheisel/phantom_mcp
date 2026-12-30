@@ -184,11 +184,46 @@ defmodule Phantom.RouterTest do
       assert_receive {[:phantom, :dispatch, :exception], ^ref, _, %{reason: exception_1}}
       assert_receive {[:phantom, :dispatch, :exception], ^ref, _, %{reason: exception_2}}
 
-      assert %{error: %{code: -32603, message: "boom"}, id: 1, jsonrpc: "2.0"} = error_1
-      assert %{error: %{code: -32603, message: "boom"}, id: 2, jsonrpc: "2.0"} = error_2
+      assert %{error: %{code: -32603, message: "Internal server error"}, id: 1, jsonrpc: "2.0"} =
+               error_1
+
+      assert %{error: %{code: -32603, message: "Internal server error"}, id: 2, jsonrpc: "2.0"} =
+               error_2
+
       assert %RuntimeError{message: "boom"} = exception_1
       assert %RuntimeError{message: "boom"} = exception_2
     end)
+  end
+
+  test "a handler's exception is logged, and its message doesn't reach the client" do
+    for {request, id} <- [
+          {&request_tool("explode_tool", %{}, id: &1), 21},
+          {&request_prompt("explode_prompt", %{}, id: &1), 22}
+        ] do
+      log =
+        capture_log(fn ->
+          request.(id)
+          assert_receive {:response, ^id, "message", %{error: error}}
+          assert error == %{code: -32603, message: "Internal server error"}
+        end)
+
+      assert log =~ "(RuntimeError) boom"
+      assert log =~ "test/support/app/mcp/router.ex"
+    end
+  end
+
+  test "a resource handler's exception is raised, and its message doesn't reach the client" do
+    Process.flag(:trap_exit, true)
+
+    log =
+      capture_log(fn ->
+        pid = request_resource_read("explode:///1", id: 23)
+        assert_receive {:response, 23, "message", %{error: error}}
+        assert error == %{code: -32603, message: "Internal server error"}
+        assert_receive {:EXIT, ^pid, {_exception, _stacktrace}}
+      end)
+
+    assert log =~ "(RuntimeError) boom"
   end
 
   test "handles router errors when there's a single request" do
@@ -201,7 +236,9 @@ defmodule Phantom.RouterTest do
       assert_receive {:response, 4, "message", error}
       assert_receive {[:phantom, :dispatch, :exception], ^ref, _, %{reason: exception}}
 
-      assert %{error: %{code: -32603, message: "boom"}, id: 4, jsonrpc: "2.0"} = error
+      assert %{error: %{code: -32603, message: "Internal server error"}, id: 4, jsonrpc: "2.0"} =
+               error
+
       assert %RuntimeError{message: "boom"} = exception
     end)
   end

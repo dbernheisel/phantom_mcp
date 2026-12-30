@@ -54,6 +54,10 @@
   its value in `inspect/1`, logs, `[:phantom, :dispatch]` telemetry `params`,
   validation errors and crash reports. Handlers receive the real value. See the
   [Tools](guides/tools.md#redacting-sensitive-arguments) guide.
+- Change: a client gets `Internal server error` when a tool, prompt or resource raises,
+  instead of the exception's message, which can show your application's internals. The
+  exception of a tool or prompt is now logged. Return `Phantom.Tool.error/1` for a
+  failure the client should read about.
 - Change: when a client calls a tool or an event type the router doesn't have,
   `[:phantom, :dispatch]` telemetry `params` and an inspected `Phantom.Request`
   show its arguments as `**redacted**`. So does the content of an elicitation's

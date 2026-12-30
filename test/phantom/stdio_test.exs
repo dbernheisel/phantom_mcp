@@ -377,7 +377,7 @@ defmodule Phantom.StdioTest do
       response = read_response(ctx)
       assert response["id"] == 1
       assert response["error"]
-      assert response["error"]["code"] == -32603
+      assert response["error"] == %{"code" => -32603, "message" => "Internal server error"}
 
       # Process should still be alive
       assert Process.alive?(ctx.pid)
@@ -504,7 +504,7 @@ defmodule Phantom.StdioTest do
 
           response = read_response(ctx)
           assert response["id"] == 1
-          assert response["error"]["code"] == -32603
+          assert response["error"] == %{"code" => -32603, "message" => "Internal server error"}
         end)
 
       assert stderr =~ ~r/Phantom.Stdio dispatch error: .*boom/
@@ -743,7 +743,7 @@ defmodule Phantom.StdioTest do
 
       # Process should still be alive
       response = read_response(ctx)
-      assert response["error"]["code"] == -32603
+      assert response["error"] == %{"code" => -32603, "message" => "Internal server error"}
       assert Process.alive?(ctx.pid)
     end
   end
