@@ -7,6 +7,10 @@
 - Security: `Phantom.Event.Webhook.DETSStore` creates its file's folder so that only
   the application's user can enter it. A folder that exists isn't changed: the store
   logs a warning when others have access to it, and `chmod 700` closes it.
+- Security: a client no longer gets the message of an exception that a tool, prompt or
+  resource raises, since it can quote your application's data. It gets
+  `Internal server error`, and the exception of a tool or prompt is now logged. Return
+  `Phantom.Tool.error/1` for a failure the client should read about.
 - Security: the label of a session's process has only the last 8 characters of the
   session's ID. Whoever has a whole one can act as that client.
 - New: six runtime tools. The [Runtime Tools](guides/runtime_tools.md) guide describes
