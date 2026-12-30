@@ -648,6 +648,28 @@ defmodule Phantom.PlugTest do
       refute_receive {:response, 1, _, _}
     end
 
+    test "rejects an MCP header that isn't valid UTF-8 before connecting" do
+      defmodule InvalidHeaderRouter do
+        use Phantom.Router, name: "InvalidHeader", vsn: "1.0"
+        def connect(_session, _conn), do: raise("connected")
+      end
+
+      for method <- [:get, :post, :delete],
+          header <- ["mcp-protocol-version", "mcp-session-id", "mcp-method"] do
+        conn =
+          method
+          |> conn("/mcp", if(method == :post, do: %{jsonrpc: "2.0", method: "ping", id: 1}))
+          |> put_req_header("accept", "text/event-stream")
+          |> put_req_header(header, <<"a", 0xFF>>)
+          |> Phantom.Plug.call(Phantom.Plug.init(router: InvalidHeaderRouter))
+
+        assert conn.status == 400
+
+        assert %{"error" => %{"code" => -32600, "message" => "Invalid header value"}} =
+                 JSON.decode!(conn.resp_body)
+      end
+    end
+
     test "rejects an unsupported protocol version on GET" do
       :get
       |> conn("/mcp")
@@ -1964,6 +1986,28 @@ defmodule Phantom.PlugTest do
       assert error["error"]["code"] == -32020
       assert error["error"]["message"] =~ "Mcp-Method"
       assert error["id"] == 9
+    end
+
+    test "a header that isn't valid UTF-8 rejects with 400 + -32020" do
+      for headers <- [
+            [{"mcp-method", <<0xFF>>}, {"mcp-name", "echo_tool"}],
+            [{"mcp-method", "tools/call"}, {"mcp-name", <<0xFF>>}],
+            [{"mcp-method", "tools/call"}, {"mcp-name", "=?base64?/w==?="}]
+          ] do
+        post_stateless(
+          %{
+            jsonrpc: "2.0",
+            id: 9,
+            method: "tools/call",
+            params: %{"name" => "echo_tool", "arguments" => %{}, "_meta" => stateless_meta()}
+          },
+          headers
+        )
+
+        assert_receive {:conn, conn}
+        assert conn.status == 400
+        assert JSON.decode!(conn.resp_body)["error"]["code"] == -32020
+      end
     end
 
     test "Mcp-Method value mismatch rejects with 400 + -32020" do

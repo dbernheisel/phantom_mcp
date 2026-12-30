@@ -85,6 +85,8 @@
   handler had run. A request that raises emits only
   `[:phantom, :dispatch, :exception]`, now with a `duration`, and one whose handler
   throws or exits emits it too.
+- Fix: an `Mcp-*` header that isn't valid UTF-8 is answered with a 400. It raised, before
+  `connect/2` could refuse the request.
 - Fix: a stream that closes after a tool or prompt emitted `[:phantom, :dispatch, :exception]`
   no longer emits `[:phantom, :dispatch, :stop]` for the same call, with the outcome
   `:cancelled`.
