@@ -7,10 +7,6 @@
 - Security: `Phantom.Event.Webhook.DETSStore` creates its file's folder so that only
   the application's user can enter it. A folder that exists isn't changed: the store
   logs a warning when others have access to it, and `chmod 700` closes it.
-- Security: a client no longer gets the message of an exception that a tool, prompt or
-  resource raises, since it can quote your application's data. It gets
-  `Internal server error`, and the exception of a tool or prompt is now logged. Return
-  `Phantom.Tool.error/1` for a failure the client should read about.
 - Security: the label of a session's process has only the last 8 characters of the
   session's ID. Whoever has a whole one can act as that client.
 - New: six runtime tools. The [Runtime Tools](guides/runtime_tools.md) guide describes
@@ -58,6 +54,10 @@
   its value in `inspect/1`, logs, `[:phantom, :dispatch]` telemetry `params`,
   validation errors and crash reports. Handlers receive the real value. See the
   [Tools](guides/tools.md#redacting-sensitive-arguments) guide.
+- Change: a client gets `Internal server error` when a tool, prompt or resource raises,
+  instead of the exception's message, which can show your application's internals. The
+  exception of a tool or prompt is now logged. Return `Phantom.Tool.error/1` for a
+  failure the client should read about.
 - Change: when a client calls a tool or an event type the router doesn't have,
   `[:phantom, :dispatch]` telemetry `params` and an inspected `Phantom.Request`
   show its arguments as `**redacted**`. So does the content of an elicitation's
