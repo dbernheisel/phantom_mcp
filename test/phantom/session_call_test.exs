@@ -1,8 +1,8 @@
 defmodule Phantom.SessionCallTest do
   use ExUnit.Case, async: true
 
-  defp start_stream(session_id, delay) do
-    spawn_link(fn ->
+  defp start_stream(session_id, delay, spawn \\ &spawn_link/1) do
+    spawn.(fn ->
       Process.sleep(delay)
       Phantom.Tracker.subscribe_session(session_id)
 
@@ -33,5 +33,28 @@ defmodule Phantom.SessionCallTest do
 
   test "is an error when no stream answers in time" do
     assert Phantom.Tracker.call_session("missing-#{inspect(self())}", :set_level, 300) == :error
+  end
+
+  test "reaches the stream that replaces one that ends during the call" do
+    session_id = "replaced-#{inspect(self())}"
+    test = self()
+
+    spawn(fn ->
+      Phantom.Tracker.track_session(self(), session_id, %{})
+      send(test, :tracked)
+
+      receive do
+        {:"$gen_call", _from, _message} ->
+          start_stream(session_id, 0, &spawn/1)
+          Process.exit(self(), :kill)
+      end
+    end)
+
+    assert_receive :tracked
+    session = Phantom.Session.new(session_id, tracked: true)
+    assert Phantom.Tracker.get_session(session)
+
+    assert Phantom.Session.set_log_level(session, nil, "debug") ==
+             {:handled, {:set_log_level, "debug"}}
   end
 end

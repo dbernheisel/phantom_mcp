@@ -64,6 +64,24 @@ defmodule Phantom.StatelessCoreTest do
     tool :await_demo, description: "Calls Session.elicit(..., await: true) inline" do
     end
 
+    tool :await_then_work, description: "Works until told to finish, after the answer" do
+    end
+
+    def await_then_work(_params, session) do
+      form =
+        Phantom.Elicit.form(%{
+          message: "pick",
+          requested_schema: [%{name: "color", type: :string, required: true}]
+        })
+
+      {:ok, _response} = Session.elicit(session, form, await: true)
+      send(session.pid, {:working, self()})
+
+      receive do
+        :finish -> {:reply, T.text("done"), session}
+      end
+    end
+
     tool :who_am_i, description: "Returns session.client_info for inspection" do
     end
 
@@ -366,8 +384,8 @@ defmodule Phantom.StatelessCoreTest do
   describe "Session.elicit/3 with `await: true`" do
     @modern %{"protocolVersion" => "2026-07-28"}
 
-    defp follow_up(token, id) do
-      request = build_request(@modern, "await_demo")
+    defp follow_up(token, id, tool \\ "await_demo") do
+      request = build_request(@modern, tool)
 
       params =
         Map.merge(request.params, %{
@@ -423,6 +441,46 @@ defmodule Phantom.StatelessCoreTest do
 
       assert_receive {:"$gen_cast", {:respond, 2, %{error: %{message: message}}}}, 2_000
       assert message =~ "no longer waiting"
+    end
+
+    defp start_work do
+      request = build_request(@modern, "await_then_work")
+      Router.dispatch_method("tools/call", request.params, request, build_session())
+
+      assert_receive {:"$gen_cast", {:respond, 1, %{result: %{requestState: token}}}}, 2_000
+
+      answer(token, 2)
+      assert_receive {:working, handler}, 2_000
+      {token, handler}
+    end
+
+    defp answer(token, id) do
+      follow = follow_up(token, id, "await_then_work")
+      Router.dispatch_method("tools/call", follow.params, follow, build_session())
+    end
+
+    test "a repeated follow-up is an error while the handler still works" do
+      {token, handler} = start_work()
+      answer(token, 3)
+
+      assert_receive {:"$gen_cast", {:respond, 3, %{error: %{message: message}}}}, 7_000
+      assert message =~ "no longer waiting"
+
+      # The first one keeps its answer.
+      send(handler, :finish)
+      assert_receive {:"$gen_cast", {:respond, 2, %{result: result}}}, 2_000
+      assert %{content: [%{text: "done"}]} = result
+      refute_receive {:"$gen_cast", {:respond, 2, _}}
+    end
+
+    test "a repeated follow-up is an error as soon as the handler ends" do
+      {token, handler} = start_work()
+      answer(token, 3)
+      send(handler, :finish)
+
+      assert_receive {:"$gen_cast", {:respond, 3, %{error: %{message: message}}}}, 2_000
+      assert message =~ "no longer waiting"
+      assert_receive {:"$gen_cast", {:respond, 2, %{result: _}}}, 2_000
     end
   end
 

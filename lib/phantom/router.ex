@@ -2854,7 +2854,8 @@ defmodule Phantom.Router do
   end
 
   # A follow-up to a call whose process waits in `Session.elicit/3`: hand it
-  # the client's response, and let it answer this request.
+  # the client's response, and let it answer this request. A process that has
+  # already taken a response never confirms this one, so the client gets an error.
   defp resume_elicitation(%Session{state: {:__phantom_await__, pid, ref}} = session, request) do
     response = get_in(request.params, ["inputResponses", "elicitation"])
     next = {session.pid, request.id, Session.progress_token(%{session | request: request})}
@@ -2862,19 +2863,25 @@ defmodule Phantom.Router do
 
     spawn(fn ->
       monitor = Process.monitor(pid)
-      # On its own, as a node with an older version ignores it.
+      # On their own, as a node with an older version ignores them.
+      send(pid, {:phantom_resume_confirm, ref, next, self()})
       send(pid, {:phantom_resume_call, ref, request.call})
       send(pid, {:phantom_resume, ref, response, next})
 
-      receive do
-        {:DOWN, ^monitor, :process, _pid, reason} when reason in [:noproc, :noconnection] ->
-          Session.respond_error(
-            reply_to,
-            request.id,
-            Request.internal_error("The elicitation is no longer waiting for a response")
-          )
-      after
-        :timer.seconds(5) -> :ok
+      confirmed? =
+        receive do
+          {:phantom_resumed, ^ref} -> true
+          {:DOWN, ^monitor, :process, _pid, _reason} -> false
+        after
+          :timer.seconds(5) -> false
+        end
+
+      if not confirmed? do
+        Session.respond_error(
+          reply_to,
+          request.id,
+          Request.internal_error("The elicitation is no longer waiting for a response")
+        )
       end
     end)
 

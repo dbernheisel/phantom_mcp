@@ -121,6 +121,14 @@ earlier one, see [what changed since](#from-an-earlier-release-candidate).
   some 100 events, and a tool ran on after its client reset the stream.
 - A `2026-07-28` request that finishes before anything is sent gets an empty 200. Clients
   were left waiting, or got a closed connection or a 500.
+- Under `2026-07-28`, a repeated answer to a question asked with `await: true` gets an error
+  while the handler still works on the first one. Its stream stayed open with no response.
+  (thanks @satoren)
+- `subscriptions/listen` acknowledges only the resources that the stream is subscribed to.
+  It listed those that `authorize_resource_subscriptions/2` refused, and those that don't
+  exist. (thanks @satoren)
+- `logging/setLevel`, `resources/subscribe` and `resources/unsubscribe` no longer crash when
+  the session's GET stream ends during the request. (thanks @satoren)
 - With `validate_session: true`, a session that another node has just initialized is no
   longer answered with a 404.
 - HTTP batches: one that holds a notification or a client response no longer crashes the
