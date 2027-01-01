@@ -1458,6 +1458,31 @@ defmodule Phantom.Tools.RuntimeTest do
       assert Enum.all?(rows, &(&1.kind == inspect(:"#{test}")))
     end
 
+    test "messages_to doesn't keep the messages it counts" do
+      target = spawn_link(fn -> sink() end)
+      test = self()
+      args = %{"mode" => "messages_to", "process" => inspect(target), "window_ms" => 10_000}
+
+      # A third of the messages fills its heap, and the trace ends with the last one.
+      message = Enum.to_list(1..10_000)
+      heap = %{size: 100 * :erts_debug.flat_size(message), kill: true, error_logger: false}
+
+      {tracer, monitor} =
+        :erlang.spawn_opt(
+          fn -> send(test, {:traced, Runtime.trace(args, max_events: 300)}) end,
+          [:monitor, max_heap_size: heap]
+        )
+
+      await_session()
+      sender = spawn_link(fn -> send_as_read(target, message, tracer) end)
+
+      assert_receive {:DOWN, ^monitor, :process, ^tracer, reason}, to_timeout(second: 15)
+      assert reason == :normal
+      assert_received {:traced, {:ok, %{rows: [row], truncated: true}}}
+      assert %{count: 300, kind: "list", sender: from} = row
+      assert from == inspect(sender)
+    end
+
     test "calls reports calls and time per function", %{session: session} do
       worker = spawn_link(fn -> call_every(5) end)
       on_exit(fn -> Process.exit(worker, :kill) end)
@@ -1928,6 +1953,15 @@ defmodule Phantom.Tools.RuntimeTest do
     send(target, message)
     Process.sleep(ms)
     send_every(target, message, ms)
+  end
+
+  # Sends the next once the tracer has read the one before.
+  defp send_as_read(target, message, tracer) do
+    case Process.info(tracer, :message_queue_len) do
+      {:message_queue_len, 0} -> send(target, message) && send_as_read(target, message, tracer)
+      {:message_queue_len, _waiting} -> send_as_read(target, message, tracer)
+      nil -> :ok
+    end
   end
 
   defp call_every(ms) do

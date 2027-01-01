@@ -26,6 +26,8 @@
 - Security: a runtime tool reads each node once, however often a call names it in `nodes`.
   Each repeat was read again, so one call could take the memory or the database
   connections of many.
+- Security: `runtime_trace` with the mode `messages_to` keeps only the sender and kind of
+  each message. It kept a copy of up to 10,000 whole messages until the trace ended.
 - Security: the label of a session's process has only the last 8 characters of the
   session's ID. Whoever has a whole one can act as that client.
 - New: six runtime tools. The [Runtime Tools](guides/runtime_tools.md) guide describes

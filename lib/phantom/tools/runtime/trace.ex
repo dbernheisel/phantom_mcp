@@ -56,13 +56,11 @@ defmodule Phantom.Tools.Runtime.Trace do
     :trace.send(session, [{[target, :_], [], []}], [])
     :trace.process(session, :all, true, [:send])
 
-    {events, capped} = collect(deadline(window_ms), max_events)
+    {events, capped} = collect(deadline(window_ms), max_events, &sender_and_kind/1)
 
     rows =
       events
-      |> Enum.frequencies_by(fn {:trace, sender, :send, message, _to} ->
-        {sender, kind(message)}
-      end)
+      |> Enum.frequencies()
       |> Enum.map(fn {{sender, kind}, count} ->
         %{node: node(), sender: inspect(sender), kind: kind, count: count}
       end)
@@ -91,7 +89,7 @@ defmodule Phantom.Tools.Runtime.Trace do
 
   defp trace("exits", session, target, window_ms, max_events) do
     :trace.process(session, target, true, [:procs])
-    {events, capped} = collect(deadline(window_ms), max_events, &exit_of?(&1, target))
+    {events, capped} = collect(deadline(window_ms), max_events, & &1, &exit_of?(&1, target))
     {:ok, %{rows: Enum.map(events, &event_row/1), capped: capped}}
   end
 
@@ -112,27 +110,31 @@ defmodule Phantom.Tools.Runtime.Trace do
 
   defp deadline(window_ms), do: System.monotonic_time(:millisecond) + window_ms
 
-  # Trace messages until the deadline, `max_events`, or `stop?` says so.
-  defp collect(deadline, max_events, stop? \\ fn _ -> false end),
-    do: collect(deadline, max_events, stop?, [], 0)
+  # What `keep` takes from each trace message, until the deadline, `max_events`,
+  # or `stop?` says so.
+  defp collect(deadline, max_events, keep, stop? \\ fn _ -> false end),
+    do: collect(deadline, max_events, keep, stop?, [], 0)
 
-  defp collect(_deadline, max_events, _stop?, events, max_events),
+  defp collect(_deadline, max_events, _keep, _stop?, events, max_events),
     do: {Enum.reverse(events), true}
 
-  defp collect(deadline, max_events, stop?, events, count) do
+  defp collect(deadline, max_events, keep, stop?, events, count) do
     timeout = max(deadline - System.monotonic_time(:millisecond), 0)
 
     receive do
       event when elem(event, 0) == :trace ->
-        events = [event | events]
+        events = [keep.(event) | events]
 
         if stop?.(event),
           do: {Enum.reverse(events), false},
-          else: collect(deadline, max_events, stop?, events, count + 1)
+          else: collect(deadline, max_events, keep, stop?, events, count + 1)
     after
       timeout -> {Enum.reverse(events), false}
     end
   end
+
+  # A trace message has a copy of the whole message sent, which can be large.
+  defp sender_and_kind({:trace, sender, :send, message, _to}), do: {sender, kind(message)}
 
   defp exit_of?({:trace, pid, :exit, _reason}, pid), do: true
   defp exit_of?(_event, _target), do: false
