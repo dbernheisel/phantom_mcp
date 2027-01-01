@@ -61,12 +61,7 @@ recorded until you turn it on:
 
 ```elixir
 # config/config.exs
-config :phantom_mcp_dashboard, :history,
-  capture: true,
-  # The text of the errors that clients got, which can be sensitive.
-  error_messages: true,
-  # The requests that were turned away.
-  auth_failures: true
+config :phantom_mcp_dashboard, :history, capture: true
 ```
 
 Check who's asking when the dashboard's websocket connects, too:
@@ -99,15 +94,16 @@ scope "/admin" do
     additional_pages: [
       checkouts: MyAppWeb.CheckoutsPage,
       migrations: {MyAppWeb.MigrationsPage, repo: MyApp.Repo}
-    ],
-    # Lets the additional pages change things. The dashboard's own never do.
-    allow_destructive_actions: true
+    ]
 end
 ```
 
 The [Runtime Dashboard guide](https://hexdocs.pm/phantom_mcp/runtime_dashboard.html)
 describes each page and what it needs, and `Phantom.Dashboard.Router` has every
-option.
+option. Some are off until you turn them on, because of what they show or do:
+traces, the text of errors, the requests that were turned away, and letting your
+additional pages change things. With that last one, whoever may open the
+dashboard can also kill any process.
 
 ## License
 
