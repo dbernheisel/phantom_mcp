@@ -389,6 +389,13 @@ defmodule Phantom.Tracker do
     :ok
   end
 
+  @doc false
+  # The resources and tasks that the calling process's stream listens to.
+  def count_listening do
+    prefixes = [prefix("resources"), prefix("tasks")]
+    Enum.count(Process.get(@joined, []), &String.starts_with?(&1, prefixes))
+  end
+
   defp leave(namespace, term) do
     group = group(namespace, term)
     Process.put(@joined, MapSet.delete(Process.get(@joined, MapSet.new()), group))

@@ -509,7 +509,8 @@ defmodule Phantom.Session do
 
   defp check_listen_limit(filter) do
     count =
-      length(Map.get(filter, "resourceSubscriptions", [])) +
+      Phantom.Tracker.count_listening() +
+        length(Map.get(filter, "resourceSubscriptions", [])) +
         length(Map.get(filter, "taskIds", []))
 
     if count <= @max_listen,
@@ -1519,7 +1520,24 @@ defmodule Phantom.Session do
       for {name, value} <- conn.req_headers,
           do: {name, if(name in @shown_headers, do: value, else: JSONSchema.mask())}
 
-    %{conn | req_headers: headers, cookies: JSONSchema.mask(), req_cookies: JSONSchema.mask()}
+    mask = JSONSchema.mask()
+
+    # `params` also has the query's.
+    params =
+      with %{} = params when not is_struct(params) <- conn.params,
+           %{} = query when not is_struct(query) <- conn.query_params,
+           do: Map.new(params, fn {k, v} -> {k, if(is_map_key(query, k), do: mask, else: v)} end),
+           else: (_unfetched -> conn.params)
+
+    %{
+      conn
+      | req_headers: headers,
+        cookies: mask,
+        req_cookies: mask,
+        query_string: mask,
+        query_params: mask,
+        params: params
+    }
   end
 
   @doc false

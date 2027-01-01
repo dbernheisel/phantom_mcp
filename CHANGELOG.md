@@ -31,8 +31,8 @@ earlier one, see [what changed since](#from-an-earlier-release-candidate).
   serves the preview, and call your tools.
 - The Getting Started guide no longer turns `validate_origin` off in development. If you
   copied that line, remove it: any website could call your development server.
-- When a request's process crashes, the values of its cookies and headers, such as
-  `authorization`, are hidden in the log.
+- When a request's process crashes, the values of its cookies, query string and headers,
+  such as `authorization`, are hidden in the log.
 - A `subscriptions/listen` stream can name up to 1,000 resources and tasks.
 - The label of a session's process has only the last 8 characters of the session's ID.
 - A client gets `Internal server error` when a tool, prompt or resource raises, instead of

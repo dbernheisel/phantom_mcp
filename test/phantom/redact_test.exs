@@ -149,7 +149,7 @@ defmodule Phantom.RedactTest do
     phantom = Phantom.Plug.init(router: Router, validate_origin: false)
 
     plug = fn conn, _opts ->
-      conn = Plug.Parsers.call(conn, parser)
+      conn = conn |> Plug.Conn.fetch_query_params() |> Plug.Parsers.call(parser)
       send(test, {:plug_conn, :before, conn})
       conn = Phantom.Plug.call(conn, phantom)
       send(test, {:plug_conn, :after, conn})
@@ -635,7 +635,7 @@ defmodule Phantom.RedactTest do
 
       log =
         capture_log(fn ->
-          Req.post(url,
+          Req.post(url <> "?api_key=tok_s3cret",
             retry: false,
             headers: [
               {"accept", "application/json, text/event-stream"},
