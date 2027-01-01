@@ -1286,8 +1286,17 @@ defmodule Phantom.Session do
 
   def handle_info({Relay, _relay, _message}, state), do: {:noreply, state}
 
-  # eat this message since we send once the stream loop is over
-  def handle_info({:plug_conn, :sent}, state), do: {:noreply, state}
+  # Given back once the loop is over, for the web server.
+  def handle_info({:plug_conn, :sent}, state), do: {:noreply, Map.put(state, :sent, true)}
+
+  # Bandit tells the process that serves an HTTP/2 stream what the client does to it,
+  # such as enlarge its window, and reads that when the process next writes. Until then
+  # it's held here. A reset can't wait for a write, and Plug has no call that looks for
+  # one, so Bandit's message is matched. If that changes, the next write finds the reset.
+  def handle_info({:bandit, {:rst_stream, _code}}, state),
+    do: {:stop, {:shutdown, :closed}, state}
+
+  def handle_info({:bandit, _event} = message, state), do: {:noreply, hold(state, message)}
 
   def handle_info({:phantom_worker_started, request_id, pid}, state) do
     monitor_ref = Process.monitor(pid)
@@ -1411,6 +1420,18 @@ defmodule Phantom.Session do
     {:noreply, state}
   end
 
+  defp hold(state, message), do: Map.update(state, :held, [message], &[message | &1])
+
+  @doc false
+  # Give the web server the messages that this loop took from it, for it to read as the
+  # transport writes.
+  def release_held(%{held: [_ | _] = held} = state) do
+    held |> Enum.reverse() |> Enum.each(&send(self(), &1))
+    %{state | held: []}
+  end
+
+  def release_held(state), do: state
+
   defp handle_relayed({:"$gen_cast", message}, state), do: handle_cast(message, state)
 
   defp handle_relayed({:"$gen_call", from, message}, state) do
@@ -1456,6 +1477,9 @@ defmodule Phantom.Session do
 
     for {_id, request} <- state.session.requests,
         do: Telemetry.answered(request, state.session, :cancelled)
+
+    release_held(state)
+    if state[:sent], do: send(self(), {:plug_conn, :sent})
 
     # The HTTP transport runs this loop in its own process and returns the
     # conn as it was last sent.

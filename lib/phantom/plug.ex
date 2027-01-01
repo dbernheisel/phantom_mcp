@@ -1251,6 +1251,9 @@ defmodule Phantom.Plug do
   defp start_stream(%Plug.Conn{private: %{phantom: %{modern: true}}} = conn), do: conn
   defp start_stream(conn), do: send_chunked(conn, 200)
 
+  defp write(state, id, event, payload),
+    do: state |> Session.release_held() |> stream_fun(id, event, payload)
+
   defp stream_fun(%{conn: %{halted: false, state: :unset} = conn} = state, id, event, payload) do
     case payload do
       %{error: %{code: code}} when is_map_key(@error_http_statuses, code) ->
@@ -1308,23 +1311,27 @@ defmodule Phantom.Plug do
         continue_fun: &continue(&1, requests),
         session: conn.private.phantom.session,
         timeout: opts.session_timeout,
-        stream_fun: do_stream_fun(&stream_fun/4, opts[:listener])
+        stream_fun: do_stream_fun(&write/4, opts[:listener])
       )
     catch
-      :exit, :normal -> final_conn(conn)
-      :exit, :shutdown -> final_conn(conn)
-      :exit, {:shutdown, _} -> final_conn(conn)
+      :exit, :normal -> conn |> final_conn() |> ensure_sent()
+      :exit, :shutdown -> conn |> final_conn() |> ensure_sent()
+      :exit, {:shutdown, {:stream_closed, _reason}} -> final_conn(conn)
+      :exit, {:shutdown, _} -> conn |> final_conn() |> ensure_sent()
     after
       Phantom.Tracker.untrack(self())
 
       # Bandit re-uses the same process for new requests,
       # therefore we need to unregister manually and clear
       # any pending messages from the inbox
-      clear_inbox()
-      send(self(), {:plug_conn, :sent})
+      clear_inbox(conn)
       disconnect(conn)
     end
   end
+
+  # The request ended before anything was sent.
+  defp ensure_sent(%{state: :unset} = conn), do: send_resp(conn, 200, "")
+  defp ensure_sent(conn), do: conn
 
   # The loop's state holds the conn, and whatever crashes there can log it.
   defp redact_body(conn) do
@@ -1346,9 +1353,25 @@ defmodule Phantom.Plug do
     end
   end
 
-  defp clear_inbox do
+  # A process serves one HTTP/2 stream, and the server isn't done with its messages.
+  # That a response was sent is for the server and for error handlers to know.
+  defp clear_inbox(conn) do
+    sent? = received_sent?()
+    if get_http_protocol(conn) != :"HTTP/2", do: drop_inbox()
+    if sent?, do: send(self(), {:plug_conn, :sent})
+  end
+
+  defp received_sent? do
     receive do
-      _ -> clear_inbox()
+      {:plug_conn, :sent} -> true
+    after
+      0 -> false
+    end
+  end
+
+  defp drop_inbox do
+    receive do
+      _ -> drop_inbox()
     after
       0 -> :ok
     end

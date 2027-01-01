@@ -121,6 +121,15 @@
   `:cancelled`.
 - Fix: a tool or prompt called in an HTTP batch is answered when another request
   follows it. The next request made Phantom forget it, and its response never came.
+- Fix: streams over HTTP/2 on Bandit. Phantom took the messages in which Bandit has what
+  the client does to a stream, so a response longer than the client's window stopped
+  there, and Bandit reset a stream after some 100 events when the client updated its
+  window for each. A client that resets its stream now ends the request, as
+  `:cancelled`, and stops its tool. It ran on until `:session_timeout`.
+- Fix: a `2026-07-28` request that finishes before anything is sent, such as with
+  `Phantom.Session.finish/1`, is answered with an empty 200. HTTP/2 clients of Bandit
+  were left waiting, and others got a closed connection or a 500. A request that
+  crashes before then gets the web server's error response on Bandit too.
 
 ## 0.10.0-rc.1 (2026-12-22)
 
