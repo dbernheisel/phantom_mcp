@@ -127,6 +127,8 @@ earlier one, see [what changed since](#from-an-earlier-release-candidate).
 - `subscriptions/listen` acknowledges only the resources that the stream is subscribed to.
   It listed those that `authorize_resource_subscriptions/2` refused, and those that don't
   exist. (thanks @satoren)
+- `logging/setLevel`, `resources/subscribe` and `resources/unsubscribe` no longer crash when
+  the session's GET stream ends during the request. (thanks @satoren)
 - With `validate_session: true`, a session that another node has just initialized is no
   longer answered with a 404.
 - HTTP batches: one that holds a notification or a client response no longer crashes the

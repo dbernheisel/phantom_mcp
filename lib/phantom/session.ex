@@ -587,12 +587,16 @@ defmodule Phantom.Session do
 
   # Calls the session's stream process, wherever it runs. A node that has not
   # learned of the stream from `Phantom.Tracker` yet reaches it through the
-  # streams subscribed to the session.
+  # streams subscribed to the session, as does a call whose stream ends before it
+  # answers: the client may have opened another.
   defp session_call(%__MODULE__{} = session, message) do
     case Phantom.Tracker.get_session(session) do
       nil -> Phantom.Tracker.call_session(session.id, message)
       pid -> GenServer.call(pid, message)
     end
+  catch
+    :exit, {:timeout, _call} -> :error
+    :exit, _reason -> Phantom.Tracker.call_session(session.id, message)
   end
 
   @doc "Closes the connection for the session"
