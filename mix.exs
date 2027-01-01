@@ -86,7 +86,7 @@ defmodule Phantom.MixProject do
       maintainers: ["David Bernheisel"],
       licenses: ["MIT"],
       files: ~w[lib priv .formatter.exs mix.exs README.md LICENSE CHANGELOG.md assets/*.png
-                usage-rules.md usage-rules/skills],
+                guides usage-rules.md usage-rules/skills],
       links: %{
         "MCP Specification" => "https://modelcontextprotocol.io",
         "MCP Inspector" => "https://github.com/modelcontextprotocol/inspector",
