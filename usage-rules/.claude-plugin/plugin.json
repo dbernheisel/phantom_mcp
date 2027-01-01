@@ -1,0 +1,10 @@
+{
+  "name": "phantom-mcp",
+  "description": "Skills for building MCP servers in Elixir with phantom_mcp",
+  "author": {
+    "name": "David Bernheisel"
+  },
+  "homepage": "https://hexdocs.pm/phantom_mcp",
+  "repository": "https://github.com/dbernheisel/phantom_mcp",
+  "license": "MIT"
+}

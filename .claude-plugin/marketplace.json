@@ -1,0 +1,14 @@
+{
+  "name": "phantom-mcp",
+  "description": "Skills for building MCP servers in Elixir with phantom_mcp",
+  "owner": {
+    "name": "David Bernheisel"
+  },
+  "plugins": [
+    {
+      "name": "phantom-mcp",
+      "source": "./usage-rules",
+      "description": "Skills for building MCP servers in Elixir with phantom_mcp"
+    }
+  ]
+}

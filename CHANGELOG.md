@@ -80,6 +80,9 @@ earlier one, see [what changed since](#from-an-earlier-release-candidate).
 
 ### New
 
+- A skill that teaches coding agents to use Phantom, as a Claude Code plugin or through
+  [`usage_rules`](https://hexdocs.pm/usage_rules). See
+  [Getting Started](guides/getting_started.md#teach-your-agent-to-use-phantom).
 - `mount_runtime_tools`: read-only tools that let an agent inspect your running
   application, such as its processes, memory, errors, Phoenix, Ecto, Oban and Broadway. For
   development. `Phantom.Tools.Runtime` reads the same from your own code. See the

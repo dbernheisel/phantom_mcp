@@ -157,6 +157,41 @@ Make sure you test your server with the
 client of choice, and with `Phantom.Test` in your test suite (see the
 [Testing](testing.md) guide).
 
+## Teach your agent to use Phantom
+
+Phantom has a skill, `phantom-mcp`, that tells a coding agent how to use it correctly.
+Install it in one of two ways.
+
+In Claude Code, as a plugin:
+
+```
+/plugin marketplace add dbernheisel/phantom_mcp
+/plugin install phantom-mcp@phantom-mcp
+```
+
+For any agent, with [`usage_rules`](https://hexdocs.pm/usage_rules). Add it to your
+dependencies, then to your project:
+
+```elixir
+# mix.exs
+def project do
+  [
+    # ...
+    usage_rules: [
+      file: "AGENTS.md",
+      usage_rules: [:phantom_mcp],
+      skills: [location: ".claude/skills", package_skills: [:phantom_mcp]]
+    ]
+  ]
+end
+```
+
+Set `:location` to where your agent reads skills.
+
+`mix usage_rules.sync` then copies the skill into your project, and adds a line to
+`AGENTS.md` that tells your agent to use it. Run it again after you update Phantom, so that
+the skill matches your version. The plugin follows Phantom's main branch instead.
+
 ## Let your agent see your running application
 
 Phantom ships tools that help a coding agent while you build. Mount them in
