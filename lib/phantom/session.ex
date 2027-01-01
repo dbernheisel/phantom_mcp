@@ -285,6 +285,7 @@ defmodule Phantom.Session do
       result =
         receive do
           {:phantom_resume, ^ref, response, next} ->
+            confirm_resume(ref, next)
             continue_request(session, next, ref)
             if is_map(response), do: {:ok, response}, else: :error
         after
@@ -295,6 +296,16 @@ defmodule Phantom.Session do
       result
     else
       :not_supported
+    end
+  end
+
+  # Tells the follow-up call that its response was taken. A node with an older
+  # version doesn't ask.
+  defp confirm_resume(ref, next) do
+    receive do
+      {:phantom_resume_confirm, ^ref, ^next, from} -> send(from, {:phantom_resumed, ref})
+    after
+      0 -> :ok
     end
   end
 
