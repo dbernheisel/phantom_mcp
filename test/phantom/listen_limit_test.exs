@@ -26,5 +26,28 @@ defmodule Phantom.ListenLimitTest do
              Session.listen(session, 2, filter(601..1_200))
 
     assert {:ok, _session} = Session.listen(session, 3, filter(601..1_000))
+
+    state = %{session: session, timer: nil, timeout: :infinity}
+    from = {self(), make_ref()}
+
+    assert {:reply, {:error, %{code: -32025}}, ^state} =
+             Session.handle_call({:subscribe_resource, "limit:///1001"}, from, state)
+  end
+
+  @tag :capture_log
+  test "gives the web server its messages once when a notification can't be sent", %{
+    session: session
+  } do
+    write = fn state, _id, _event, payload ->
+      state = Session.release_held(state)
+      JSON.encode!(payload)
+      state
+    end
+
+    state = %{session: session, timer: nil, timeout: :infinity, stream_fun: write, held: [:held]}
+    assert {:noreply, state} = Session.handle_cast({:send, %{text: <<255>>}}, state)
+    assert_received :held
+    assert {:noreply, _state} = Session.handle_cast({:send, %{text: "x"}}, state)
+    refute_received :held
   end
 end

@@ -790,9 +790,13 @@ defmodule Phantom.Router do
       end
 
       def dispatch_method("logging/setLevel", %{"level" => log_level}, request, session) do
-        case Session.set_log_level(session, request, log_level) do
-          :ok -> {:reply, %{}, session}
-          :error -> {:error, Request.closed(), session}
+        if Phantom.ClientLogger.level?(log_level) do
+          case Session.set_log_level(session, request, log_level) do
+            :ok -> {:reply, %{}, session}
+            :error -> {:error, Request.closed(), session}
+          end
+        else
+          {:error, Request.invalid_params(%{level: "Unknown log level"}), session}
         end
       end
 
@@ -849,6 +853,7 @@ defmodule Phantom.Router do
             {[{^uri, _, _}], [{^uri, _, _} = resource]} ->
               case Session.subscribe_to_resource(session, resource) do
                 :ok -> {:reply, %{}, session}
+                {:error, error} -> {:error, error, session}
                 _ -> {:error, Request.not_found("SSE stream not open"), session}
               end
 
@@ -3049,6 +3054,15 @@ defmodule Phantom.Router do
         case decode_request_state(router, session, request) do
           {:ok, %Session{state: {:__phantom_await__, _pid, _ref}} = session} ->
             resume_elicitation(session, request)
+
+          {:ok, %Session{state: {:__phantom_elicitation_required__, ids}} = session} ->
+            if elicitations_completed?(request, ids) do
+              session = %{session | state: %{elicitation_ids: ids}}
+              get_prompt(router, session, params, without_state(request))
+            else
+              error = %{elicit: "The client did not complete the requested elicitation"}
+              {:error, Request.invalid_params(error), session}
+            end
 
           {:ok, session} ->
             params = Map.merge(args, input_response_args(request))

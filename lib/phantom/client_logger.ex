@@ -28,6 +28,9 @@ defmodule Phantom.ClientLogger do
   def log_levels, do: @log_grades
 
   @doc false
+  def level?(name), do: Enum.any?(@log_levels, &(Atom.to_string(&1) == name))
+
+  @doc false
   def do_log(%Session{} = session, level_num, level_name, domain, payload) do
     if Session.tracked?(session) or is_pid(session.pid),
       do: send_log(session, level_num, level_name, domain, payload)

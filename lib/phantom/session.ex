@@ -440,7 +440,7 @@ defmodule Phantom.Session do
   This is used by the MCP Router when the client requests to subscribe to the provided resource.
   """
   @spec subscribe_to_resource(t(), Phantom.Router.resolved_resource() | String.t()) ::
-          :ok | :error
+          :ok | :error | {:error, map()}
   def subscribe_to_resource(session, resource) do
     if tracked?(session),
       do: update_stream(session, {:subscribe_resource, resource}),
@@ -799,8 +799,12 @@ defmodule Phantom.Session do
   end
 
   def handle_call({:subscribe_resource, resource}, _from, state) do
-    Phantom.Tracker.subscribe_resource(resource)
-    {:reply, :ok, schedule_inactivity(state)}
+    with :ok <- check_listen_limit(%{"resourceSubscriptions" => [resource]}) do
+      Phantom.Tracker.subscribe_resource(resource)
+      {:reply, :ok, schedule_inactivity(state)}
+    else
+      {:error, _error} = error -> {:reply, error, state}
+    end
   end
 
   def handle_call({:set_log_level, log_level}, _from, state),
@@ -811,7 +815,17 @@ defmodule Phantom.Session do
     {:reply, :ok, schedule_inactivity(state)}
   end
 
-  def handle_call({:elicit, elicitation, tool_call_id, telemetry}, {pid, _tag} = from, state) do
+  def handle_call({:elicit, elicitation, _tool_call_id, _telemetry} = message, from, state) do
+    # Before anything waits for an answer to it.
+    JSON.encode!(Phantom.Elicit.to_json(elicitation))
+    ask(message, from, state)
+  rescue
+    exception ->
+      log_unsent("a question", exception, __STACKTRACE__)
+      {:reply, :error, state}
+  end
+
+  defp ask({:elicit, elicitation, tool_call_id, telemetry}, {pid, _tag} = from, state) do
     {request, ref} =
       Phantom.Elicit.prepare_request(state.session.id, tool_call_id, elicitation)
 
@@ -1281,15 +1295,20 @@ defmodule Phantom.Session do
     exception ->
       log_unsent("the answer to #{request.method}", exception, __STACKTRACE__)
       error = Request.error(request.id, Request.internal_error())
-      state.stream_fun.(state, request.id, "message", error)
+      state |> forget_held() |> state.stream_fun.(request.id, "message", error)
   end
+
+  # The transport releases what's held before it encodes, and a write that raises
+  # returns no state.
+  defp forget_held(%{held: _} = state), do: %{state | held: []}
+  defp forget_held(state), do: state
 
   defp write_notification(state, payload) do
     state.stream_fun.(state, nil, "message", payload)
   rescue
     exception ->
       log_unsent("a notification", exception, __STACKTRACE__)
-      state
+      forget_held(state)
   end
 
   # The exception's message can quote what it couldn't send.

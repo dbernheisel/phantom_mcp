@@ -56,6 +56,16 @@ defmodule Phantom.ElicitationAnswerTest do
        end}
     end
 
+    prompt :sign_in_first, description: "Asks to open a page"
+
+    def sign_in_first(_params, %Session{state: nil}) do
+      {:elicitation_required,
+       [Elicit.url(%{message: "one", url: "https://example.com", elicitation_id: "one"})]}
+    end
+
+    def sign_in_first(_params, session),
+      do: {:reply, Phantom.Prompt.response(user: inspect(session.state)), session}
+
     tool :act, description: "Has a field named like a part of an answer" do
       field :action, :string, in: ~w[start stop]
     end
@@ -259,6 +269,19 @@ defmodule Phantom.ElicitationAnswerTest do
     accepted = Map.new(0..1, &{"elicitation-#{&1}", %{"action" => "accept"}})
     extra = %{"requestState" => token, "inputResponses" => accepted}
     assert %{content: [%{text: "signed in"}]} = call("sign_in_twice", %{}, extra)
+  end
+
+  test "a prompt's URL has to be accepted" do
+    get = &dispatch("prompts/get", Map.merge(%{"name" => "sign_in_first"}, &1))
+    respond = &%{"inputResponses" => %{"elicitation-0" => %{"action" => &1}}}
+
+    assert %{requestState: token} = get.(%{})
+    declined = Map.put(respond.("decline"), "requestState", token)
+    assert %{code: -32602} = get.(declined)
+
+    accepted = Map.put(respond.("accept"), "requestState", token)
+    assert %{messages: [%{content: text}]} = get.(accepted)
+    assert text == inspect(%{elicitation_ids: ["one"]})
   end
 
   describe "requestState" do

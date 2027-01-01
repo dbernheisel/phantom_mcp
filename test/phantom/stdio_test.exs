@@ -51,6 +51,14 @@ defmodule Phantom.StdioTest.BadRouter do
     {:reply, Phantom.Tool.text("done"), session}
   end
 
+  tool :ask_binary, description: "Asks a question that isn't UTF-8"
+
+  def ask_binary(_params, session) do
+    form = Phantom.Elicit.form(%{message: <<255>>, requested_schema: []})
+    result = Phantom.Session.elicit(session, form, await: true)
+    {:reply, Phantom.Tool.text(inspect(result)), session}
+  end
+
   tool :binary, description: "Answers with text that isn't UTF-8"
   def binary(_params, session), do: {:reply, Phantom.Tool.text(<<255>>), session}
 
@@ -739,6 +747,32 @@ defmodule Phantom.StdioTest do
       confirmed = %{requestState: token, inputResponses: answers}
       assert %{"content" => [%{"text" => "deleted"}]} = call.(2, confirmed)
       assert %{"resultType" => "input_required"} = call.(3, %{})
+    end
+
+    @tag :capture_log
+    test "doesn't ask a question that isn't UTF-8", %{ctx: ctx} = context do
+      params = %{protocolVersion: "2025-06-18", capabilities: %{elicitation: %{}}}
+      params = Map.put(params, :clientInfo, %{name: "test", version: "1"})
+      send_request(ctx, %{jsonrpc: "2.0", id: 1, method: "initialize", params: params})
+      assert %{"id" => 1} = read_response(ctx)
+
+      params = %{name: "ask_binary", arguments: %{}}
+      send_request(ctx, %{jsonrpc: "2.0", id: 2, method: "tools/call", params: params})
+
+      assert %{"id" => 2, "result" => %{"content" => [%{"text" => ":error"}]}} =
+               read_response(ctx)
+
+      refute_down(context)
+    end
+
+    test "refuses a log level that doesn't exist", %{ctx: ctx} = context do
+      for level <- ["bogus_level_zz", "ok", 5] do
+        params = %{level: level}
+        send_request(ctx, %{jsonrpc: "2.0", id: 1, method: "logging/setLevel", params: params})
+        assert %{"id" => 1, "error" => %{"code" => -32602}} = read_response(ctx)
+      end
+
+      refute_down(context)
     end
 
     @tag :capture_log

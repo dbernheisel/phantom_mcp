@@ -29,7 +29,7 @@ earlier one, see [what changed since](#from-an-earlier-release-candidate).
   sent with it is dropped, and when a tool's own `action` argument would hide it, the call
   ends with an error.
 - A URL elicitation is complete once every URL it asked for is accepted. Any accepted key
-  was enough.
+  was enough for a tool, and a prompt went on even when the client declined.
 - A `requestState` sent in `_meta` for a URL elicitation no longer loops forever.
 - The whitespace in an `Mcp-*` header is trimmed in linear time. A header full of spaces
   kept a CPU busy for seconds, before any authentication.
@@ -39,8 +39,12 @@ earlier one, see [what changed since](#from-an-earlier-release-candidate).
 - The Getting Started guide no longer turns `validate_origin` off in development. If you
   copied that line, remove it: any website could call your development server.
 - When a request's process crashes, the values of its cookies, query string and headers,
-  such as `authorization`, are hidden in the log. So are they when `connect/2` raises.
-- A `subscriptions/listen` stream can name up to 1,000 resources and tasks.
+  such as `authorization`, are hidden in the log. When `connect/2` raises, its arguments are
+  left out of the stacktrace. The exception's own message is logged as it is.
+- A stream can listen to up to 1,000 resources and tasks, through `subscriptions/listen`
+  or `resources/subscribe`.
+- `logging/setLevel` refuses a level that doesn't exist. It ended the session's stream, or a
+  stdio server.
 - The label of a session's process has only the last 8 characters of the session's ID.
 - A client gets `Internal server error` when a tool, prompt or resource raises, instead of
   the exception's message, which is now logged. Return `Phantom.Tool.error/1` for a
