@@ -155,7 +155,7 @@ defmodule Phantom.Session do
           roots: caps["roots"],
           sampling: caps["sampling"],
           elicitation: caps["elicitation"],
-          ui: get_in(caps, ["extensions", "io.modelcontextprotocol/ui"]) || false
+          ui: ui_capability(caps["extensions"])
         }
       end
 
@@ -164,6 +164,9 @@ defmodule Phantom.Session do
     |> maybe_put(:client_capabilities, client_capabilities)
     |> Map.put(:request, request)
   end
+
+  defp ui_capability(%{"io.modelcontextprotocol/ui" => ui}), do: ui || false
+  defp ui_capability(_extensions), do: false
 
   defp maybe_put(session, _key, nil), do: session
   defp maybe_put(session, key, value), do: Map.put(session, key, value)
@@ -862,14 +865,7 @@ defmodule Phantom.Session do
   @doc false
   def handle_cast({:log_legacy, level, level_name, domain, payload}, state)
       when level <= state.log_level do
-    {:noreply,
-     state
-     |> state.stream_fun.(
-       nil,
-       "message",
-       Request.notify(%{level: level_name, logger: domain, data: payload})
-     )
-     |> schedule_inactivity()}
+    handle_cast({:log, level_name, domain, payload}, state)
   end
 
   def handle_cast({:log_legacy, _level, _level_name, _domain, _payload}, state) do
@@ -877,14 +873,8 @@ defmodule Phantom.Session do
   end
 
   def handle_cast({:log, level_name, domain, payload}, state) do
-    {:noreply,
-     state
-     |> state.stream_fun.(
-       nil,
-       "message",
-       Request.notify(%{level: level_name, logger: domain, data: payload})
-     )
-     |> schedule_inactivity()}
+    payload = Request.notify(%{level: level_name, logger: domain, data: payload})
+    {:noreply, state |> write_notification(payload) |> schedule_inactivity()}
   end
 
   def handle_cast(:ping, state) do
@@ -901,12 +891,7 @@ defmodule Phantom.Session do
 
     if is_number(progress) and (is_nil(previous) or progress >= previous) do
       state =
-        state.stream_fun.(
-          state,
-          nil,
-          "message",
-          Request.notify_progress(token, progress, total, message)
-        )
+        write_notification(state, Request.notify_progress(token, progress, total, message))
 
       progress_state = Map.put(Map.get(state, :progress, %{}), token, progress)
 
@@ -924,8 +909,7 @@ defmodule Phantom.Session do
   end
 
   def handle_cast({:send, payload}, state) do
-    state = state.stream_fun.(state, nil, "message", payload)
-    {:noreply, schedule_inactivity(state)}
+    {:noreply, state |> write_notification(payload) |> schedule_inactivity()}
   end
 
   def handle_cast({:subscription_ack, subscription_id, filter}, state) do
@@ -1295,15 +1279,27 @@ defmodule Phantom.Session do
     write_response(state, request, payload)
   rescue
     exception ->
-      Logger.error(
-        # The message can quote the answer.
-        "Phantom can't send the answer to #{request.method}: " <>
-          "#{inspect(exception.__struct__)}\n" <>
-          Exception.format_stacktrace(Plug.Crypto.prune_args_from_stacktrace(__STACKTRACE__))
-      )
-
+      log_unsent("the answer to #{request.method}", exception, __STACKTRACE__)
       error = Request.error(request.id, Request.internal_error())
       state.stream_fun.(state, request.id, "message", error)
+  end
+
+  defp write_notification(state, payload) do
+    state.stream_fun.(state, nil, "message", payload)
+  rescue
+    exception ->
+      log_unsent("a notification", exception, __STACKTRACE__)
+      state
+  end
+
+  # The exception's message can quote what it couldn't send.
+  defp log_unsent(what, exception, stacktrace) do
+    stacktrace = Plug.Crypto.prune_args_from_stacktrace(stacktrace)
+
+    Logger.error(
+      "Phantom can't send #{what}: #{inspect(exception.__struct__)}\n" <>
+        Exception.format_stacktrace(stacktrace)
+    )
   end
 
   defp maybe_finish(state) do
@@ -1587,6 +1583,8 @@ defmodule Phantom.Session do
     end
   rescue
     _ -> state
+  catch
+    _kind, _reason -> state
   end
 
   defp dispatch_stdio_request(
@@ -1704,7 +1702,10 @@ defmodule Phantom.Session do
   end
 
   defp hydrate_stdio_request(state, request) do
-    state = put_in(state.session, hydrate_from_request(state.session, request))
+    # The session outlives the request, and the state of an answered question
+    # would confirm the next call too.
+    session = %{hydrate_from_request(state.session, request) | state: nil}
+    state = %{state | session: session}
 
     if Request.modern?(request) do
       level =

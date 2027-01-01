@@ -44,6 +44,39 @@ defmodule Phantom.ElicitationAnswerTest do
       {:elicitation_required, [Elicit.url(url)]}
     end
 
+    tool :sign_in_twice, description: "Asks to open two pages"
+
+    def sign_in_twice(_params, %Session{state: %{elicitation_ids: [_, _]}} = session),
+      do: {:reply, Tool.text("signed in"), session}
+
+    def sign_in_twice(_params, _session) do
+      {:elicitation_required,
+       for id <- ~w[one two] do
+         Elicit.url(%{message: id, url: "https://example.com", elicitation_id: id})
+       end}
+    end
+
+    tool :act, description: "Has a field named like a part of an answer" do
+      field :action, :string, in: ~w[start stop]
+    end
+
+    def act(params, %Session{state: :asked} = session),
+      do: {:reply, Tool.text(inspect(params)), session}
+
+    def act(_params, session), do: {:noreply, Session.elicit(session, @form, state: :asked)}
+
+    tool :nested, description: "Calls a tool that asks, once it has asked itself"
+
+    def nested(_params, %Session{state: :asked} = session) do
+      {:ok, result} = Phantom.Router.call_tool(session, "state")
+      {:reply, result, session}
+    end
+
+    def nested(_params, session), do: {:noreply, Session.elicit(session, @form, state: :asked)}
+
+    tool :state, description: "Shows the state it gets"
+    def state(_params, session), do: {:reply, Tool.text(inspect(session.state)), session}
+
     prompt :greet, arguments: [%{name: "name"}], description: "Greets"
 
     def greet(params, session) do
@@ -172,6 +205,38 @@ defmodule Phantom.ElicitationAnswerTest do
     end
   end
 
+  test "a declined question leaves the tool's own fields as they were" do
+    arguments = %{"action" => "start"}
+    assert %{requestState: token} = call("act", arguments)
+    declined = %{"elicitation" => %{"action" => "decline", "admin" => true}}
+    extra = %{"requestState" => token, "inputResponses" => declined}
+
+    assert %{content: [%{text: ~s(%{"action" => "start"})}]} = call("act", arguments, extra)
+  end
+
+  test "a tool called by another doesn't get the state of its question" do
+    assert %{requestState: token} = call("nested", %{})
+    extra = Map.put(answer(%{}), "requestState", token)
+    assert %{content: [%{text: "nil"}]} = call("nested", %{}, extra)
+  end
+
+  test "every URL has to be accepted" do
+    for responses <- [
+          %{"zzz" => %{"action" => "accept"}},
+          %{"elicitation-0" => %{"action" => "accept"}},
+          %{"elicitation-0" => %{"action" => "accept"}, "elicitation-1" => "accept"}
+        ] do
+      assert %{requestState: token} = call("sign_in_twice", %{})
+      extra = %{"requestState" => token, "inputResponses" => responses}
+      assert %{isError: true} = call("sign_in_twice", %{}, extra)
+    end
+
+    assert %{requestState: token} = call("sign_in_twice", %{})
+    accepted = Map.new(0..1, &{"elicitation-#{&1}", %{"action" => "accept"}})
+    extra = %{"requestState" => token, "inputResponses" => accepted}
+    assert %{content: [%{text: "signed in"}]} = call("sign_in_twice", %{}, extra)
+  end
+
   describe "requestState" do
     @invalid "Invalid request state"
 
@@ -222,7 +287,9 @@ defmodule Phantom.ElicitationAnswerTest do
 
       for {table, expected} <- [{"users", :error}, {"reports", :ok}] do
         assert {^expected, _} =
-                 Phantom.Router.merge_answer(tool, %{}, request, %{"table" => table})
+                 Phantom.Router.merge_answer(tool, %{}, request, %{
+                   "content" => %{"table" => table}
+                 })
       end
     end
   end

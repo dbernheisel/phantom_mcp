@@ -30,7 +30,26 @@ defmodule Phantom.StdioTest.HeldRouter do
 end
 
 defmodule Phantom.StdioTest.BadRouter do
-  use Phantom.Router, name: "Stdio bad", vsn: "1.0"
+  use Phantom.Router,
+    name: "Stdio bad",
+    vsn: "1.0",
+    secret_key_base: String.duplicate("stdio-", 11),
+    request_state_salt: "stdio"
+
+  tool :delete, description: "Deletes once confirmed"
+  def delete(_params, %{state: :asked} = s), do: {:reply, Phantom.Tool.text("deleted"), s}
+
+  def delete(_params, session) do
+    form = Phantom.Elicit.form(%{message: "Sure?", requested_schema: []})
+    {:noreply, Phantom.Session.elicit(session, form, state: :asked)}
+  end
+
+  tool :progress, description: "Reports progress that isn't UTF-8"
+
+  def progress(_params, session) do
+    Phantom.Session.notify_progress(session, 1, 2, <<255>>)
+    {:reply, Phantom.Tool.text("done"), session}
+  end
 
   tool :binary, description: "Answers with text that isn't UTF-8"
   def binary(_params, session), do: {:reply, Phantom.Tool.text(<<255>>), session}
@@ -700,6 +719,49 @@ defmodule Phantom.StdioTest do
 
         refute_down(context)
       end
+    end
+
+    @modern %{
+      "io.modelcontextprotocol/protocolVersion" => "2026-07-28",
+      "io.modelcontextprotocol/clientInfo" => %{"name" => "test", "version" => "1"},
+      "io.modelcontextprotocol/clientCapabilities" => %{"elicitation" => %{}}
+    }
+
+    test "asks for each call, whatever was confirmed before", %{ctx: ctx} do
+      call = fn id, extra ->
+        params = Map.merge(%{name: "delete", arguments: %{}, _meta: @modern}, extra)
+        send_request(ctx, %{jsonrpc: "2.0", id: id, method: "tools/call", params: params})
+        read_response(ctx)["result"]
+      end
+
+      assert %{"resultType" => "input_required", "requestState" => token} = call.(1, %{})
+      answers = %{elicitation: %{action: "accept", content: %{}}}
+      confirmed = %{requestState: token, inputResponses: answers}
+      assert %{"content" => [%{"text" => "deleted"}]} = call.(2, confirmed)
+      assert %{"resultType" => "input_required"} = call.(3, %{})
+    end
+
+    @tag :capture_log
+    test "drops progress that isn't UTF-8", %{ctx: ctx} = context do
+      params = %{name: "progress", arguments: %{}, _meta: %{progressToken: "p"}}
+      send_request(ctx, %{jsonrpc: "2.0", id: 1, method: "tools/call", params: params})
+      assert %{"id" => 1, "result" => %{"content" => [_]}} = read_response(ctx)
+      refute_down(context)
+    end
+
+    test "ignores a notification for a resource that exits", %{ctx: ctx} = context do
+      send_request(ctx, %{jsonrpc: "2.0", method: "resources/read", params: %{uri: "bad:///exit"}})
+
+      refute_down(context)
+    end
+
+    test "takes capabilities of the wrong shape", %{ctx: ctx} = context do
+      capabilities = %{"extensions" => 5}
+      meta = Map.put(@modern, "io.modelcontextprotocol/clientCapabilities", capabilities)
+      params = %{_meta: meta}
+      send_request(ctx, %{jsonrpc: "2.0", id: 1, method: "tools/list", params: params})
+      assert %{"id" => 1} = read_response(ctx)
+      refute_down(context)
     end
 
     test "answers a line that is only a value with an error", %{ctx: ctx} = context do

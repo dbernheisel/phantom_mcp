@@ -25,7 +25,8 @@ defmodule Phantom.Router.CallTool do
     request = %{request | call: Telemetry.start_call(request)}
     # The caller may be a process that goes on to serve a session.
     relay = Relay.start()
-    session = %{session | pid: relay, request: request}
+    # The state is the caller's: this tool hasn't asked anything yet.
+    session = %{session | pid: relay, request: request, state: nil}
     timeout = Keyword.get(opts, :timeout, :timer.seconds(60))
 
     try do

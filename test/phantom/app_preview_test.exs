@@ -52,6 +52,21 @@ defmodule Phantom.App.PreviewTest do
     end
   end
 
+  describe "a page of another origin" do
+    test "can't frame the preview", %{opts: opts} do
+      for path <- ["/", "/_sandbox", "/preview_app", "/preview_app/frame"] do
+        conn =
+          conn(:get, path)
+          |> put_resp_header("content-security-policy", "base-uri 'self'")
+          |> Preview.call(opts)
+
+        assert conn.status == 200
+        [csp] = get_resp_header(conn, "content-security-policy")
+        assert csp =~ "frame-ancestors 'self'"
+      end
+    end
+  end
+
   describe "GET /_sandbox" do
     test "takes HTML only from a parent of the same origin", %{opts: opts} do
       conn = conn(:get, "/_sandbox") |> Preview.call(opts)

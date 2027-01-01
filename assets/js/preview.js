@@ -728,6 +728,16 @@ async function renderApp(containerEl, appHtml, appName, mcpEndpoint) {
     window.addEventListener("message", onMessage);
   });
 
+  // The iframe's window stays the same when something navigates it, so the
+  // transport below can't tell that its page is now another origin's.
+  window.addEventListener(
+    "message",
+    (event) => {
+      if (event.origin !== window.location.origin) event.stopImmediatePropagation();
+    },
+    true
+  );
+
   // Connect bridge to the proxy iframe
   await bridge.connect(
     // The second argument makes it ignore messages from any other window.

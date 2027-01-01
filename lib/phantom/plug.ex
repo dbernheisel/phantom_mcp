@@ -342,7 +342,8 @@ defmodule Phantom.Plug do
         )
 
         json_error(conn, Request.internal_error())
-        reraise(e, __STACKTRACE__)
+        # The arguments can be the conn, whose headers hold credentials.
+        reraise(e, Plug.Crypto.prune_args_from_stacktrace(__STACKTRACE__))
     end
   end
 
@@ -1278,6 +1279,13 @@ defmodule Phantom.Plug do
           |> send_resp(Map.fetch!(@error_http_statuses, code), json)
 
         Telemetry.finish(put_in(state.conn, conn), byte_size(json))
+
+      %{} ->
+        # Encoded first: once the headers are out, what can't be encoded can't
+        # be answered with an error.
+        json = JSON.encode!(payload)
+        state = put_in(state.conn, send_chunked(conn, 200))
+        state |> stream_fun(id, event, json) |> Telemetry.finish(byte_size(json))
 
       _ ->
         stream_fun(put_in(state.conn, send_chunked(conn, 200)), id, event, payload)

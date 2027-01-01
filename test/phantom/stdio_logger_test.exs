@@ -28,11 +28,31 @@ defmodule Phantom.StdioLoggerTest do
     end
   end
 
-  defp run(log) do
+  test "logs go to stderr when the handler before wrote to a file" do
+    path = Path.join(System.tmp_dir!(), "stdio_#{System.unique_integer([:positive])}.log")
+    on_exit(fn -> File.rm(path) end)
+
+    before = """
+    {:ok, config} = :logger.get_handler_config(:default)
+    :logger.remove_handler(:default)
+    file = %{type: {:file, ~c"#{path}"}}
+    :ok = :logger.add_handler(:default, :logger_std_h, %{config | config: file})
+    """
+
+    {stdout, stderr} = run(:stderr, before)
+    assert stdout == ""
+    assert stderr =~ "from elixir"
+  end
+
+  defp run(log, before \\ "") do
     paths = Enum.flat_map(:code.get_path(), &["-pa", to_string(&1)])
     err = Path.join(System.tmp_dir!(), "stdio_logger_#{System.unique_integer([:positive])}")
     on_exit(fn -> File.rm(err) end)
-    args = ["-c", ~s(exec elixir "$@" 2> "#{err}"), "sh"] ++ paths ++ ["-e", Script.source(log)]
+
+    args =
+      ["-c", ~s(exec elixir "$@" 2> "#{err}"), "sh"] ++
+        paths ++ ["-e", before <> Script.source(log)]
+
     {stdout, status} = System.cmd("sh", args)
     stderr = File.read!(err)
     assert status == 0, stderr

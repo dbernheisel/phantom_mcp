@@ -2418,7 +2418,7 @@ defmodule Phantom.Router do
             resume_elicitation(session, request)
 
           {:ok, %Session{state: {:__phantom_elicitation_required__, ids}} = session} ->
-            if elicitations_completed?(request),
+            if elicitations_completed?(request, ids),
               do:
                 get_tool(
                   router,
@@ -2433,7 +2433,7 @@ defmodule Phantom.Router do
           {:ok, session} ->
             with {:ok, validated} <- JSONSchema.maybe_validate(tool.input_schema, args),
                  {:ok, params} <-
-                   merge_answer(tool, validated, request, input_response_args(request)) do
+                   merge_answer(tool, validated, request, input_response(request)) do
               run_handler(:tool, tool, params, session, request)
             else
               {:error, reasons} ->
@@ -2591,7 +2591,7 @@ defmodule Phantom.Router do
       {:ok, response} ->
         new_session = %{session | state: state}
 
-        case merge_answer(spec, params, session.request, elicit_response_args(response)) do
+        case merge_answer(spec, params, session.request, response) do
           {:ok, new_params} ->
             handler_result = apply(spec.handler, spec.function, [new_params, new_session])
             process_handler_result(kind, handler_result, spec, new_params, new_session)
@@ -2825,11 +2825,15 @@ defmodule Phantom.Router do
 
   defp maybe_resume_elicitation(_session, _request), do: :continue
 
-  defp elicitations_completed?(%Request{params: %{"inputResponses" => responses}})
-       when is_map(responses) and map_size(responses) > 0,
-       do: Enum.all?(responses, fn {_key, response} -> response["action"] == "accept" end)
+  defp elicitations_completed?(%Request{params: %{"inputResponses" => %{} = responses}}, ids) do
+    ids
+    |> Enum.with_index()
+    |> Enum.all?(fn {_id, index} ->
+      match?(%{"action" => "accept"}, responses["elicitation-#{index}"])
+    end)
+  end
 
-  defp elicitations_completed?(_request), do: false
+  defp elicitations_completed?(_request, _ids), do: false
 
   defp request_state(%Request{params: params, meta: meta}),
     do: params["requestState"] || (meta || %{})["requestState"]
@@ -2880,20 +2884,22 @@ defmodule Phantom.Router do
   # Only an answer that comes with the `requestState` of its question counts, and
   # `decode_request_state/3` has verified that by now. A client can send any other.
   @doc false
-  def input_response_args(%Request{params: %{"inputResponses" => %{} = responses}} = request) do
-    if is_binary(request_state(request)),
-      do: elicit_response_args(responses["elicitation"]),
-      else: %{}
-  end
+  def input_response_args(%Request{} = request),
+    do: request |> input_response() |> elicit_response_args()
 
-  def input_response_args(%Request{}), do: %{}
+  defp input_response(%Request{params: %{"inputResponses" => %{} = responses}} = request),
+    do: if(is_binary(request_state(request)), do: responses["elicitation"])
+
+  defp input_response(%Request{}), do: nil
 
   # An answer can also fill in the tool's own fields, which have to stay valid.
   @doc false
-  def merge_answer(%Tool{input_schema: %JSONSchema{} = schema}, params, request, answer) do
-    {own, extra} = Map.split(answer, JSONSchema.field_names(schema))
+  def merge_answer(%Tool{input_schema: %JSONSchema{} = schema}, params, request, response) do
+    {own, extra} =
+      response |> elicit_response_args() |> Map.split(JSONSchema.field_names(schema))
 
-    if own == %{} do
+    # Without content, such as `%{"action" => "decline"}`, it fills in no field.
+    if own == %{} or not match?(%{"content" => %{}}, response) do
       {:ok, Map.merge(params, extra)}
     else
       args = request.params["arguments"] || %{}
@@ -2904,12 +2910,13 @@ defmodule Phantom.Router do
     end
   end
 
-  def merge_answer(_spec, params, _request, answer), do: {:ok, Map.merge(params, answer)}
+  def merge_answer(_spec, params, _request, response),
+    do: {:ok, Map.merge(params, elicit_response_args(response))}
 
   # A re-entered handler gets the same params on every protocol: the accepted
   # content, or the response itself when there is none (decline or cancel).
   defp elicit_response_args(%{"content" => content}) when is_map(content), do: content
-  defp elicit_response_args(response) when is_map(response), do: response
+  defp elicit_response_args(%{} = response), do: Map.take(response, ~w[action content])
   defp elicit_response_args(_response), do: %{}
 
   @doc false

@@ -548,7 +548,7 @@ defmodule Phantom.A2A.Plug do
       rescue
         exception ->
           send_error(conn, opts, id, Error.internal_error(), 200)
-          reraise exception, __STACKTRACE__
+          reraise exception, Plug.Crypto.prune_args_from_stacktrace(__STACKTRACE__)
       after
         flush_events()
       end

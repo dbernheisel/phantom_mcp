@@ -288,13 +288,20 @@ defmodule Phantom.Stdio do
 
       # Without its filters, OTP gives this handler some that drop what
       # `Logger` logs.
-      :logger.add_handler(
-        :default,
-        :logger_std_h,
-        config
-        |> Map.take([:level, :filters, :filter_default, :formatter])
-        |> Map.put(:config, Map.put(config.config, :type, type))
-      )
+      # What the handler knows of a file isn't valid for a device.
+      handler =
+        config.config
+        |> Map.drop(~w[file modes file_check max_no_bytes max_no_files compress_on_rotate]a)
+        |> Map.put(:type, type)
+
+      config
+      |> Map.take([:level, :filters, :filter_default, :formatter])
+      |> Map.put(:config, handler)
+      |> then(&:logger.add_handler(:default, :logger_std_h, &1))
+      |> case do
+        :ok -> :ok
+        {:error, reason} -> IO.warn("Phantom.Stdio can't redirect the logs: #{inspect(reason)}")
+      end
     end
   end
 

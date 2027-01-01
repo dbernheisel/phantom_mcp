@@ -23,16 +23,20 @@ earlier one, see [what changed since](#from-an-earlier-release-candidate).
 - A `requestState` is accepted only by the router that made it, for the same params, as the
   specification advises. A confirmation for one argument was accepted for another. Calls
   that wait for an answer as you deploy this are refused, and have to start again.
+- A tool starts without the state of an earlier question. Over stdio, and in a tool called
+  with `Phantom.Router.call_tool/4`, one confirmed call let the next skip its confirmation.
+- A URL elicitation is complete once every URL it asked for is accepted. Any accepted key
+  was enough.
 - A `requestState` sent in `_meta` for a URL elicitation no longer loops forever.
 - The whitespace in an `Mcp-*` header is trimmed in linear time. A header full of spaces
   kept a CPU busy for seconds, before any authentication.
 - `Phantom.App.Preview` renders HTML only from its own page, and takes calls only from the
-  app it shows. Any website open in the same browser could run a script as the origin that
-  serves the preview, and call your tools.
+  app it shows. Pages of another origin can't frame it. Any website open in the same browser
+  could run a script as the origin that serves the preview, and call your tools.
 - The Getting Started guide no longer turns `validate_origin` off in development. If you
   copied that line, remove it: any website could call your development server.
 - When a request's process crashes, the values of its cookies, query string and headers,
-  such as `authorization`, are hidden in the log.
+  such as `authorization`, are hidden in the log. So are they when `connect/2` raises.
 - A `subscriptions/listen` stream can name up to 1,000 resources and tasks.
 - The label of a session's process has only the last 8 characters of the session's ID.
 - A client gets `Internal server error` when a tool, prompt or resource raises, instead of

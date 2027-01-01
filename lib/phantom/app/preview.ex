@@ -143,6 +143,13 @@ defmodule Phantom.App.Preview do
 
   defp extract_csp_from_meta(_), do: nil
 
+  # A page that frames the preview can navigate the frames in it, and so call the
+  # MCP server as the preview. This adds to a policy that's already there.
+  defp forbid_framing(conn) do
+    policy = "frame-ancestors 'self'"
+    update_resp_header(conn, "content-security-policy", policy, &"#{&1}, #{policy}")
+  end
+
   defp maybe_put_csp(conn, nil), do: conn
   defp maybe_put_csp(conn, csp), do: put_resp_header(conn, "content-security-policy", csp)
 
@@ -217,6 +224,7 @@ defmodule Phantom.App.Preview do
     """
 
     conn
+    |> forbid_framing()
     |> put_resp_content_type("text/html")
     |> send_resp(200, html)
     |> halt()
@@ -224,6 +232,7 @@ defmodule Phantom.App.Preview do
 
   defp send_html(conn, html) do
     conn
+    |> forbid_framing()
     |> put_resp_content_type("text/html")
     |> send_resp(200, html)
     |> halt()
