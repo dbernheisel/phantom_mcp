@@ -11,7 +11,7 @@ Add Phantom to your dependencies:
 ```elixir
 def deps do
   [
-    {:phantom_mcp, "~> 0.8.0"}
+    {:phantom_mcp, "~> 0.10.0-rc.3"}
   ]
 end
 ```
@@ -158,6 +158,39 @@ Make sure you test your server with the
 client of choice, and with `Phantom.Test` in your test suite (see the
 [Testing](testing.md) guide).
 
+## Let your agent see your running application
+
+Phantom ships tools that help a coding agent while you build. Mount them in
+your router, in development only:
+
+```elixir
+defmodule MyApp.MCP.Router do
+  use Phantom.Router, name: "MyApp", vsn: "1.0"
+
+  if Mix.env() == :dev do
+    mount_dev_tools repo: MyApp.Repo
+    mount_runtime_tools metrics: MyAppWeb.Telemetry
+  end
+end
+```
+
+- `mount_dev_tools` adds docs and source locations for any loaded module, recent
+  logs, SQL through your Ecto repo, and a tool that evaluates Elixir code. Logs
+  also need `Phantom.Tools.Dev.LogBuffer` in your supervision tree.
+- `mount_runtime_tools` adds tools that read the live system, such as its
+  processes, supervision trees, errors and metrics.
+
+Leave out `repo:` or `metrics:` if your application has none.
+
+> #### These tools can run code and SQL {: .warning}
+>
+> Mounting them authorizes nobody: every client that can connect to your MCP
+> server can call them. Keep them inside the `Mix.env() == :dev` check, and
+> serve them only on your machine.
+
+[Runtime Tools](runtime_tools.md) lists every tool. To look at the same things
+yourself, in the browser, add the [Runtime Dashboard](runtime_dashboard.md).
+
 ## Next steps
 
 - [Tools](tools.md), [Prompts](prompts.md), and [Resources](resources.md):
@@ -166,3 +199,6 @@ client of choice, and with `Phantom.Test` in your test suite (see the
   and return `{:ok, session}` upon success.
 - [Elicitation](elicitation.md): ask the user for input mid-request.
 - [Deployment](deployment.md): load balancers, clustering, and tracing.
+- [Runtime Tools](runtime_tools.md) and the
+  [Runtime Dashboard](runtime_dashboard.md): look inside your running
+  application, for agents and for people.
