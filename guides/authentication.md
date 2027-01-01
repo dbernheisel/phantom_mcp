@@ -53,6 +53,7 @@ defmodule MyApp.MCP.Router do
          :ok <- MyApp.Auth.allowed_mcp?(user) do
       {:ok,
        session
+       |> Session.put_principal("user:#{user.id}")
        |> Session.assign(user: user)
        |> limit_for_plan(user.plan)}
     else
@@ -81,6 +82,10 @@ end
 ```
 
 Handlers read what you assigned from `session.assigns`.
+
+`Phantom.Session.put_principal/2` tells Phantom who is calling. Without it, Phantom
+can't tell your users apart: one could cancel another's `subscriptions/listen`
+stream, or continue a call that Phantom asked another about.
 
 `Phantom.Session.allow_tools/2`, `allow_prompts/2`,
 `allow_resource_templates/2`, and `allow_agents/2` limit what the session can

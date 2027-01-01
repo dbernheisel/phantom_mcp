@@ -5,10 +5,13 @@ defmodule Phantom.Session do
   even if stateless.
   """
 
+  require Logger
+
   alias Phantom.Cache
   alias Phantom.Request
   alias Phantom.Session.Relay
   alias Phantom.Telemetry
+  alias Phantom.Tool.JSONSchema
 
   @enforce_keys [:id]
   defstruct [
@@ -453,12 +456,16 @@ defmodule Phantom.Session do
       else: :error
   end
 
+  # Every node keeps an entry for each resource and task a stream listens to.
+  @max_listen 1_000
+
   @doc false
-  @spec listen(t(), String.t() | integer(), map()) :: {:ok, t()} | :error
+  @spec listen(t(), String.t() | integer(), map()) :: {:ok, t()} | {:error, map()} | :error
   def listen(%__MODULE__{} = session, subscription_id, filter)
       when (is_binary(subscription_id) or is_integer(subscription_id)) and is_map(filter) do
     with true <- tracked?(session),
-         {:ok, filter} <- normalize_subscription_filter(filter, session) do
+         {:ok, filter} <- normalize_subscription_filter(filter, session),
+         :ok <- check_listen_limit(filter) do
       Phantom.Tracker.track_session(self(), session.id, session.client_info)
       Phantom.Tracker.subscribe_session(session.id)
       Phantom.Tracker.subscribe_listen(session.principal, subscription_id)
@@ -493,11 +500,22 @@ defmodule Phantom.Session do
 
       {:ok, session}
     else
+      {:error, _error} = exhausted -> exhausted
       _untracked_or_invalid -> :error
     end
   end
 
   def listen(%__MODULE__{}, _subscription_id, _filter), do: :error
+
+  defp check_listen_limit(filter) do
+    count =
+      length(Map.get(filter, "resourceSubscriptions", [])) +
+        length(Map.get(filter, "taskIds", []))
+
+    if count <= @max_listen,
+      do: :ok,
+      else: {:error, Request.resource_exhausted(%{limit: @max_listen, requested: count})}
+  end
 
   def list_resource_subscriptions(session) do
     case session_call(session, :list_resource_subscriptions) do
@@ -926,7 +944,7 @@ defmodule Phantom.Session do
       when is_map_key(state.session.requests, request_id) do
     request = state.session.requests[request_id]
     payload = normalize_response_payload(payload, request, state.session)
-    state = write_response(state, request, payload)
+    state = write_answer(state, request, payload)
     requests = Map.delete(state.session.requests, request_id)
     state = put_in(state.session.requests, requests)
     Phantom.Tracker.untrack_in_flight(state.session.id, request_id)
@@ -1270,6 +1288,23 @@ defmodule Phantom.Session do
     end
   end
 
+  # An answer that can't be encoded, such as text that isn't UTF-8, would take
+  # this process down, and with it every other request over stdio.
+  defp write_answer(state, request, payload) do
+    write_response(state, request, payload)
+  rescue
+    exception ->
+      Logger.error(
+        # The message can quote the answer.
+        "Phantom can't send the answer to #{request.method}: " <>
+          "#{inspect(exception.__struct__)}\n" <>
+          Exception.format_stacktrace(Plug.Crypto.prune_args_from_stacktrace(__STACKTRACE__))
+      )
+
+      error = Request.error(request.id, Request.internal_error())
+      state.stream_fun.(state, request.id, "message", error)
+  end
+
   defp maybe_finish(state) do
     if Enum.any?(Map.keys(state.session.requests)) or not state.session.close_after_complete do
       {:noreply, schedule_inactivity(state)}
@@ -1403,6 +1438,12 @@ defmodule Phantom.Session do
     {:noreply, schedule_inactivity(state)}
   end
 
+  def handle_info({:phantom_dispatch_error, :invalid_request}, state) do
+    error = Request.error(nil, Request.invalid("Expected an object"))
+    state = state.stream_fun.(state, nil, "message", error)
+    {:noreply, schedule_inactivity(state)}
+  end
+
   def handle_info({:phantom_reader_closed, reason}, state) do
     state.session.router.disconnect(state.session)
     state.session.router.terminate(state.session)
@@ -1450,6 +1491,9 @@ defmodule Phantom.Session do
     router = status.state.session.router
 
     Map.new(status, fn
+      {:state, %{conn: %Plug.Conn{} = conn} = state} ->
+        {:state, %{state | conn: redact_credentials(conn)}}
+
       {:message, {:phantom_dispatch, requests}} ->
         {:message, {:phantom_dispatch, Enum.map(requests, &Request.redact_body(&1, router))}}
 
@@ -1464,6 +1508,18 @@ defmodule Phantom.Session do
       other ->
         other
     end)
+  end
+
+  # Any other header may hold a credential, such as an API key.
+  @shown_headers ~w[accept content-length content-type host mcp-method mcp-protocol-version
+                    origin user-agent]
+
+  defp redact_credentials(conn) do
+    headers =
+      for {name, value} <- conn.req_headers,
+          do: {name, if(name in @shown_headers, do: value, else: JSONSchema.mask())}
+
+    %{conn | req_headers: headers, cookies: JSONSchema.mask(), req_cookies: JSONSchema.mask()}
   end
 
   @doc false
@@ -1603,12 +1659,22 @@ defmodule Phantom.Session do
         )
 
         # The message can quote the application's data, so the client doesn't get it.
-        error = Request.error(request.id, Request.internal_error())
+        write_internal_error(state, request)
+    catch
+      # Such as a `GenServer.call/3` in a resource that timed out.
+      kind, reason ->
+        IO.warn("Phantom.Stdio dispatch error: #{Exception.format(kind, reason, __STACKTRACE__)}")
 
-        state
-        |> release_in_flight(request.id)
-        |> state.stream_fun.(request.id, "message", error)
+        write_internal_error(state, request)
     end
+  end
+
+  defp write_internal_error(state, request) do
+    error = Request.error(request.id, Request.internal_error())
+
+    state
+    |> release_in_flight(request.id)
+    |> state.stream_fun.(request.id, "message", error)
   end
 
   defp put_session(state, %__MODULE__{} = session), do: put_in(state.session, session)

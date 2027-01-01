@@ -8,7 +8,12 @@ defmodule Phantom.RedactTest.KeySchema do
 end
 
 defmodule Phantom.RedactTest.Router do
-  use Phantom.Router, name: "Redact", vsn: "1.0", events: [buffer_size: 5]
+  use Phantom.Router,
+    name: "Redact",
+    vsn: "1.0",
+    events: [buffer_size: 5],
+    secret_key_base: String.duplicate("redact-", 10),
+    request_state_salt: "redact"
 
   alias Phantom.Tool
 
@@ -40,6 +45,9 @@ defmodule Phantom.RedactTest.Router do
     field :token, :string, redact: true
     field :region, :string
   end
+
+  resource "broken:///:id", :broken
+  def broken(_params, _session), do: raise("broken resource")
 
   def authorize_event_subscription(_name, %{"region" => region}, _session)
       when region != "forbidden",
@@ -516,6 +524,12 @@ defmodule Phantom.RedactTest do
           router: Router
       }
 
+      binding = Phantom.RequestState.binding(request, session)
+      secret = String.duplicate("redact-", 10)
+      token = Phantom.RequestState.encode(:asked, binding, secret, "redact")
+      params = Map.put(params, "requestState", token)
+      request = %{request | params: params}
+
       Router.dispatch_method(["tools/call", params, request, %{session | pid: self()}])
 
       assert_receive {[:phantom, :dispatch, :start], ^start, _, started}
@@ -612,6 +626,34 @@ defmodule Phantom.RedactTest do
       assert log =~ "FunctionClauseError"
       assert log =~ "State:"
       assert log =~ @mask
+      refute_secrets(log)
+    end
+
+    test "the client's credentials are masked in the crash of an HTTP request's process" do
+      Process.flag(:trap_exit, true)
+      url = start_server()
+
+      log =
+        capture_log(fn ->
+          Req.post(url,
+            retry: false,
+            headers: [
+              {"accept", "application/json, text/event-stream"},
+              {"authorization", "Bearer tok_s3cret"},
+              {"cookie", "session=pin_s3cret"},
+              {"x-api-key", "key_s3cret"}
+            ],
+            json: %{
+              jsonrpc: "2.0",
+              id: 1,
+              method: "resources/read",
+              params: %{uri: "broken:///1"}
+            }
+          )
+        end)
+
+      assert log =~ "broken resource"
+      assert log =~ "State:"
       refute_secrets(log)
     end
 

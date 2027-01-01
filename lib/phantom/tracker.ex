@@ -244,7 +244,7 @@ defmodule Phantom.Tracker do
 
   @doc "Untrack the calling process from everything"
   def untrack(pid) when pid == self() do
-    @joined |> Process.delete() |> List.wrap() |> Enum.each(&leave_group/1)
+    Enum.each(Process.delete(@joined) || [], &leave_group/1)
   end
 
   @doc "Untrack the calling process's stream for the session"
@@ -385,13 +385,13 @@ defmodule Phantom.Tracker do
   defp join(namespace, term, meta \\ %{}) do
     group = group(namespace, term)
     :ok = join_group(group, %{key: term, meta: Map.put(meta, :pid, address())})
-    Process.put(@joined, Enum.uniq([group | Process.get(@joined, [])]))
+    Process.put(@joined, MapSet.put(Process.get(@joined, MapSet.new()), group))
     :ok
   end
 
   defp leave(namespace, term) do
     group = group(namespace, term)
-    Process.put(@joined, List.delete(Process.get(@joined, []), group))
+    Process.put(@joined, MapSet.delete(Process.get(@joined, MapSet.new()), group))
     leave_group(group)
   end
 

@@ -469,6 +469,12 @@ defmodule Phantom.Tool.JSONSchema do
   end
 
   @doc false
+  def field_names(%__MODULE__{} = schema) do
+    json = to_json(schema)
+    for {name, _} <- json[:properties] || json["properties"] || %{}, do: to_string(name)
+  end
+
+  @doc false
   # What a redacted value is shown as.
   def mask, do: @mask
 

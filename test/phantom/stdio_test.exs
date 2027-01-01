@@ -29,6 +29,17 @@ defmodule Phantom.StdioTest.HeldRouter do
   end
 end
 
+defmodule Phantom.StdioTest.BadRouter do
+  use Phantom.Router, name: "Stdio bad", vsn: "1.0"
+
+  tool :binary, description: "Answers with text that isn't UTF-8"
+  def binary(_params, session), do: {:reply, Phantom.Tool.text(<<255>>), session}
+
+  resource "bad:///:id", :bad
+  def bad(%{"id" => "binary"}, session), do: {:reply, Phantom.Resource.text(<<255>>), session}
+  def bad(%{"id" => "exit"}, _session), do: exit(:timeout)
+end
+
 defmodule Phantom.StdioTest do
   use ExUnit.Case
 
@@ -660,6 +671,41 @@ defmodule Phantom.StdioTest do
       send_request(ctx, %{jsonrpc: "2.0", id: "barrier", method: "ping"})
       responses = collect_until(ctx, &(&1["id"] == "barrier"))
       Enum.reject(responses, &(&1["id"] == "barrier"))
+    end
+  end
+
+  describe "a server that stays up" do
+    setup do
+      ctx = start_stdio(router: Phantom.StdioTest.BadRouter)
+      %{ctx: ctx, monitor: Process.monitor(ctx.pid)}
+    end
+
+    defp refute_down(%{ctx: ctx, monitor: monitor}) do
+      sync(ctx)
+      refute_received {:DOWN, ^monitor, :process, _pid, _reason}
+    end
+
+    for {name, method, params} <- [
+          {"a tool's text that isn't UTF-8", "tools/call", %{name: "binary", arguments: %{}}},
+          {"a resource's text that isn't UTF-8", "resources/read", %{uri: "bad:///binary"}},
+          {"a resource that exits", "resources/read", %{uri: "bad:///exit"}}
+        ] do
+      @tag :capture_log
+      @params params
+      test "answers #{name} with an error", %{ctx: ctx} = context do
+        capture_io(:stderr, fn ->
+          send_request(ctx, %{jsonrpc: "2.0", id: 1, method: unquote(method), params: @params})
+          assert %{"id" => 1, "error" => %{"code" => -32603}} = read_response(ctx)
+        end)
+
+        refute_down(context)
+      end
+    end
+
+    test "answers a line that is only a value with an error", %{ctx: ctx} = context do
+      MockIO.push_input(ctx.input, "42\n")
+      assert %{"error" => %{"code" => -32600}} = read_response(ctx)
+      refute_down(context)
     end
   end
 

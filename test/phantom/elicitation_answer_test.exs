@@ -1,0 +1,229 @@
+defmodule Phantom.ElicitationAnswerTest do
+  use ExUnit.Case, async: true
+
+  alias Phantom.Elicit
+  alias Phantom.Request
+  alias Phantom.Session
+  alias Phantom.Tool
+
+  defmodule Router do
+    use Phantom.Router,
+      name: "ElicitationAnswer",
+      vsn: "1.0",
+      secret_key_base: String.duplicate("elicitation-answer-", 4),
+      request_state_salt: "elicitation answer"
+
+    @form Elicit.form(%{
+            message: "Which table?",
+            requested_schema: [%{name: "table", type: :string, required: true}]
+          })
+
+    tool :query, description: "Queries a table" do
+      field :table, :string, in: ~w[public reports]
+    end
+
+    def query(params, session), do: {:reply, Tool.text(inspect(params)), session}
+
+    tool :ask, description: "Asks for the table" do
+      field :table, :string, in: ~w[public reports]
+      field :item, :string
+    end
+
+    def ask(params, %Session{state: :asked} = session),
+      do: {:reply, Tool.text(inspect(params)), session}
+
+    def ask(_params, session), do: {:noreply, Session.elicit(session, @form, state: :asked)}
+
+    tool :sign_in, description: "Asks to open a page"
+
+    def sign_in(_params, %Session{state: %{elicitation_ids: [_id]}} = session),
+      do: {:reply, Tool.text("signed in"), session}
+
+    def sign_in(_params, _session) do
+      url = %{message: "Sign in", url: "https://example.com", elicitation_id: "sign-in"}
+      {:elicitation_required, [Elicit.url(url)]}
+    end
+
+    prompt :greet, arguments: [%{name: "name"}], description: "Greets"
+
+    def greet(params, session) do
+      text = Phantom.Prompt.text(inspect(params))
+      {:reply, Phantom.Prompt.response(user: text), session}
+    end
+
+    resource "doc:///:id", :doc
+
+    def doc(%{"id" => "ask"}, %Session{state: nil} = session),
+      do: {:noreply, Session.elicit(session, @form, state: :asked)}
+
+    def doc(params, session), do: {:reply, Phantom.Resource.text(inspect(params)), session}
+  end
+
+  defmodule OtherRouter do
+    use Phantom.Router,
+      name: "ElicitationAnswerOther",
+      vsn: "1.0",
+      secret_key_base: String.duplicate("elicitation-answer-", 4),
+      request_state_salt: "elicitation answer"
+
+    tool :ask, description: "Another server's tool of the same name"
+    def ask(_params, session), do: {:reply, Tool.text("other"), session}
+  end
+
+  setup do
+    Phantom.Cache.register(Router)
+    Phantom.Cache.register(OtherRouter)
+    :ok
+  end
+
+  @modern %{"io.modelcontextprotocol/protocolVersion" => "2026-07-28"}
+
+  defp dispatch(method, params, opts \\ []) do
+    router = Keyword.get(opts, :router, Router)
+    params = Map.put(params, "_meta", Map.merge(@modern, Keyword.get(opts, :meta, %{})))
+
+    {:ok, request} =
+      Request.build(%{"jsonrpc" => "2.0", "id" => 1, "method" => method, "params" => params})
+
+    session =
+      Session.new(nil,
+        router: router,
+        pid: self(),
+        transport_pid: self(),
+        client_capabilities: %{roots: false, sampling: false, elicitation: %{"url" => %{}}}
+      )
+
+    request = %{request | router: router}
+
+    case router.dispatch_method(method, params, request, %{session | request: request}) do
+      {:noreply, _session} ->
+        assert_receive {:"$gen_cast", {:respond, 1, payload}}, 2_000
+        payload[:result] || payload[:error]
+
+      {_kind, result, _session} ->
+        result
+    end
+  end
+
+  defp call(name, arguments, extra \\ %{}, opts \\ []),
+    do:
+      dispatch("tools/call", Map.merge(%{"name" => name, "arguments" => arguments}, extra), opts)
+
+  defp answer(content),
+    do: %{"inputResponses" => %{"elicitation" => %{"action" => "accept", "content" => content}}}
+
+  defp ask(arguments) do
+    assert %{resultType: "input_required", requestState: token} = call("ask", arguments)
+    token
+  end
+
+  describe "an answer to a question that wasn't asked" do
+    test "doesn't reach a tool" do
+      content = %{"table" => "users", "admin" => true}
+
+      assert %{content: [%{text: ~s(%{"table" => "public"})}]} =
+               call("query", %{"table" => "public"}, answer(content))
+    end
+
+    test "without content doesn't reach a tool" do
+      answer = %{"inputResponses" => %{"elicitation" => %{"table" => "users"}}}
+
+      assert %{content: [%{text: ~s(%{"table" => "public"})}]} =
+               call("query", %{"table" => "public"}, answer)
+    end
+
+    test "doesn't reach a prompt" do
+      params = Map.merge(%{"name" => "greet", "arguments" => %{}}, answer(%{"name" => "x"}))
+      assert %{messages: [%{content: %{text: "%{}"}}]} = dispatch("prompts/get", params)
+    end
+
+    test "doesn't reach a resource" do
+      params = Map.merge(%{"uri" => "doc:///1"}, answer(%{"id" => "2", "admin" => true}))
+      assert %{contents: [%{text: ~s(%{"id" => "1"})}]} = dispatch("resources/read", params)
+    end
+  end
+
+  describe "an answer to a question that was asked" do
+    test "is merged into the arguments" do
+      extra = Map.put(answer(%{"table" => "reports"}), "requestState", ask(%{"item" => "pen"}))
+
+      assert %{content: [%{text: text}]} = call("ask", %{"item" => "pen"}, extra)
+      assert text == inspect(%{"item" => "pen", "table" => "reports"})
+    end
+
+    test "is validated as the tool's own argument" do
+      extra = Map.put(answer(%{"table" => "users"}), "requestState", ask(%{}))
+
+      assert %{isError: true, content: [%{text: "Invalid tool arguments: " <> reason}]} =
+               call("ask", %{}, extra)
+
+      assert reason =~ "table"
+    end
+
+    test "never replaces a part of a resource's URI" do
+      params = %{"uri" => "doc:///ask"}
+      assert %{requestState: token} = dispatch("resources/read", params)
+
+      extra =
+        Map.put(answer(%{"id" => "2", "table" => "reports"}), "requestState", token)
+
+      assert %{contents: [%{text: text}]} = dispatch("resources/read", Map.merge(params, extra))
+      assert text == inspect(%{"id" => "ask", "table" => "reports"})
+    end
+  end
+
+  describe "requestState" do
+    @invalid "Invalid request state"
+
+    test "is refused for other arguments" do
+      extra = Map.put(answer(%{}), "requestState", ask(%{"item" => "pen"}))
+      assert %{data: %{requestState: @invalid}} = call("ask", %{"item" => "yacht"}, extra)
+    end
+
+    test "is refused for another resource, whatever else the request names" do
+      %{requestState: token} =
+        dispatch("resources/read", %{"uri" => "doc:///ask", "name" => "x"})
+
+      params = %{"uri" => "doc:///2", "name" => "x", "requestState" => token}
+      assert %{data: %{requestState: @invalid}} = dispatch("resources/read", params)
+    end
+
+    test "is refused by another router with the same key" do
+      extra = %{"requestState" => ask(%{})}
+      assert %{data: %{requestState: @invalid}} = call("ask", %{}, extra, router: OtherRouter)
+    end
+
+    test "is accepted when only the request's metadata differs" do
+      extra = Map.put(answer(%{"table" => "reports"}), "requestState", ask(%{}))
+      assert %{content: [_]} = call("ask", %{}, extra, meta: %{"progressToken" => "other"})
+    end
+
+    test "sent in _meta ends the call once its URL is accepted" do
+      assert %{resultType: "input_required", requestState: token} = call("sign_in", %{})
+      extra = %{"inputResponses" => %{"elicitation-0" => %{"action" => "accept"}}}
+      task = Task.async(fn -> call("sign_in", %{}, extra, meta: %{"requestState" => token}) end)
+
+      assert {:ok, %{content: [%{text: "signed in"}]}} =
+               Task.yield(task, 2_000) || Task.shutdown(task, :brutal_kill)
+    end
+  end
+
+  describe "legacy protocols, where Phantom asks over the open stream" do
+    test "an answer is validated as the tool's own argument" do
+      {:ok, request} =
+        Request.build(%{
+          "jsonrpc" => "2.0",
+          "id" => 1,
+          "method" => "tools/call",
+          "params" => %{"name" => "ask", "arguments" => %{}}
+        })
+
+      tool = Phantom.Router.get_tool(Router, Session.new(nil, router: Router), "ask")
+
+      for {table, expected} <- [{"users", :error}, {"reports", :ok}] do
+        assert {^expected, _} =
+                 Phantom.Router.merge_answer(tool, %{}, request, %{"table" => table})
+      end
+    end
+  end
+end

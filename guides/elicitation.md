@@ -60,6 +60,14 @@ legacy protocols Phantom performs the SSE `elicitation/create` round-trip
 and re-invokes the handler — same handler code, no `if protocol_version`
 check.
 
+Phantom accepts the follow-up only for the same call: the same user, as set with
+`Phantom.Session.put_principal/2`, the same tool and the same arguments. A client can
+send it again until it expires, so record what may happen only once, such as a payment.
+
+The answer is merged into the handler's params. One that fills in a field of the tool's
+own is validated like any argument, and the other values are the client's word, so check
+them in the handler.
+
 ### Encrypting request state
 
 `:secret_key_base` and `:request_state_salt` are both required for

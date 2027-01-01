@@ -957,10 +957,23 @@ defmodule Phantom.Plug do
 
   defp mcp_header(conn, name) do
     case get_req_header(conn, name) do
-      [value | _] -> String.replace(value, ~r/\A[ \t]+|[ \t]+\z/, "")
+      [value | _] -> trim_whitespace(value)
       [] -> nil
     end
   end
+
+  # This runs before anything is checked, so it has to be linear. `String.trim/1`
+  # also removes other characters.
+  defp trim_whitespace(<<char, rest::binary>>) when char in [?\s, ?\t],
+    do: trim_whitespace(rest)
+
+  defp trim_whitespace(value), do: trim_trailing_whitespace(value, byte_size(value))
+
+  defp trim_trailing_whitespace(value, size)
+       when size > 0 and binary_part(value, size - 1, 1) in [" ", "\t"],
+       do: trim_trailing_whitespace(value, size - 1)
+
+  defp trim_trailing_whitespace(value, size), do: binary_part(value, 0, size)
 
   # A value is Base64 only with both the `=?base64?` prefix and the `?=`
   # suffix; anything else is literal. What it decodes to has to be UTF-8.

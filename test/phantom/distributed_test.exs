@@ -582,7 +582,7 @@ defmodule Phantom.DistributedTest do
             method: "tools/call",
             params: %{
               "name" => "resume_tool",
-              "arguments" => %{},
+              "arguments" => %{"origin" => "test"},
               "requestState" => token,
               "inputResponses" => %{
                 "elicitation" => %{

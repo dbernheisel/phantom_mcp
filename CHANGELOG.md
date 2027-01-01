@@ -16,8 +16,24 @@ earlier one, see [what changed since](#from-an-earlier-release-candidate).
 - `resources/read` answers not found for a resource template that
   `Phantom.Session.allow_resource_templates/2` leaves out. It read the resource when the
   session was allowed another template with the same URI scheme.
-- `Phantom.App.Preview` renders HTML only from its own page. Any website open in the same
-  browser could run a script as the origin that serves the preview.
+- An elicitation's answer reaches a handler only with the `requestState` of its question.
+  Any client could send one unasked, which replaced a tool's validated arguments and the
+  parameters in a resource's URI. An answer to a tool's own field is now validated, and one
+  never replaces a part of a URI.
+- A `requestState` is accepted only by the router that made it, for the same params, as the
+  specification advises. A confirmation for one argument was accepted for another. Calls
+  that wait for an answer as you deploy this are refused, and have to start again.
+- A `requestState` sent in `_meta` for a URL elicitation no longer loops forever.
+- The whitespace in an `Mcp-*` header is trimmed in linear time. A header full of spaces
+  kept a CPU busy for seconds, before any authentication.
+- `Phantom.App.Preview` renders HTML only from its own page, and takes calls only from the
+  app it shows. Any website open in the same browser could run a script as the origin that
+  serves the preview, and call your tools.
+- The Getting Started guide no longer turns `validate_origin` off in development. If you
+  copied that line, remove it: any website could call your development server.
+- When a request's process crashes, the values of its cookies and headers, such as
+  `authorization`, are hidden in the log.
+- A `subscriptions/listen` stream can name up to 1,000 resources and tasks.
 - The label of a session's process has only the last 8 characters of the session's ID.
 - A client gets `Internal server error` when a tool, prompt or resource raises, instead of
   the exception's message, which is now logged. Return `Phantom.Tool.error/1` for a
@@ -95,6 +111,10 @@ earlier one, see [what changed since](#from-an-earlier-release-candidate).
 - A `Phantom.App` renders on Phoenix 1.6.
 - Phantom compiles without the optional `:mint` dependency.
 - `tool :name, Handler` works without options or a `do` block.
+- Stdio: an answer that isn't valid UTF-8, a resource that exits and a line that is only a
+  value, such as `42`, are answered with an error. Each took the server down.
+- Stdio: your application's logs reach stderr or the `log:` file. They were dropped, and
+  a handler error was written to stdout.
 
 ### From an earlier release candidate
 

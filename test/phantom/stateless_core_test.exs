@@ -330,7 +330,7 @@ defmodule Phantom.StatelessCoreTest do
         build_request(
           %{"protocolVersion" => "2026-07-28"},
           "elicit_demo",
-          %{}
+          %{"q" => "hi"}
         )
 
       follow_request = %{

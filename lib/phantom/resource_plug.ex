@@ -46,7 +46,9 @@ defmodule Phantom.ResourcePlug do
     handler = fake_conn.assigns.resource_template.handler
     function = fake_conn.assigns.resource_template.function
 
-    path_params = Map.merge(fake_conn.path_params, input_response_args(session.request))
+    # An answer never replaces what the URI says.
+    path_params =
+      session.request |> Phantom.Router.input_response_args() |> Map.merge(fake_conn.path_params)
 
     args =
       if function_exported?(handler, function, 3) do
@@ -119,17 +121,6 @@ defmodule Phantom.ResourcePlug do
   defp wrap({:reply, results, %Session{} = session}, _uri, _session) do
     {:reply, Resource.response(results), session}
   end
-
-  defp input_response_args(%{params: %{"inputResponses" => responses}})
-       when is_map(responses) do
-    case responses["elicitation"] do
-      %{"content" => content} when is_map(content) -> content
-      response when is_map(response) -> response
-      _ -> %{}
-    end
-  end
-
-  defp input_response_args(_request), do: %{}
 
   defmodule NotFound do
     @moduledoc false

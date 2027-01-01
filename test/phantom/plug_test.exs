@@ -619,6 +619,31 @@ defmodule Phantom.PlugTest do
   end
 
   describe "MCP-Protocol-Version header" do
+    test "is read in linear time, whatever whitespace it holds" do
+      value = "a" <> String.duplicate(" ", 40_000) <> "b"
+
+      {time, _conn} =
+        :timer.tc(fn ->
+          :post
+          |> conn("/mcp", %{jsonrpc: "2.0", id: 1, method: "ping"})
+          |> put_req_header("content-type", "application/json")
+          |> put_req_header("mcp-protocol-version", value)
+          |> Phantom.Plug.call(Phantom.Plug.init(router: Test.MCP.Router))
+        end)
+
+      assert time < 1_000_000
+    end
+
+    test "ignores the whitespace around it" do
+      :post
+      |> conn("/mcp", %{jsonrpc: "2.0", id: 1, method: "ping"})
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("mcp-protocol-version", " \t 2025-06-18\t ")
+      |> call()
+
+      assert_receive {:conn, %{status: 200}}
+    end
+
     test "accepts a supported protocol version" do
       request_ping(before_call: &put_req_header(&1, "mcp-protocol-version", "2025-06-18"))
 
@@ -1627,6 +1652,24 @@ defmodule Phantom.PlugTest do
                "id" => 7,
                "error" => %{"code" => -32601, "message" => "Method not found"}
              }
+    end
+
+    test "subscriptions/listen refuses more resources than a stream may have" do
+      post_stateless(
+        %{
+          jsonrpc: "2.0",
+          id: 50,
+          method: "subscriptions/listen",
+          params: %{
+            notifications: %{resourceSubscriptions: Enum.map(0..1_000, &"test:///text/#{&1}")}
+          }
+        },
+        [{"mcp-protocol-version", "2026-07-28"}, {"mcp-method", "subscriptions/listen"}]
+      )
+
+      assert_receive {:response, 50, "message",
+                      %{error: %{code: -32025, data: %{limit: 1_000, requested: 1_001}}}},
+                     1_000
     end
 
     test "subscriptions/listen acknowledges and filters modern notifications" do

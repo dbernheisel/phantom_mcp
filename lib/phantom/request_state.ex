@@ -14,6 +14,10 @@ defmodule Phantom.RequestState do
   cannot tamper with the contents, read them, or replay them past the
   configured `max_age`.
 
+  Phantom accepts a blob only from the same principal, for the same request with
+  the same params. Until it expires, a client can send it more than once, so
+  record what may happen only once yourself.
+
   ## Configuration
 
   Encoding requires two values, both set on the router:
@@ -79,11 +83,17 @@ defmodule Phantom.RequestState do
     end
   end
 
+  # What a client changes when it retries a request.
+  @retry_params ~w[_meta inputResponses requestState]
+
   @doc false
   def binding(%Phantom.Request{} = request, %Phantom.Session{} = session) do
+    params = request.params |> Map.drop(@retry_params) |> :erlang.term_to_binary([:deterministic])
+
     %{
+      router: session.router,
       method: request.method,
-      target: request.params["name"] || request.params["uri"],
+      params: :crypto.hash(:sha256, params),
       principal: session.principal
     }
   end

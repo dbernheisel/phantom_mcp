@@ -65,6 +65,8 @@ defmodule Phantom.Stdio do
 
           :logger.add_handler(:default, :logger_std_h, %{
             config: %{type: {:device, :standard_error}},
+            filters: [],
+            filter_default: :log,
             formatter:
               {:logger_formatter, %{template: [:time, " [", :level, "] ", :msg, "\\n"]}}
           })
@@ -258,6 +260,9 @@ defmodule Phantom.Stdio do
             {:ok, request} when is_map(request) ->
               send(parent, {:phantom_dispatch, [request]})
 
+            {:ok, _value} ->
+              send(parent, {:phantom_dispatch_error, :invalid_request})
+
             {:error, _} ->
               send(parent, {:phantom_dispatch_error, :parse_error})
           end
@@ -270,7 +275,7 @@ defmodule Phantom.Stdio do
   defp configure_logger(false), do: :ok
 
   defp configure_logger(:stderr) do
-    redirect_default_handler({:device, :stderr})
+    redirect_default_handler({:device, :standard_error})
   end
 
   defp configure_logger(path) when is_binary(path) do
@@ -281,10 +286,15 @@ defmodule Phantom.Stdio do
     with {:ok, config} <- :logger.get_handler_config(:default) do
       :logger.remove_handler(:default)
 
-      :logger.add_handler(:default, :logger_std_h, %{
-        config: Map.put(config.config, :type, type),
-        formatter: config.formatter
-      })
+      # Without its filters, OTP gives this handler some that drop what
+      # `Logger` logs.
+      :logger.add_handler(
+        :default,
+        :logger_std_h,
+        config
+        |> Map.take([:level, :filters, :filter_default, :formatter])
+        |> Map.put(:config, Map.put(config.config, :type, type))
+      )
     end
   end
 

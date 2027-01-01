@@ -2412,7 +2412,6 @@ defmodule Phantom.Router do
 
       tool ->
         args = Map.get(params, "arguments", %{})
-        input_response_args = input_response_args(request)
 
         case decode_request_state(router, session, request) do
           {:ok, %Session{state: {:__phantom_await__, _pid, _ref}} = session} ->
@@ -2432,14 +2431,10 @@ defmodule Phantom.Router do
                  session}
 
           {:ok, session} ->
-            with {:ok, validated} <- JSONSchema.maybe_validate(tool.input_schema, args) do
-              run_handler(
-                :tool,
-                tool,
-                Map.merge(validated, input_response_args),
-                session,
-                request
-              )
+            with {:ok, validated} <- JSONSchema.maybe_validate(tool.input_schema, args),
+                 {:ok, params} <-
+                   merge_answer(tool, validated, request, input_response_args(request)) do
+              run_handler(:tool, tool, params, session, request)
             else
               {:error, reasons} ->
                 if Request.modern?(request) do
@@ -2595,9 +2590,15 @@ defmodule Phantom.Router do
     case Session.elicit(session, elicit, await: true) do
       {:ok, response} ->
         new_session = %{session | state: state}
-        new_params = Map.merge(params, elicit_response_args(response))
-        handler_result = apply(spec.handler, spec.function, [new_params, new_session])
-        process_handler_result(kind, handler_result, spec, new_params, new_session)
+
+        case merge_answer(spec, params, session.request, elicit_response_args(response)) do
+          {:ok, new_params} ->
+            handler_result = apply(spec.handler, spec.function, [new_params, new_session])
+            process_handler_result(kind, handler_result, spec, new_params, new_session)
+
+          {:error, reasons} ->
+            respond_error_to_caller(Request.invalid_params(%{validation_errors: reasons}))
+        end
 
       :not_supported ->
         respond_error_to_caller(
@@ -2830,16 +2831,22 @@ defmodule Phantom.Router do
 
   defp elicitations_completed?(_request), do: false
 
-  defp without_state(request),
-    do: %{request | params: Map.delete(request.params, "requestState")}
+  defp request_state(%Request{params: params, meta: meta}),
+    do: params["requestState"] || (meta || %{})["requestState"]
+
+  defp without_state(%Request{params: params, meta: meta} = request) do
+    %{
+      request
+      | params: Map.delete(params, "requestState"),
+        meta: Map.delete(meta || %{}, "requestState")
+    }
+  end
 
   @doc false
   def decode_request_state(router, session, request) do
-    meta = request.meta || %{}
     info = router.__phantom__(:info)
-    request_state = request.params["requestState"] || meta["requestState"]
 
-    with token when is_binary(token) <- request_state || :none,
+    with token when is_binary(token) <- request_state(request) || :none,
          {:ok, secret, salt} <- request_state_keys(info),
          binding <- Phantom.RequestState.binding(request, session),
          {:ok, term} <-
@@ -2870,11 +2877,34 @@ defmodule Phantom.Router do
             if(is_binary(secret), do: "#{byte_size(secret)} bytes", else: inspect(secret))
   end
 
-  defp input_response_args(%Request{params: %{"inputResponses" => responses}})
-       when is_map(responses),
-       do: elicit_response_args(responses["elicitation"])
+  # Only an answer that comes with the `requestState` of its question counts, and
+  # `decode_request_state/3` has verified that by now. A client can send any other.
+  @doc false
+  def input_response_args(%Request{params: %{"inputResponses" => %{} = responses}} = request) do
+    if is_binary(request_state(request)),
+      do: elicit_response_args(responses["elicitation"]),
+      else: %{}
+  end
 
-  defp input_response_args(%Request{}), do: %{}
+  def input_response_args(%Request{}), do: %{}
+
+  # An answer can also fill in the tool's own fields, which have to stay valid.
+  @doc false
+  def merge_answer(%Tool{input_schema: %JSONSchema{} = schema}, params, request, answer) do
+    {own, extra} = Map.split(answer, JSONSchema.field_names(schema))
+
+    if own == %{} do
+      {:ok, Map.merge(params, extra)}
+    else
+      args = request.params["arguments"] || %{}
+
+      with {:ok, validated} <- JSONSchema.maybe_validate(schema, Map.merge(args, own)) do
+        {:ok, params |> Map.merge(Map.take(validated, Map.keys(own))) |> Map.merge(extra)}
+      end
+    end
+  end
+
+  def merge_answer(_spec, params, _request, answer), do: {:ok, Map.merge(params, answer)}
 
   # A re-entered handler gets the same params on every protocol: the accepted
   # content, or the response itself when there is none (decline or cancel).
@@ -2986,14 +3016,14 @@ defmodule Phantom.Router do
 
       prompt ->
         args = Map.get(params, "arguments", %{})
-        input_response_args = input_response_args(request)
 
         case decode_request_state(router, session, request) do
           {:ok, %Session{state: {:__phantom_await__, _pid, _ref}} = session} ->
             resume_elicitation(session, request)
 
           {:ok, session} ->
-            run_handler(:prompt, prompt, Map.merge(args, input_response_args), session, request)
+            params = Map.merge(args, input_response_args(request))
+            run_handler(:prompt, prompt, params, session, request)
 
           {:error, :invalid_request_state} ->
             {:error, Request.invalid_params(%{requestState: "Invalid request state"}), session}

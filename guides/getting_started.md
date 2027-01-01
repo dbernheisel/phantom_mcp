@@ -103,7 +103,6 @@ defmodule MyAppWeb.Router do
       # origins: ["https://myapp.example"],
       # Uncomment for a server bound to localhost, to reject DNS rebinding:
       # hosts: ["localhost", "127.0.0.1", "[::1]"],
-      validate_origin: Mix.env() == :prod,
       router: MyApp.MCP.Router
   end
 end
