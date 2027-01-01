@@ -13,15 +13,17 @@ defmodule Phantom.Tools.RuntimeBroadwayDistributedTest do
     held = :erpc.call(String.to_atom(@node1), BroadwayPipeline, :start_held, [options])
     on_exit(fn -> BroadwayPipeline.stop_held(held) end)
 
+    here = to_string(node())
+
     read = fn nodes ->
       {:ok, result} =
         Runtime.broadway(%{"pipeline" => inspect(@pipeline), "nodes" => nodes}, [])
 
-      assert result.errors == []
+      # All nodes include those that other tests start and stop meanwhile.
+      assert Enum.filter(result.errors, &(&1.node in [here, @node1])) == []
       result.rows |> Enum.map(&{&1.node, &1.process_count}) |> Enum.sort()
     end
 
-    here = to_string(node())
     assert read.(["all"]) == Enum.sort([{here, 9}, {@node1, 9}])
     assert read.([@node1]) == [{@node1, 9}]
     assert read.([here]) == [{here, 9}]
