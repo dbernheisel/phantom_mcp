@@ -19,6 +19,20 @@ defmodule Phantom.Session.Relay do
   end
 
   @doc """
+  Waits until the calling process has every message that its relay was sent before
+  this, for it to receive.
+  """
+  def flush(relay) do
+    monitor = Process.monitor(relay)
+    send(relay, {:flushed, monitor})
+
+    receive do
+      {__MODULE__, ^relay, {:flushed, ^monitor}} -> Process.demonitor(monitor, [:flush])
+      {:DOWN, ^monitor, :process, ^relay, _reason} -> true
+    end
+  end
+
+  @doc """
   Stops the calling process's relay, and drops what the relay has passed on
   that is yet to be received.
   """

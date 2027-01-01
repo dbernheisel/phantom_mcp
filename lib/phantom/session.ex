@@ -1475,6 +1475,10 @@ defmodule Phantom.Session do
       Process.exit(pid, :shutdown)
     end)
 
+    # A handler that raised has told the relay that its request ended.
+    if state.session.requests != %{} and state.session.pid not in [nil, self()],
+      do: Relay.flush(state.session.pid)
+
     for {_id, request} <- state.session.requests,
         do: Telemetry.answered(request, state.session, :cancelled)
 

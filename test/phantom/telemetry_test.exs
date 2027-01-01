@@ -40,6 +40,7 @@ defmodule Phantom.TelemetryTest.Router do
   tool :ask_briefly, description: "Waits for a form, but not for long"
   tool :ask_badly, description: "Waits for a form, and raises with the answer"
   tool :throws, description: "Throws"
+  tool :throws_late, description: "Throws"
   tool :hang, description: "Never answers"
   tool :binary_text, description: "Answers with text that JSON can't hold"
   tool :ask_url, description: "Waits for a URL"
@@ -116,6 +117,15 @@ defmodule Phantom.TelemetryTest.Router do
   end
 
   def throws(_params, _session), do: throw(:ball)
+
+  def throws_late(_params, session) do
+    send(:telemetry_test_late, {:thrower, self(), session.pid})
+
+    receive do
+      :throw -> throw(:ball)
+    end
+  end
+
   def hang(_params, session), do: {:noreply, session}
 
   def secret_term(%{"token" => token}, session),
@@ -523,6 +533,28 @@ defmodule Phantom.TelemetryTest do
 
         Phantom.Session.finish(stream)
         refute_ended(ref, id)
+      end)
+    end
+
+    test "a handler that throws, when the session hears it only as its stream closes",
+         %{ref: ref, id: id} do
+      Process.register(self(), :telemetry_test_late)
+
+      capture_log(fn ->
+        stream = post(id, "tools/call", tool("throws_late"))
+        assert_receive {:thrower, worker, relay}, @wait
+
+        # The relay holds on to what it's sent, until the stream is closing.
+        :erlang.suspend_process(relay)
+        send(worker, :throw)
+        assert %{outcome: :exception, kind: :throw} = ended(ref, id)
+
+        Phantom.Session.finish(stream)
+        refute_ended(ref, id)
+
+        :erlang.resume_process(relay)
+        refute_ended(ref, id)
+        refute Process.alive?(stream)
       end)
     end
 

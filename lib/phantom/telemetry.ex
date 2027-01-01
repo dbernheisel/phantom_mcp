@@ -7,6 +7,7 @@ defmodule Phantom.Telemetry do
   alias Phantom.Request
   alias Phantom.ResourceTemplate
   alias Phantom.Session
+  alias Phantom.Session.Relay
   alias Phantom.Tasks
   alias Phantom.Tool.JSONSchema
 
@@ -137,9 +138,10 @@ defmodule Phantom.Telemetry do
   Emit `[:phantom, :dispatch, :stop]` for a request, unless the calling process was
   told that it ended.
   """
-  def answered(%Request{id: id} = request, session, payload) do
+  def answered(%Request{id: id} = request, %{pid: relay} = session, payload) do
     receive do
       {:phantom_ended, ^id} -> :ok
+      {Relay, ^relay, {:phantom_ended, ^id}} -> :ok
     after
       0 -> stop(request, session, payload, nil)
     end
