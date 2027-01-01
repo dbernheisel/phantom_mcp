@@ -26,7 +26,7 @@ earlier one, see [what changed since](#from-an-earlier-release-candidate).
 - A tool starts without the state of an earlier question. Over stdio, and in a tool called
   with `Phantom.Router.call_tool/4`, one confirmed call let the next skip its confirmation.
 - A declined or cancelled question always reaches the handler as declined. Any `content`
-  sent with it is dropped, and when a tool's own `action` argument would hide it, the call
+  sent with it is dropped when the handler runs again, and when a tool's own `action` argument would hide it, the call
   ends with an error.
 - A URL elicitation is complete once every URL it asked for is accepted. Any accepted key
   was enough for a tool, and a prompt went on even when the client declined.

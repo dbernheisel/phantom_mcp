@@ -32,6 +32,11 @@ defmodule Phantom.ListenLimitTest do
 
     assert {:reply, {:error, %{code: -32025}}, ^state} =
              Session.handle_call({:subscribe_resource, "limit:///1001"}, from, state)
+
+    # A request in the same batch as the stream's `subscriptions/listen`.
+    assert {:error, %{code: -32025}} = Session.subscribe_to_resource(session, "limit:///1001")
+    assert {:noreply, _} = Session.handle_cast({:subscribe_resource, "limit:///1001"}, state)
+    assert Phantom.Tracker.count_listening() == 1_000
   end
 
   @tag :capture_log

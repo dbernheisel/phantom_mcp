@@ -442,9 +442,20 @@ defmodule Phantom.Session do
   @spec subscribe_to_resource(t(), Phantom.Router.resolved_resource() | String.t()) ::
           :ok | :error | {:error, map()}
   def subscribe_to_resource(session, resource) do
-    if tracked?(session),
-      do: update_stream(session, {:subscribe_resource, resource}),
-      else: :error
+    message = {:subscribe_resource, resource}
+
+    cond do
+      not tracked?(session) ->
+        :error
+
+      # The process can't call itself, and the cast can't refuse.
+      Phantom.Tracker.session_subscriber?(session.id) ->
+        with :ok <- check_listen_limit(%{"resourceSubscriptions" => [resource]}),
+             do: GenServer.cast(self(), message)
+
+      true ->
+        session_call(session, message)
+    end
   end
 
   @doc """
@@ -980,7 +991,10 @@ defmodule Phantom.Session do
   end
 
   def handle_cast({:subscribe_resource, resource}, state) do
-    Phantom.Tracker.subscribe_resource(resource)
+    # Again, as others of the same batch may have been cast before it.
+    with :ok <- check_listen_limit(%{"resourceSubscriptions" => [resource]}),
+         do: Phantom.Tracker.subscribe_resource(resource)
+
     {:noreply, schedule_inactivity(state)}
   end
 
