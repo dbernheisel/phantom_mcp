@@ -14,7 +14,7 @@
   `session.transport_pid`. `Phantom.Router.call_tool/4` leaves nothing in its caller's
   inbox when a tool answers after the timeout, and the session of an A2A request no
   longer sends to the process that serves it. Cowboy wasn't affected, as it starts a
-  process for each request.
+  process for each request. (thanks @satoren)
 - Security: `resources/read` answers not found for a resource template that
   `Phantom.Session.allow_resource_templates/2` leaves out. It read the resource when the
   session was allowed another template with the same URI scheme.
