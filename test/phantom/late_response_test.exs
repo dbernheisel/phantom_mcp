@@ -100,6 +100,18 @@ defmodule Phantom.LateResponseTest do
         assert answered_after(socket, @legacy, fn -> :ok end, "carol") =~ "report of carol"
       end
 
+      test "the next request doesn't get a late respond to a cancelled one", %{socket: socket} do
+        post(socket, "alice", @legacy, @stays_open)
+        assert_receive {:started, "alice", _worker, alice}, @wait
+        cancel(socket, alice)
+        refute response(socket) =~ "report of"
+
+        bob = answered_after(socket, @legacy, fn -> late(:respond, alice) end)
+
+        refute bob =~ "alice"
+        assert bob =~ "report of bob"
+      end
+
       test "the next request doesn't get what is sent to the pid that connect/2 saw",
            %{socket: socket} do
         %{connect_pid: pid} = timed_out_request(socket, @legacy)
@@ -270,6 +282,37 @@ defmodule Phantom.LateResponseTest do
                "\r\n\r\n",
                body
              ])
+  end
+
+  # The client cancels on another connection, as its request has this one.
+  defp cancel(socket, session) do
+    {:ok, {ip, port}} = :inet.peername(socket)
+    {:ok, other} = :gen_tcp.connect(ip, port, [:binary, active: false], @wait)
+
+    body =
+      JSON.encode!(%{
+        jsonrpc: "2.0",
+        method: "notifications/cancelled",
+        params: %{requestId: session.request.id}
+      })
+
+    :ok =
+      :gen_tcp.send(other, [
+        "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n",
+        "Accept: application/json, text/event-stream\r\nMCP-Protocol-Version: ",
+        @legacy,
+        "\r\nMCP-Session-Id: ",
+        session.id,
+        "\r\nX-Session-Timeout: ",
+        Integer.to_string(@stays_open),
+        "\r\nContent-Length: ",
+        Integer.to_string(byte_size(body)),
+        "\r\n\r\n",
+        body
+      ])
+
+    assert {:ok, "HTTP/1.1 202" <> _} = :gen_tcp.recv(other, 0, @wait)
+    :gen_tcp.close(other)
   end
 
   defp response(socket, acc \\ "") do
