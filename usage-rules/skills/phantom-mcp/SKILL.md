@@ -66,6 +66,7 @@ These are easy to miss, and the code works without them:
 - [ ] A handler that returns `{:noreply, session}` answers in every case, also on failure,
       and before the `:session_timeout` of `Phantom.Plug`, 30 seconds by default.
 - [ ] After `Phantom.Session.elicit/3` with `:state`, the clause that acts matches
-      `session.state`. See `elicitation.md`.
+      `session.state`, and the tool doesn't declare `action` or a field that the question
+      asks for. See `elicitation.md`.
 - [ ] `mount_dev_tools` and `mount_runtime_tools` are inside `if Mix.env() == :dev`.
 - [ ] Nothing prints to stdout when `Phantom.Stdio` serves the router.

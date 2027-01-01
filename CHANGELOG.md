@@ -498,7 +498,7 @@ def delete_file(
   {:reply, Tool.text("Deleted \#{path}"), session}
 end
 
-def delete_file(%{"confirm" => _}, session),
+def delete_file(_params, %Phantom.Session{state: %{step: :confirming}} = session),
   do: {:reply, Tool.text("Cancelled"), session}
 
 # First-call clause — ask the client.
