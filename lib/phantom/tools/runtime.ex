@@ -1670,7 +1670,9 @@ defmodule Phantom.Tools.Runtime do
   defp resolve_nodes(names) do
     known = Map.new([node() | Node.list()], &{to_string(&1), &1})
 
-    Enum.reduce(names, {[], []}, fn name, {nodes, errors} ->
+    names
+    |> Enum.uniq()
+    |> Enum.reduce({[], []}, fn name, {nodes, errors} ->
       case known do
         %{^name => node} -> {nodes ++ [node], errors}
         _ -> {nodes, errors ++ [%{node: name, error: "not connected"}]}

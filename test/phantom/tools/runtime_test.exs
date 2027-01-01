@@ -1399,6 +1399,15 @@ defmodule Phantom.Tools.RuntimeTest do
 
       assert error =~ "not connected"
     end
+
+    test "a node named more than once is read once", %{session: session} do
+      nodes = [local(), "nope@nowhere", local(), "nope@nowhere"]
+
+      assert %{rows: [%{node: node}], errors: [%{node: "nope@nowhere"}]} =
+               session |> call_tool(:runtime_memory, %{nodes: nodes}) |> structured()
+
+      assert node == local()
+    end
   end
 
   describe "secrets" do

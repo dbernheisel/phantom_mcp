@@ -23,6 +23,9 @@
 - Security: `Phantom.Event.Webhook.DETSStore` creates its file's folder so that only
   the application's user can enter it. A folder that exists isn't changed: the store
   logs a warning when others have access to it, and `chmod 700` closes it.
+- Security: a runtime tool reads each node once, however often a call names it in `nodes`.
+  Each repeat was read again, so one call could take the memory or the database
+  connections of many.
 - Security: the label of a session's process has only the last 8 characters of the
   session's ID. Whoever has a whole one can act as that client.
 - New: six runtime tools. The [Runtime Tools](guides/runtime_tools.md) guide describes
