@@ -10,13 +10,11 @@ call them.
   ETS, DETS and Mnesia tables, ports, supervision trees, database connection pools and
   statistics, short traces, recent errors, timings from telemetry, your own
   metrics, a Phoenix application's endpoints, routes, LiveViews, channels and
-  PubSub topics, Oban's queues and jobs, and Broadway's pipelines, and evaluates
-  code.
-  Its read-only tools are safe to mount in production behind your own
-  authorization.
+  PubSub topics, Oban's queues and jobs, and Broadway's pipelines. It only reads.
+  Its tools are safe to mount in production behind your own authorization.
 - `Phantom.Tools.Dev` helps while you build: docs and source locations for any
-  loaded module, recent logs, and SQL through your Ecto repo. Mount it in
-  development only.
+  loaded module, recent logs, SQL through your Ecto repo, and Elixir code. Mount
+  it in development only, since it runs any SQL and code.
 
 For people rather than agents, see the [Runtime Dashboard](runtime_dashboard.md).
 
@@ -41,11 +39,11 @@ For people rather than agents, see the [Runtime Dashboard](runtime_dashboard.md)
 | `runtime_metrics` | the metrics your application defines with `Telemetry.Metrics`, summarized by their tags, and their history |
 | `runtime_oban` | Oban's queues with their backlog and producers, or its stuck, retrying, discarded, scheduled or unique jobs |
 | `runtime_broadway` | Broadway's pipelines with each stage's processes, options and messages waiting, and what it handled and failed in the last 10 minutes |
-| `runtime_eval` | evaluates Elixir code on the node, after reloading changed code |
 | `get_docs` | docs for a module or function |
 | `get_source_location` | the file and line of a module or function, or a dependency's folder |
 | `get_logs` | recent log lines, without Phantom's own |
 | `execute_sql` | runs SQL through an Ecto repo |
+| `execute_code` | evaluates Elixir code on the node, after reloading changed code |
 
 ## Development
 
@@ -81,12 +79,20 @@ names none. Without the `repo:` option, a call can name any loaded repo, or
 name none and get the first of your app's `:ecto_repos`, found through the
 Phoenix endpoint serving the request.
 
-When that endpoint reloads code, `runtime_eval` recompiles what changed
+When that endpoint reloads code, `execute_code` recompiles what changed
 before it runs the code, so an agent that just edited a file calls the new
 version. If the code doesn't compile, the call returns the compiler's output
 and runs nothing. Over stdio there's no endpoint; name one with
-`mount_runtime_tools endpoint: MyAppWeb.Endpoint`, and likewise
-`mount_dev_tools endpoint: ...` for the repos.
+`mount_dev_tools endpoint: MyAppWeb.Endpoint`, for the repos too.
+
+> #### `execute_code` runs any code {: .warning}
+>
+> `execute_code` evaluates whatever code the agent sends, with the full power
+> of your application: it can read secrets, change data and stop the node.
+
+It runs the code in a process of its own, stops it after `:timeout`
+(30 seconds by default), and returns the inspected result and anything the
+code printed.
 
 `get_source_location` takes `dep:plug` for the folder of a dependency.
 `get_logs` filters by level, text or `regex`, and leaves out what Phantom
@@ -766,19 +772,6 @@ sections so a long one doesn't crowd out the others. Handling ends when the call
 answered later with `GenServer.reply/2` counts until then, not until the
 reply.
 
-### `runtime_eval`
-
-> #### `runtime_eval` runs any code {: .warning}
->
-> `runtime_eval` evaluates whatever code the agent sends, with the full power
-> of your application: it can read secrets, change data and stop the node.
-> Mount it only where you'd give the same people a remote console, and only
-> to callers you've authorized for that.
-
-It runs the code in a process of its own, stops it after `:timeout`
-(30 seconds by default), and returns the inspected result and anything the
-code printed.
-
 ## Auditing
 
 Every tool call emits `[:phantom, :dispatch, :start]` telemetry with the
@@ -814,9 +807,8 @@ look at others, a call names them in `nodes`, or passes `["all"]` for every
 connected node. Each row says which node it came from. A node that doesn't
 answer in time is listed in `errors`, and the call still returns the other
 nodes' rows. `runtime_process` follows the pid to its node. `runtime_port` needs
-the row's node in `nodes`. `runtime_trace`,
-`runtime_call_latency` and `runtime_eval` run on the node that serves the
-request.
+the row's node in `nodes`. `runtime_trace` and `runtime_call_latency` run on
+the node that serves the request.
 
 ## Options
 
@@ -828,15 +820,14 @@ the plain names:
 mount_runtime_tools only: [
                       :runtime_memory,
                       :runtime_ets,
-                      runtime_processes: [max_rows: 500],
-                      runtime_eval: [timeout: 5_000]
+                      runtime_processes: [max_rows: 500]
                     ]
 ```
 
 To mount all but some, name those in `except:` instead:
 
 ```elixir
-mount_runtime_tools except: [:runtime_eval], metrics: MyAppWeb.Telemetry
+mount_runtime_tools except: [:runtime_trace], metrics: MyAppWeb.Telemetry
 ```
 
 A tool that a later version of Phantom adds is then mounted too, so check the
@@ -853,13 +844,13 @@ own before a tool runs, declare the tool yourself instead and call the
 built-in function from your handler:
 
 ```elixir
-tool :runtime_eval, description: "Evaluates Elixir code. Staff only." do
+tool :execute_code, description: "Evaluates Elixir code." do
   field :code, :string, required: true
 end
 
-def runtime_eval(args, session) do
-  if MyApp.Auth.may_eval?(session.principal),
-    do: Phantom.Tools.Runtime.runtime_eval(args, session, timeout: 5_000),
+def execute_code(args, session) do
+  if MyApp.Auth.may_execute?(session.principal),
+    do: Phantom.Tools.Dev.execute_code(args, session, timeout: 5_000),
     else: {:reply, Phantom.Tool.error("Not allowed."), session}
 end
 ```

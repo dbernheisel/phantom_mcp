@@ -4,6 +4,10 @@
   which was `{:noreply, session}` for every tool and prompt. Use `:outcome`,
   `:error_code`, `:error_message` and `:response_size` instead. No event has the
   result's content.
+- **Breaking**: `runtime_eval` is now `execute_code`, and `mount_dev_tools` mounts it,
+  beside `execute_sql`, with its `:timeout` and `:endpoint` options. Every tool of
+  `mount_runtime_tools` is now read-only. `mount_dev_tools` runs any code and SQL, so
+  mount it in development only.
 - Security: what a tool or prompt sends after its request has ended is dropped. A
   handler that answered from another process after `:session_timeout`, or after the
   client cancelled, had its response, progress, logs or notifications written to the

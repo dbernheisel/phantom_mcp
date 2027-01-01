@@ -61,12 +61,16 @@ defmodule Phantom.Tools do
         :ok
 
       unknown ->
+        moved =
+          if :runtime_eval in unknown,
+            do: ". runtime_eval is now execute_code in mount_dev_tools"
+
         raise CompileError,
           file: caller.file,
           line: caller.line,
           description:
             "#{mount_name(module)} has no tools named #{inspect(unknown)}. " <>
-              "It has #{inspect(names)}"
+              "It has #{inspect(names)}#{moved}"
     end
 
     for {name, tool_opts} <- tools, available?(name) do

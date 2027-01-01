@@ -60,6 +60,36 @@ defmodule Phantom.Tools.DevTest do
     mount_dev_tools only: [:execute_sql], repo: Phantom.Tools.DevTest.FakeRepo, max_rows: 1
   end
 
+  defmodule BriefRouter do
+    use Phantom.Router, name: "DevBrief", vsn: "1.0"
+
+    mount_dev_tools only: [execute_code: [timeout: 100]]
+  end
+
+  # Stand in for Phoenix endpoints. The code reloader asks an endpoint which
+  # apps to recompile; none, so reloading compiles nothing.
+  defmodule ReloadingEndpoint do
+    def config(:code_reloader), do: true
+    def config(:reloadable_compilers), do: [:elixir]
+
+    def config(:reloadable_apps) do
+      if pid = Process.whereis(Phantom.Tools.DevTest.ReloadWatcher), do: send(pid, :reloaded)
+      []
+    end
+  end
+
+  defmodule NotReloadingEndpoint do
+    def config(:code_reloader), do: false
+  end
+
+  defmodule ReloadRouter do
+    use Phantom.Router, name: "DevReload", vsn: "1.0"
+
+    mount_dev_tools only: [:execute_code],
+                    endpoint: Phantom.Tools.DevTest.ReloadingEndpoint
+  end
+
+  import ExUnit.CaptureIO
   import Phantom.Test
 
   setup do
@@ -84,6 +114,21 @@ defmodule Phantom.Tools.DevTest do
       assert is_binary(tool.description) and tool.description != ""
       assert tool.input_schema
     end
+  end
+
+  test "mounts every development tool" do
+    assert Router.__phantom__(:info).tools |> Enum.map(& &1.name) |> Enum.sort() ==
+             ~w[execute_code execute_sql get_docs get_logs get_source_location]
+  end
+
+  test "only running code and SQL can change something" do
+    assert ~w[execute_code execute_sql] ==
+             for(
+               %{annotations: %{read_only_hint: false, destructive_hint: true}} = tool <-
+                 Router.__phantom__(:info).tools,
+               do: tool.name
+             )
+             |> Enum.sort()
   end
 
   describe "get_docs" do
@@ -265,7 +310,7 @@ defmodule Phantom.Tools.DevTest do
       |> call_tool(:execute_sql, %{query: marker, repo: inspect(LoggingRepo)})
       |> structured()
 
-      Phantom.Tools.Runtime.runtime_eval(
+      Dev.execute_code(
         %{"code" => ~s|require Logger; Logger.error("#{marker} eval")|},
         session
       )
@@ -361,6 +406,91 @@ defmodule Phantom.Tools.DevTest do
       session
       |> call_tool(:execute_sql, %{query: "SELECT 1", repo: "No.Such.RepoAnywhere"})
       |> assert_tool_error(~r/repo/)
+    end
+  end
+
+  describe "execute_code" do
+    test "returns the result and captured output", %{session: session} do
+      assert %{result: ":done", output: "hello\n"} =
+               session
+               |> call_tool(:execute_code, %{code: ~s|IO.puts("hello"); :done|})
+               |> structured()
+    end
+
+    test "a raise is a tool error", %{session: session} do
+      session
+      |> call_tool(:execute_code, %{code: ~s|raise "nope"|})
+      |> assert_tool_error(~r/RuntimeError.*nope/s)
+    end
+
+    test "a timeout is a tool error and kills the evaluation", %{test: test} do
+      name = :"#{test}"
+
+      Phantom.Test.start(router: BriefRouter)
+
+      BriefRouter
+      |> build_session()
+      |> call_tool(:execute_code, %{
+        code: "Process.register(self(), #{inspect(name)}); Process.sleep(:infinity)"
+      })
+      |> assert_tool_error(~r/timed out/)
+
+      refute Process.whereis(name)
+    end
+
+    @tag :capture_log
+    test "a crash in a linked process is a tool error", %{session: session} do
+      session
+      |> call_tool(:execute_code, %{
+        code: ~S{Task.async(fn -> raise "linked" end) |> Task.await()}
+      })
+      |> assert_tool_error(~r/linked/)
+    end
+
+    test "stops the evaluation when its caller exits", %{session: session} do
+      test_pid = :erlang.pid_to_list(self())
+
+      code = """
+      send(:erlang.list_to_pid(#{inspect(test_pid)}), {:evaluating, self()})
+      Process.sleep(:infinity)
+      """
+
+      caller = spawn(fn -> Dev.execute_code(%{"code" => code}, session) end)
+      assert_receive {:evaluating, evaluation}, 1_000
+      ref = Process.monitor(evaluation)
+
+      Process.exit(caller, :kill)
+
+      assert_receive {:DOWN, ^ref, :process, ^evaluation, :killed}, 1_000
+    end
+
+    test "killing its own process is a tool error", %{session: session} do
+      session
+      |> call_tool(:execute_code, %{code: "Process.exit(self(), :kill)"})
+      |> assert_tool_error(~r/killed/)
+    end
+
+    test "reloads code through the endpoint's code reloader first" do
+      Phantom.Test.start(router: ReloadRouter)
+      Process.register(self(), Phantom.Tools.DevTest.ReloadWatcher)
+
+      # Phoenix warns that this project has no Phoenix.CodeReloader listener.
+      capture_io(:stderr, fn ->
+        assert %{result: "2"} =
+                 ReloadRouter
+                 |> build_session()
+                 |> call_tool(:execute_code, %{code: "1 + 1"})
+                 |> structured()
+      end)
+
+      assert_received :reloaded
+    end
+
+    test "doesn't reload when the endpoint has no code reloader", %{session: session} do
+      assert %{result: "2"} =
+               %{session | endpoint: NotReloadingEndpoint}
+               |> call_tool(:execute_code, %{code: "1 + 1"})
+               |> structured()
     end
   end
 end

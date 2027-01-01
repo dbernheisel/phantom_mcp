@@ -1095,7 +1095,8 @@ defmodule Phantom.Router do
 
   @doc """
   Mount the built-in runtime tools, which let an agent inspect your running
-  application. See `Phantom.Tools.Runtime` and the
+  application. They only read. Those that run code and SQL are in
+  `mount_dev_tools/1`. See `Phantom.Tools.Runtime` and the
   [Runtime Tools](runtime_tools.md) guide.
 
   Each becomes an ordinary tool of the router. Mount all of them, or some:
@@ -1104,16 +1105,16 @@ defmodule Phantom.Router do
 
   Or all but some. A tool that a later version of Phantom adds is then mounted too:
 
-      mount_runtime_tools except: [:runtime_eval]
+      mount_runtime_tools except: [:runtime_trace]
 
   Any other option is passed to the tools, such as `:max_rows` or `:timeout`:
 
-      mount_runtime_tools only: [:runtime_eval], timeout: 5_000
+      mount_runtime_tools only: [:runtime_memory], timeout: 2_000
 
   Or give a tool options of its own in `:only`. Like any keyword list, they
   come after the plain names:
 
-      mount_runtime_tools only: [:runtime_memory, runtime_eval: [timeout: 5_000]]
+      mount_runtime_tools only: [:runtime_memory, runtime_processes: [max_rows: 500]]
 
   The router defines a function for each mounted tool, named after it, such
   as `runtime_memory/2`.
@@ -1123,8 +1124,9 @@ defmodule Phantom.Router do
 
   @doc """
   Mount the built-in development tools: `get_docs`, `get_source_location`,
-  `get_logs` and `execute_sql`. See `Phantom.Tools.Dev` and the
-  [Runtime Tools](runtime_tools.md) guide.
+  `get_logs`, `execute_sql` and `execute_code`. The last two run any SQL and
+  Elixir code, so mount them in development only. See `Phantom.Tools.Dev` and
+  the [Runtime Tools](runtime_tools.md) guide.
 
       if Mix.env() == :dev do
         mount_dev_tools repo: MyApp.Repo

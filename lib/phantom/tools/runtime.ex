@@ -5,8 +5,8 @@ defmodule Phantom.Tools.Runtime do
   processes, ETS, DETS and Mnesia tables, ports, supervision trees, database
   connection pools and statistics, short traces, recent errors, a Phoenix application's
   endpoints, routes, LiveViews, channels and PubSub topics, timings from
-  telemetry, your own `Telemetry.Metrics`, Oban's queues and jobs, Broadway's
-  pipelines, and code evaluation. Mount them in your router with
+  telemetry, your own `Telemetry.Metrics`, Oban's queues and jobs, and Broadway's
+  pipelines. Mount them in your router with
   `Phantom.Router.mount_runtime_tools/1`:
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes]
@@ -14,7 +14,7 @@ defmodule Phantom.Tools.Runtime do
   See the [Runtime Tools](runtime_tools.md) guide for which to mount where,
   and how to limit them to your staff.
 
-  All of them except `runtime_eval` are read-only and collect metadata only:
+  All of them are read-only and collect metadata only:
   never process state, process dictionaries, what's in a table or message
   contents, except that `runtime_phoenix` reads the state of a few
   LiveViews to report the names and sizes of their assigns, never their
@@ -46,8 +46,7 @@ defmodule Phantom.Tools.Runtime do
     links of workers, or loaded applications looked at per node at most, and
     for `runtime_oban`, jobs counted per state. Default `100_000`.
   - `:timeout` - how long to wait for each node, in milliseconds, on top of
-    any `window_ms`. Default `5_000`. For `runtime_eval`, how long the code
-    may run. Default `30_000`.
+    any `window_ms`. Default `5_000`.
   - `:max_window_ms` - the longest `window_ms` a call may ask for. Default
     `10_000`.
   - `:max_events` - trace events collected at most by `runtime_trace` and
@@ -57,9 +56,6 @@ defmodule Phantom.Tools.Runtime do
     each metric. Default `10_000`.
   - `:max_names` - routes, callbacks, tables, workers and hosts that
     `runtime_telemetry` tells apart at most per node. Default `1_000`.
-  - `:endpoint` - for `runtime_eval`, the Phoenix endpoint whose code
-    reloader recompiles changed code before the code runs. Default: the
-    endpoint serving the request.
   - `:buffer` - for `runtime_errors`, the name of the
     `Phantom.Tools.Runtime.ErrorBuffer`. Default
     `Phantom.Tools.Runtime.ErrorBuffer`.
@@ -130,9 +126,6 @@ defmodule Phantom.Tools.Runtime do
   `Phoenix.LiveView.start_async/3`.
   """
 
-  @compile {:no_warn_undefined, Phoenix.CodeReloader}
-
-  alias Phantom.Tools.Dev.LogBuffer
   alias Phantom.Tools.Runtime.BroadwayBuffer
   alias Phantom.Tools.Runtime.BroadwayCollect
   alias Phantom.Tools.Runtime.Collect
@@ -163,8 +156,6 @@ defmodule Phantom.Tools.Runtime do
     repo: nil,
     sql_text: false
   ]
-
-  @eval_timeout 30_000
 
   # How long runtime_errors listens on a node without an ErrorBuffer.
   @listen_ms 1_000
@@ -949,23 +940,6 @@ defmodule Phantom.Tools.Runtime do
   """
   defdelegate mask_topic(topic), to: PhoenixCollect
 
-  @doc """
-  Evaluates Elixir code on this node and returns the result and its output.
-  When the endpoint has a code reloader, changed code is recompiled first.
-  """
-  def runtime_eval(%{"code" => code}, session, opts \\ []) do
-    timeout = Keyword.get(opts, :timeout, @eval_timeout)
-
-    case reload(opts[:endpoint] || session.endpoint) do
-      :ok ->
-        {:reply, evaluate(code, timeout), session}
-
-      {:error, output} ->
-        {:reply, Phantom.Tool.error("The code didn't compile, so nothing ran.\n\n" <> output),
-         session}
-    end
-  end
-
   ## Declarations
 
   # What every collecting tool returns.
@@ -1517,24 +1491,6 @@ defmodule Phantom.Tools.Runtime do
             unquote(limit)
             unquote(nodes)
           end
-        end,
-      runtime_eval:
-        quote do
-          tool :runtime_eval,
-            description: """
-            Evaluates Elixir code on this node and returns the inspected result and \
-            anything it printed. It can change the running system. Prefer the other \
-            runtime tools to look around.\
-            """,
-            read_only: false,
-            destructive: true,
-            output_schema: %{
-              type: "object",
-              required: [:result, :output],
-              properties: %{result: %{type: "string"}, output: %{type: "string"}}
-            } do
-            field :code, :string, required: true, description: "Elixir code."
-          end
         end
     ]
   end
@@ -1901,80 +1857,5 @@ defmodule Phantom.Tools.Runtime do
       Keyword.get_values(attributes, :behaviour) ++ Keyword.get_values(attributes, :behavior)
 
     Enum.any?(List.flatten(behaviours), &(&1 in [GenServer, :gen_server]))
-  end
-
-  ## Eval
-
-  defp reload(nil), do: :ok
-
-  defp reload(endpoint) do
-    if endpoint.config(:code_reloader), do: Phoenix.CodeReloader.reload(endpoint), else: :ok
-  end
-
-  # Monitored rather than linked, so the code can crash or kill its own
-  # process without taking the caller down.
-  defp evaluate(code, timeout) do
-    parent = self()
-
-    {pid, monitor} =
-      spawn_monitor(fn ->
-        send(parent, {self(), LogBuffer.unbuffered(fn -> evaluate(code) end)})
-      end)
-
-    stop_with_caller(pid, parent)
-
-    receive do
-      {^pid, {:ok, result, output}} ->
-        Process.demonitor(monitor, [:flush])
-        Phantom.Tool.structured(%{result: result, output: output})
-
-      {^pid, {:error, message, output}} ->
-        Process.demonitor(monitor, [:flush])
-        Phantom.Tool.error(output <> message)
-
-      {:DOWN, ^monitor, :process, ^pid, reason} ->
-        Phantom.Tool.error("The code's process exited: " <> Exception.format_exit(reason))
-    after
-      timeout ->
-        Process.exit(pid, :kill)
-
-        receive do
-          {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
-        end
-
-        Phantom.Tool.error("The code timed out after #{timeout} ms and was stopped.")
-    end
-  end
-
-  # Without a link, the evaluation would outlive a caller that exits first,
-  # such as when the client cancels the request.
-  defp stop_with_caller(pid, caller) do
-    spawn(fn ->
-      caller_monitor = Process.monitor(caller)
-      evaluation_monitor = Process.monitor(pid)
-
-      receive do
-        {:DOWN, ^caller_monitor, :process, _, _} -> Process.exit(pid, :kill)
-        {:DOWN, ^evaluation_monitor, :process, _, _} -> :ok
-      end
-    end)
-  end
-
-  defp evaluate(code) do
-    {:ok, io} = StringIO.open("")
-    Process.link(io)
-    Process.group_leader(self(), io)
-
-    try do
-      {result, _binding} = Code.eval_string(code, [], file: "runtime_eval")
-      {:ok, inspect(result, pretty: true, limit: 100, printable_limit: 4_096), output(io)}
-    catch
-      kind, reason -> {:error, Exception.format(kind, reason, __STACKTRACE__), output(io)}
-    end
-  end
-
-  defp output(io) do
-    {_input, output} = StringIO.contents(io)
-    output
   end
 end

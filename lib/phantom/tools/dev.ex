@@ -1,9 +1,9 @@
 defmodule Phantom.Tools.Dev do
   @moduledoc """
   Tools for an agent working on your application in development: docs and
-  source locations for any loaded module, recent logs, and SQL through your
-  Ecto repo. Mount them in your router, in development only, with
-  `Phantom.Router.mount_dev_tools/1`:
+  source locations for any loaded module, recent logs, SQL through your
+  Ecto repo, and Elixir code. Mount them in your router, in development only,
+  since they run any SQL and code, with `Phantom.Router.mount_dev_tools/1`:
 
       if Mix.env() == :dev do
         mount_dev_tools repo: MyApp.Repo
@@ -23,14 +23,21 @@ defmodule Phantom.Tools.Dev do
     none. When it's set, the call can't name a repo it doesn't list. Without
     it, the call names any loaded repo, or names none and gets the first of
     the `:ecto_repos` of the Phoenix endpoint's app.
-  - `:endpoint` - for `execute_sql`, the Phoenix endpoint whose app's
-    `:ecto_repos` it falls back to. Default: the endpoint serving the request.
+  - `:endpoint` - the Phoenix endpoint whose app's `:ecto_repos` `execute_sql`
+    falls back to, and whose code reloader recompiles changed code before
+    `execute_code` runs. Default: the endpoint serving the request.
   - `:max_rows` - for `execute_sql`, rows returned at most. Default `100`.
+  - `:timeout` - for `execute_code`, how long the code may run, in
+    milliseconds. Default `30_000`.
   - `:buffer` - for `get_logs`, the name of the `Phantom.Tools.Dev.LogBuffer`.
   """
 
+  @compile {:no_warn_undefined, Phoenix.CodeReloader}
+
   alias Phantom.Tools.Dev.LogBuffer
   alias Phantom.Tools.Runtime
+
+  @code_timeout to_timeout(second: 30)
 
   ## Tools
 
@@ -117,6 +124,22 @@ defmodule Phantom.Tools.Dev do
       {:reply, Phantom.Tool.structured(content), session}
     else
       {:error, message} -> error(message, session)
+    end
+  end
+
+  @doc """
+  Evaluates Elixir code on this node and returns the result and its output.
+  When the endpoint has a code reloader, changed code is recompiled first.
+  """
+  def execute_code(%{"code" => code}, session, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, @code_timeout)
+
+    case reload(opts[:endpoint] || session.endpoint) do
+      :ok ->
+        {:reply, evaluate(code, timeout), session}
+
+      {:error, output} ->
+        error("The code didn't compile, so nothing ran.\n\n" <> output, session)
     end
   end
 
@@ -257,6 +280,24 @@ defmodule Phantom.Tools.Dev do
                 truncated: %{type: "boolean"}
               }
             }
+        end,
+      execute_code:
+        quote do
+          tool :execute_code,
+            description: """
+            Evaluates Elixir code on this node and returns the inspected result and \
+            anything it printed. It can change the running system. Prefer the \
+            other tools to look around.\
+            """,
+            read_only: false,
+            destructive: true,
+            output_schema: %{
+              type: "object",
+              required: [:result, :output],
+              properties: %{result: %{type: "string"}, output: %{type: "string"}}
+            } do
+            field :code, :string, required: true, description: "Elixir code."
+          end
         end
     ]
   end
@@ -554,5 +595,80 @@ defmodule Phantom.Tools.Dev do
       {:error, %{__exception__: true} = exception} -> {:error, Exception.message(exception)}
       {:error, reason} -> {:error, inspect(reason)}
     end
+  end
+
+  ## Code
+
+  defp reload(nil), do: :ok
+
+  defp reload(endpoint) do
+    if endpoint.config(:code_reloader), do: Phoenix.CodeReloader.reload(endpoint), else: :ok
+  end
+
+  # Monitored rather than linked, so the code can crash or kill its own
+  # process without taking the caller down.
+  defp evaluate(code, timeout) do
+    parent = self()
+
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        send(parent, {self(), LogBuffer.unbuffered(fn -> evaluate(code) end)})
+      end)
+
+    stop_with_caller(pid, parent)
+
+    receive do
+      {^pid, {:ok, result, output}} ->
+        Process.demonitor(monitor, [:flush])
+        Phantom.Tool.structured(%{result: result, output: output})
+
+      {^pid, {:error, message, output}} ->
+        Process.demonitor(monitor, [:flush])
+        Phantom.Tool.error(output <> message)
+
+      {:DOWN, ^monitor, :process, ^pid, reason} ->
+        Phantom.Tool.error("The code's process exited: " <> Exception.format_exit(reason))
+    after
+      timeout ->
+        Process.exit(pid, :kill)
+
+        receive do
+          {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+        end
+
+        Phantom.Tool.error("The code timed out after #{timeout} ms and was stopped.")
+    end
+  end
+
+  # Without a link, the evaluation would outlive a caller that exits first,
+  # such as when the client cancels the request.
+  defp stop_with_caller(pid, caller) do
+    spawn(fn ->
+      caller_monitor = Process.monitor(caller)
+      evaluation_monitor = Process.monitor(pid)
+
+      receive do
+        {:DOWN, ^caller_monitor, :process, _, _} -> Process.exit(pid, :kill)
+        {:DOWN, ^evaluation_monitor, :process, _, _} -> :ok
+      end
+    end)
+  end
+
+  defp evaluate(code) do
+    {:ok, io} = StringIO.open("")
+    Process.link(io)
+    Process.group_leader(self(), io)
+
+    try do
+      {result, _binding} = Code.eval_string(code, [], file: "execute_code")
+      {:ok, inspect(result, pretty: true, limit: 100, printable_limit: 4_096), output(io)}
+    catch
+      kind, reason -> {:error, Exception.format(kind, reason, __STACKTRACE__), output(io)}
+    end
+  end
+
+  defp output(io) do
+    {_input, output} = StringIO.contents(io)
+    output
   end
 end
