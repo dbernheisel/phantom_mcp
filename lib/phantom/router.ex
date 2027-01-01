@@ -2597,24 +2597,35 @@ defmodule Phantom.Router do
   # field of the question would count as the user's when they decline, or when
   # the client's answer leaves it out. A field that the tool or prompt declares
   # is its own, and may be sent.
-  defp answered_by_arguments(%{inputRequests: %{"elicitation" => request}}, spec, session) do
-    asked =
-      case request do
-        %{params: %{requestedSchema: %{properties: properties}}} -> Map.keys(properties)
-        %{"params" => %{"requestedSchema" => %{"properties" => %{} = it}}} -> Map.keys(it)
-        _ -> []
-      end
-
+  defp answered_by_arguments(result, spec, session) do
+    request = result |> either_key(:inputRequests) |> either_key(:elicitation)
     arguments = session.request.params["arguments"] || %{}
-    answers = Map.take(arguments, ["action" | Enum.map(asked, &to_string/1)])
 
-    case Map.keys(answers) -- argument_names(spec) do
-      [] -> nil
-      names -> names
+    if request do
+      answers = Map.take(arguments, ["action" | asked_fields(request, arguments)])
+
+      case Map.keys(answers) -- argument_names(spec) do
+        [] -> nil
+        names -> names
+      end
     end
   end
 
-  defp answered_by_arguments(_result, _spec, _session), do: nil
+  defp asked_fields(request, arguments) do
+    schema = request |> either_key(:params) |> either_key(:requestedSchema)
+
+    case either_key(schema, :properties) do
+      %{} = properties -> Enum.map(properties, fn {name, _} -> to_string(name) end)
+      # It asks to open a URL.
+      nil when is_nil(schema) -> []
+      # It could ask for any of them.
+      _ -> Map.keys(arguments)
+    end
+  end
+
+  # A handler can build the result by hand, with either kind of key.
+  defp either_key(%{} = map, key), do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
+  defp either_key(_other, _key), do: nil
 
   defp argument_names(%Tool{input_schema: %JSONSchema{} = schema}),
     do: JSONSchema.field_names(schema)
@@ -2638,7 +2649,9 @@ defmodule Phantom.Router do
         case merge_answer(spec, params, session.request, response) do
           {:ok, new_params} ->
             handler_result = apply(spec.handler, spec.function, [new_params, new_session])
-            process_handler_result(kind, handler_result, spec, new_params, new_session)
+            # Like the stateless protocol, the next question starts from the call's
+            # own arguments. Declining it mustn't leave an earlier answer in place.
+            process_handler_result(kind, handler_result, spec, params, new_session)
 
           {:error, reasons} ->
             respond_error_to_caller(Request.invalid_params(%{validation_errors: reasons}))

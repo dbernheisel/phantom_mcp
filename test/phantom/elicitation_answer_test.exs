@@ -72,8 +72,20 @@ defmodule Phantom.ElicitationAnswerTest do
     def delete_twice(%{"confirm" => "yes"}, %Session{state: :asked} = session),
       do: {:noreply, Session.elicit(session, @confirm, state: :again)}
 
+    def delete_twice(_params, %Session{state: :again} = session),
+      do: {:reply, Tool.text("kept"), session}
+
     def delete_twice(_params, session),
       do: {:noreply, Session.elicit(session, @confirm, state: :asked)}
+
+    tool :delete_by_json, description: "Asks with a result of mixed keys"
+
+    def delete_by_json(_params, session) do
+      %{"elicitation" => request} = Elicit.to_input_requests(@confirm)
+      params = request.params |> JSON.encode!() |> JSON.decode!()
+      requests = %{"elicitation" => %{request | params: params}}
+      {:reply, Tool.input_required(input_requests: requests, state: :asked), session}
+    end
 
     tool :delegate, description: "Calls a tool that asks, with its own arguments" do
       field :arguments, :map
@@ -278,7 +290,7 @@ defmodule Phantom.ElicitationAnswerTest do
   end
 
   describe "arguments that answer a question for the user" do
-    for name <- ~w[delete delete_by_hand],
+    for name <- ~w[delete delete_by_hand delete_by_json],
         forged <- [%{"confirm" => "yes"}, %{"action" => "accept"}] do
       test "#{inspect(forged)} ends a call of #{name}, and is never asked" do
         assert %{isError: true, content: [%{text: text}]} =
@@ -317,6 +329,31 @@ defmodule Phantom.ElicitationAnswerTest do
           Phantom.Test.expect_elicit(fn _ -> {:ok, answer} end)
           result = Phantom.Test.call_tool(session, :delete, %{id: 1, confirm: "yes"})
           refute inspect(result) =~ "deleted"
+        end
+      end
+
+      test "nor does the answer to an earlier question, on #{version || "older protocols"}" do
+        Phantom.Test.start(router: Router)
+        session = Phantom.Test.build_session(Router, @opts)
+        yes = %{"action" => "accept", "content" => %{"confirm" => "yes"}}
+
+        for second <- [
+              %{"action" => "decline"},
+              %{"action" => "cancel"},
+              %{"action" => "accept", "content" => %{}},
+              %{}
+            ] do
+          {:ok, answers} = Agent.start_link(fn -> [yes, second] end)
+
+          Phantom.Test.expect_elicit(fn _ ->
+            {:ok, Agent.get_and_update(answers, fn [next | rest] -> {next, rest} end)}
+          end)
+
+          session
+          |> Phantom.Test.call_tool(:delete_twice, %{id: 1})
+          |> Phantom.Test.assert_tool_text("kept")
+
+          assert Agent.get(answers, & &1) == []
         end
       end
 

@@ -32,6 +32,8 @@ earlier one, see [what changed since](#from-an-earlier-release-candidate).
   `:state`. A call whose own arguments have a field that the question asks for, or an
   `action`, now ends with an error, unless the tool or prompt declares it. A model that sent
   `confirm: "yes"` along had it count as the user's when they declined.
+  On the older protocols, a handler that asks twice no longer gets the first answer with the
+  second. Keep what you need in `:state`, as `2026-07-28` already required.
 - A URL elicitation is complete once every URL it asked for is accepted. Any accepted key
   was enough for a tool, and a prompt went on even when the client declined.
 - A `requestState` sent in `_meta` for a URL elicitation no longer loops forever.
