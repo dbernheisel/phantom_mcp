@@ -74,6 +74,11 @@ You write code using Test-Driven-Development method, which means you write the t
 and then write the code to make the tests pass. Finally you run `mix format`
 when everything is done.
 
+Every change must have a security review before you consider it finished. Review
+the final diff, including changes to guides, examples and dependencies. Fix what
+the review finds, or report it to the user, and review those fixes too. Say in
+your summary what was reviewed and what it found.
+
 ## Key Features Implemented
 
 1. **MCP Specification Compliance**: Full JSON-RPC 2.0 with streamable HTTP transport
