@@ -52,6 +52,16 @@ defmodule Phantom.App.PreviewTest do
     end
   end
 
+  describe "GET /_sandbox" do
+    test "takes HTML only from a parent of the same origin", %{opts: opts} do
+      conn = conn(:get, "/_sandbox") |> Preview.call(opts)
+
+      assert conn.status == 200
+      assert conn.resp_body =~ "event.source !== window.parent"
+      assert conn.resp_body =~ "event.origin !== window.location.origin"
+    end
+  end
+
   describe "GET /:name" do
     test "renders the app HTML", %{opts: opts} do
       conn =

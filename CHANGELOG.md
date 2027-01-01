@@ -4,6 +4,11 @@
   which was `{:noreply, session}` for every tool and prompt. Use `:outcome`,
   `:error_code`, `:error_message` and `:response_size` instead. No event has the
   result's content.
+- Security: `resources/read` answers not found for a resource template that
+  `Phantom.Session.allow_resource_templates/2` leaves out. It read the resource when the
+  session was allowed another template with the same URI scheme.
+- Security: `Phantom.App.Preview` renders HTML only from its own page. Any website open
+  in the same browser could run a script as the origin that serves the preview.
 - Security: `Phantom.Event.Webhook.DETSStore` creates its file's folder so that only
   the application's user can enter it. A folder that exists isn't changed: the store
   logs a warning when others have access to it, and `chmod 700` closes it.

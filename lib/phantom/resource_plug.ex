@@ -27,7 +27,17 @@ defmodule Phantom.ResourcePlug do
     assign(fake_conn, :result, wrap(result, uri, session))
   end
 
-  def call(fake_conn, _opts) do
+  # A scheme's router matches every template of the scheme, so check the one it matched.
+  def call(%{assigns: %{resource_template: template, session: session}} = fake_conn, opts) do
+    if allowed?(template, session),
+      do: read(fake_conn),
+      else: __MODULE__.NotFound.call(fake_conn, opts)
+  end
+
+  defp allowed?(_template, %{allowed_resource_templates: nil}), do: true
+  defp allowed?(template, session), do: template.name in session.allowed_resource_templates
+
+  defp read(fake_conn) do
     session = %{
       fake_conn.assigns.session
       | request: %{fake_conn.assigns.session.request | spec: fake_conn.assigns.resource_template}

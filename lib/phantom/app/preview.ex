@@ -194,6 +194,8 @@ defmodule Phantom.App.Preview do
     <body>
     <script>
     window.addEventListener("message", function(event) {
+      // The HTML runs as this origin, so take it only from the preview page.
+      if (event.source !== window.parent || event.origin !== window.location.origin) return;
       var data = event.data;
       if (!data || typeof data !== "object") return;
       if (data.method === "ui/notifications/sandbox-resource-ready") {
