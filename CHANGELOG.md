@@ -1,239 +1,111 @@
-## Unreleased
+## 0.10.0 (unreleased)
 
-- **Breaking**: `[:phantom, :dispatch, :stop]` no longer has the `result` metadata,
-  which was `{:noreply, session}` for every tool and prompt. Use `:outcome`,
-  `:error_code`, `:error_message` and `:response_size` instead. No event has the
-  result's content.
-- **Breaking**: `runtime_eval` is now `execute_code`, and `mount_dev_tools` mounts it,
-  beside `execute_sql`, with its `:timeout` and `:endpoint` options. Every tool of
-  `mount_runtime_tools` is now read-only. `mount_dev_tools` runs any code and SQL, so
-  mount it in development only.
-- Security: what a tool or prompt sends after its request has ended is dropped. A
-  handler that answered from another process after `:session_timeout`, or after the
-  client cancelled, had its response, progress, logs or notifications written to the
-  next request that Bandit served on the same HTTP/1.1 connection. Behind a proxy that
-  reuses its connections to the server, that was another client's. `session.pid` is now
-  a process of the request, which passes messages on and ends with the response, in
-  `c:Phantom.Router.connect/2` too. The process that writes the response is
-  `session.transport_pid`. `Phantom.Router.call_tool/4` leaves nothing in its caller's
-  inbox when a tool answers after the timeout, and the session of an A2A request no
-  longer sends to the process that serves it. Cowboy wasn't affected, as it starts a
-  process for each request. (thanks @satoren)
-- Security: a response to a request that isn't open is dropped, over HTTP and stdio: one
-  with an ID the client didn't send, or a second one to the same request. It was written
-  to the client. Pass `request.id` to `Phantom.Session.respond/3` as it is, since `1` and
-  `"1"` are two IDs.
-- Security: `resources/read` answers not found for a resource template that
+Everything since 0.9.0. The latest release candidate is `0.10.0-rc.3`. If you run an
+earlier one, see [what changed since](#from-an-earlier-release-candidate).
+
+### Security
+
+- What a tool or prompt sends after its request has ended is dropped. On Bandit over
+  HTTP/1.1 it was written to the next request on the same connection, which is another
+  client's behind a proxy that reuses connections. Cowboy and HTTP/2 weren't affected.
+  `session.pid` is now a process that ends with the request, and
+  `session.transport_pid` is the one that writes the response. (thanks @satoren)
+- A response to a request that isn't open, or a second one to the same request, is
+  dropped. Pass `request.id` to `Phantom.Session.respond/3` as it is: `1` and `"1"` are
+  two IDs.
+- `resources/read` answers not found for a resource template that
   `Phantom.Session.allow_resource_templates/2` leaves out. It read the resource when the
   session was allowed another template with the same URI scheme.
-- Security: `Phantom.App.Preview` renders HTML only from its own page. Any website open
-  in the same browser could run a script as the origin that serves the preview.
-- Security: `Phantom.Event.Webhook.DETSStore` creates its file's folder so that only
-  the application's user can enter it. A folder that exists isn't changed: the store
-  logs a warning when others have access to it, and `chmod 700` closes it.
-- Security: a runtime tool reads each node once, however often a call names it in `nodes`.
-  Each repeat was read again, so one call could take the memory or the database
-  connections of many.
-- Security: `runtime_trace` with the mode `messages_to` keeps only the sender and kind of
-  each message. It kept a copy of up to 10,000 whole messages until the trace ended.
-- Security: the label of a session's process has only the last 8 characters of the
-  session's ID. Whoever has a whole one can act as that client.
-- New: six runtime tools. The [Runtime Tools](guides/runtime_tools.md) guide describes
-  each.
-  - `runtime_system`: the OTP, Elixir, Phoenix and app versions, and every loaded
-    application. It returns only the environment variables you name in `:env_keys`.
-  - `runtime_os`: the machine's CPU, memory, swap and disks. It needs Erlang's `os_mon`.
-  - `runtime_port`: one port or socket in detail, with its traffic, options, links and
-    TLS connection.
-  - `runtime_db_stats`: your database's statistics, such as index use, table sizes, cache
-    hits and locks. It's mounted only with Ecto SQL, and needs `ecto_psql_extras`,
-    `ecto_mysql_extras` or `ecto_sqlite3_extras`. `sql_text: true` adds the SQL.
-  - `runtime_metrics`: your own `Telemetry.Metrics` over the last 10 minutes. Name them in
-    `:metrics`, and add a `Phantom.Tools.Runtime.MetricsBuffer` to your supervision tree.
-    Tags reach the model as they are.
-  - `runtime_broadway`: Broadway's pipelines, with each stage's processes, options and
-    messages waiting. It's mounted only with Broadway. Add a
-    `Phantom.Tools.Runtime.BroadwayBuffer` to your supervision tree for the throughput,
-    failures and times of the last 10 minutes.
-- New: the earlier runtime tools read more. `runtime_ports` lists the sockets of Erlang's
-  `socket` backend, and measures bytes per second with `window_ms`. For a port that runs a
-  command, it now shows only the program, since the rest can hold a secret.
-  `runtime_processes` takes `live_view`, finds a part of a label, registered name or
-  initial call with `name`, ranks by `total_heap_size` and shows labels. `runtime_supervisors`
-  lists the processes linked to a worker, and shows labels. `runtime_call_latency` shows the
-  labels of callers. Labels reach the model as they are, so don't put a secret in one.
-  Only the ID in a Phoenix socket's label is masked.
-  `runtime_ets` lists DETS or Mnesia tables, or every kind, with `kind`, and says which of
-  the others are Mnesia's.
-  `runtime_trace` has a `durations` mode: the calls, p50, p95 and max of each function of a
-  module, never an argument or a result. It refuses a module that is too busy to time.
-  From your own code, `Phantom.Tools.Runtime.trace/2` takes `calls: true` for each call too,
-  with its caller.
-  `runtime_memory` has I/O, run queues and allocators. `runtime_oban` has
-  each queue's jobs per minute with Oban Met.
-- New: `mount_runtime_tools` and `mount_dev_tools` take `:except`, which mounts every tool
-  but those named.
-- New: read what the read-only runtime tools read from your own code, without an MCP
-  session, such as with `Phantom.Tools.Runtime.memory/2`. These functions don't authorize
-  the caller. See `Phantom.Tools.Runtime`.
-- New: the Runtime Dashboard, read-only LiveView pages for people, in a package of its own,
+- `Phantom.App.Preview` renders HTML only from its own page. Any website open in the same
+  browser could run a script as the origin that serves the preview.
+- The label of a session's process has only the last 8 characters of the session's ID.
+- A client gets `Internal server error` when a tool, prompt or resource raises, instead of
+  the exception's message, which is now logged. Return `Phantom.Tool.error/1` for a
+  failure the client should read about.
+
+### Breaking
+
+- Phantom depends on [Group](https://hex.pm/packages/group) and requires Elixir 1.19.
+- `Phantom.Tracker` runs on Group, not `Phoenix.Tracker`. Streams, resource subscriptions
+  and list-change notices need no `pubsub:` or `Phantom.Tracker` child, but your nodes must
+  connect with Erlang distribution.
+- During a rolling deploy, nodes on 0.9 and 0.10 don't share streams, and a job queued on
+  0.10 with a `Phantom.Session.progress_ref/1` raises on a 0.9 node.
+- `[:phantom, :dispatch, :stop]` telemetry has no `result`. Use `:outcome`, `:error_code`,
+  `:error_message` and `:response_size`. It's emitted when the request is answered, so its
+  `duration` covers the handler. A request that raises emits only
+  `[:phantom, :dispatch, :exception]`.
+- A JSON-RPC batch over HTTP gets a 400 when `MCP-Protocol-Version` is `2025-06-18` or
+  `2025-11-25`, as the specification requires.
+- A2A: set a session's principal with `Phantom.Session.put_principal/2`, not
+  `session.assigns[:request_state_principal]`.
+- Tests: a session from `Phantom.Test.build_session/2` advertises resource subscriptions,
+  list-changed notifications and logging, and setting the log level or subscribing
+  returns `:ok`.
+- An application that uses Ecto needs 3.12 or later, and one that uses Phoenix 1.6 or later.
+
+### Deprecated
+
+- `pubsub:` on `Phantom.Plug`, `Phantom.Stdio`, `Phantom.Test.start/1` and
+  `Phantom.Test.build_session/2`, and the `{Phantom.Tracker, pubsub_server: ...}` child.
+  They do nothing and log a warning once. Phantom 0.11 removes them. `Phantom.A2A.Plug`
+  still uses `pubsub:`.
+
+### New
+
+- `mount_runtime_tools`: read-only tools that let an agent inspect your running
+  application, such as its processes, memory, errors, Phoenix, Ecto, Oban and Broadway. For
+  development. `Phantom.Tools.Runtime` reads the same from your own code. See the
+  [Runtime Tools](guides/runtime_tools.md) guide.
+- `mount_dev_tools`: docs, source locations, logs, and tools that run any SQL
+  (`execute_sql`) and code (`execute_code`). For development only.
+- The Runtime Dashboard: LiveView pages for people, in a package of its own,
   `phantom_mcp_dashboard`. Your router must enforce who may open it. See the
   [Runtime Dashboard](guides/runtime_dashboard.md) guide.
-- New: `redact: true` on a tool or event `field` shows `**redacted**` instead of
-  its value in `inspect/1`, logs, `[:phantom, :dispatch]` telemetry `params`,
-  validation errors and crash reports. Handlers receive the real value. See the
-  [Tools](guides/tools.md#redacting-sensitive-arguments) guide.
-- Change: a client gets `Internal server error` when a tool, prompt or resource raises,
-  instead of the exception's message, which can show your application's internals. The
-  exception of a tool or prompt is now logged. Return `Phantom.Tool.error/1` for a
-  failure the client should read about.
-- Change: when a client calls a tool or an event type the router doesn't have,
-  `[:phantom, :dispatch]` telemetry `params` and an inspected `Phantom.Request`
-  show its arguments as `**redacted**`. So does the content of an elicitation's
-  answer in a `tasks/update` request or a client's response.
-- New: `[:phantom, :dispatch, :stop]` and `[:phantom, :dispatch, :exception]` have the
-  request's outcome, client, `:principal`, response size, trace ID and span ID, and the
-  `:error_message` that the client got, which isn't masked. See the
+- Experimental: the Events extension (`io.modelcontextprotocol/events`) under MCP
+  `2026-07-28`, with polling, streams and signed webhooks. See the
+  [Events](guides/events.md) guide.
+- `redact: true` on a tool or event `field` hides its value from `inspect/1`, logs,
+  telemetry, validation errors and crash reports. See the
+  [Tools](guides/tools.md#redacting-sensitive-arguments) guide. The arguments of an unknown
+  tool or event type, and the answers to elicitations, are always hidden.
+- Telemetry: the outcome, client, principal, response size and trace of each request, and
+  events for rejected requests, tasks, elicitations and dropped A2A pushes. See the
   [Deployment](guides/deployment.md#durations-and-outcomes) guide.
-- New: `[:phantom, :task, :sent]`, `[:phantom, :elicitation, :requested]` and
-  `[:phantom, :elicitation, :resolved]` telemetry. These and a request's have the
-  `:mcp_session_id` that a client on `2026-07-28` sent. See
-  `m:Phantom.Router#module-telemetry`.
-- New: `[:phantom, :plug, :request, :rejected]` telemetry for a request that `Phantom.Plug`
-  or `c:Phantom.Router.connect/2` turns away. See `m:Phantom.Plug#module-rejected-requests`.
-- New: `[:phantom, :a2a, :push]` telemetry has the `attempt` and the `retries_left`, which
-  `Phantom.A2A.Push.deliver/3` takes too. `[:phantom, :a2a, :push, :dropped]` is emitted for
-  a push that Phantom drops without an attempt. See `Phantom.A2A.Push`.
-- New: `Phantom.Session` has the `protocol_version` of a session negotiated with
-  `initialize`.
-- New: Phoenix is declared as an optional dependency, from version 1.6. An application without it
-  doesn't get it.
-- Fix: a `Phantom.App` renders on Phoenix 1.6. Every app raised, with or without a layout.
-- Fix: `[:phantom, :dispatch, :stop]` telemetry is emitted when a request is
-  answered, so its `duration` covers the tool or prompt. It was emitted before the
-  handler had run. A request that raises emits only
-  `[:phantom, :dispatch, :exception]`, now with a `duration`, and one whose handler
-  throws or exits emits it too.
-- Fix: an `Mcp-*` header that isn't valid UTF-8 is answered with a 400. It raised, before
-  `connect/2` could refuse the request.
-- Fix: a stream that closes after a tool or prompt emitted `[:phantom, :dispatch, :exception]`
-  no longer emits `[:phantom, :dispatch, :stop]` for the same call, with the outcome
-  `:cancelled`.
-- Fix: a tool or prompt called in an HTTP batch is answered when another request
-  follows it. The next request made Phantom forget it, and its response never came.
-- Fix: streams over HTTP/2 on Bandit. Phantom took the messages in which Bandit has what
-  the client does to a stream, so a response longer than the client's window stopped
-  there, and Bandit reset a stream after some 100 events when the client updated its
-  window for each. A client that resets its stream now ends the request, as
-  `:cancelled`, and stops its tool. It ran on until `:session_timeout`.
-- Fix: a `2026-07-28` request that finishes before anything is sent, such as with
-  `Phantom.Session.finish/1`, is answered with an empty 200. HTTP/2 clients of Bandit
-  were left waiting, and others got a closed connection or a 500. A request that
-  crashes before then gets the web server's error response on Bandit too.
-
-## 0.10.0-rc.1 (2026-12-22)
-
-- New: six runtime tools. The [Runtime Tools](guides/runtime_tools.md) guide describes each.
-  - `runtime_call_latency`: how long one GenServer's messages wait and take to handle, by
-    request, and its callers, over a short window.
-  - `runtime_errors`: the errors your application logged, grouped by who failed and why,
-    without their messages. Add `Phantom.Tools.Runtime.ErrorBuffer` to your supervision tree
-    to keep them between calls.
-  - `runtime_phoenix`: endpoints, unreachable routes, LiveViews, channels and PubSub
-    subscribers. It masks IDs and tokens in topics, or as your `:mask_topic` does. It's
-    mounted only with Phoenix.
-  - `runtime_db_pool`: who holds each connection of a DBConnection pool, and who waits for
-    one and how long.
-  - `runtime_telemetry`: how long requests, LiveView callbacks, channel messages, Ecto
-    queries, Oban jobs and HTTP calls took, over a short window.
-  - `runtime_oban`: each queue's jobs and producers, and the jobs that are stuck, retrying
-    or discarded, without their args. It's mounted only with Oban. `:oban` names the instance.
-- New: `runtime_eval` recompiles changed code first. `execute_sql` finds your Phoenix app's
-  repo. `get_source_location` takes `dep:name` for a dependency's folder, and `get_logs`
-  takes `regex`.
-- New: `Phantom.Session` has the `endpoint` that served the request, from
-  `Phantom.Plug`. Runtime and dev tools take an `endpoint:` option.
-- New: `config :phantom_mcp, :group` sets the options of the Group that Phantom
-  starts, such as a longer `:replicated_anti_entropy_interval` so an idle
-  application wakes less often. See the
-  [Deployment](guides/deployment.md#persistent-streams) guide.
-- Change: Ecto is a new optional dependency. An application that uses it needs 3.12 or later.
-
-## 0.10.0-rc.0 (2026-12-20)
-
-- **Breaking** Phantom depends on [Group](https://hex.pm/packages/group)
-  and requires Elixir 1.19 or later, which Group requires.
-- **Breaking** `Phantom.Tracker` runs on Group instead of `Phoenix.Tracker`,
-  and what a client declares in `initialize` reaches the other nodes through
-  Group instead of PubSub. GET streams, resource subscriptions and list-change
-  notices no longer need `pubsub:` or a `Phantom.Tracker` child. Group uses
-  Erlang distribution, so nodes that cluster only through a PubSub adapter
-  such as Redis must also connect with Erlang distribution. `Phantom.Stdio`
-  starts Phantom's application, for escripts built with `app: nil`.
-- **Deployment note** Nodes on 0.9 and 0.10 don't share streams, so during a rolling
-  deploy a request may not reach its session's stream on a node of the other
-  version. A job queued on 0.10 with a `Phantom.Session.progress_ref/1` raises
-  on a 0.9 node, which expects the ref to name a PubSub.
-- **Breaking (Tests)** A session from `Phantom.Test.build_session/2` acts like an HTTP
-  one without `pubsub`: it advertises resource subscriptions, list-changed
-  notifications and logging. Setting the log level or subscribing to a
-  resource with it, from a handler or from the test, returns `:ok` at once
-  instead of `:error` after 5 seconds.
-- **Breaking (A2A)** Set a session's principal with `Phantom.Session.put_principal/2`
-  instead of `session.assigns[:request_state_principal]`. `requestState` and
-  `subscriptions/listen` read it from `session.principal`.
-- **Breaking (aligning with spec)** A JSON-RPC batch over Streamable HTTP from a client whose
-  `MCP-Protocol-Version` is `2025-06-18` or `2025-11-25` gets
-  `400 Bad Request`, since MCP 2025-06-18 removed batching. Batches without
-  the header, or on `2024-11-05` and `2025-03-26`, are still accepted.
-- New: runtime tools, which let an agent inspect your running application, on one node or
-  several. Add them to your router with `mount_runtime_tools`, and pick some with `:only`.
-  All but `runtime_eval` are read-only and collect metadata only. The
-  [Runtime Tools](guides/runtime_tools.md) guide describes each.
-  - `runtime_memory`: memory by category, and counts against their limits.
-  - `runtime_processes` and `runtime_process`: the processes with the most memory, reductions
-    or messages waiting, and one in detail, never its state.
-  - `runtime_ets`: ETS tables with their size and memory, never their contents.
-  - `runtime_ports`: ports and sockets with their addresses and traffic.
-  - `runtime_supervisors`: your applications' supervision trees.
-  - `runtime_trace`: who sends to a process, calls per function, or a process's exits.
-  - `runtime_eval`: runs any code. Mount it only for callers you'd give a remote console.
-- New: `mount_dev_tools` adds `get_docs`, `get_source_location`, `get_logs` and
-  `execute_sql`, for development only. `get_logs` needs `Phantom.Tools.Dev.LogBuffer` in your
-  supervision tree, and `:repo` names the Ecto repos of `execute_sql`.
-- New: `Phantom.Webhook.Client`, a behaviour for the HTTP client that
-  `Phantom.Webhook` posts with. `Phantom.Webhook.Client.Mint` is the default
-  and posts as `Phantom.Webhook.post/3` did. Set your own with
+- `Phantom.Session` has the `endpoint` that served the request and the `protocol_version`
+  negotiated with `initialize`.
+- `Phantom.Webhook.Client`: set your own HTTP client for webhooks with
   `config :phantom_mcp, :webhook_client, MyApp.WebhookClient`.
-- New, experimental: the Events extension (`io.modelcontextprotocol/events`)
-  under MCP `2026-07-28`. Declare event types with `Phantom.Router.event/2`, and
-  clients receive them with `events/poll`, `events/stream`, or signed webhooks
-  (`events/subscribe`). Webhook subscriptions are kept in memory, or across restarts with
-  `Phantom.Event.Webhook.DETSStore`. See the [Events](guides/events.md) guide.
-- Fix: `tool :name, Handler` with a handler module and no options or `do`
-  block raised `must provide a module or function handler`.
-- Deprecated: `pubsub:` on `Phantom.Plug`, `Phantom.Stdio`,
-  `Phantom.Test.start/1` and `Phantom.Test.build_session/2`, and the
-  `{Phantom.Tracker, pubsub_server: ...}` child. They do nothing and log a
-  warning once. Phantom 0.11 removes them. `Phantom.A2A.Plug` still uses
-  `pubsub:`. A progress ref made before 0.10, which names a PubSub, still
-  delivers progress.
-- Fix: With `validate_session: true`, a request for a session that another
-  node has just initialized is no longer answered `404 Not Found` before the
-  session reaches this node. Phantom waited for it only with `pubsub:`.
-- Fix: A batch of only notifications and responses gets `202 Accepted` with
-  no body, as MCP 2025-03-26 requires, instead of an SSE stream.
-- Fix: A JSON-RPC batch that holds a notification or a client response no
-  longer crashes the session with `FunctionClauseError`. Phantom sends nothing
-  back for them, as JSON-RPC requires, and answers the other requests in the batch.
-- Fix: A notification method sent with an `id`, such as
-  `notifications/cancelled` sent as a request, gets `-32601 Method not found`,
-  with `404 Not Found` under MCP `2026-07-28`, and cancels nothing. Over stdio
-  it got no answer.
-- Fix: Phantom compiles again without the optional `:mint` dependency. In
-  0.9.0 `use Phantom.A2A.Agent` raised at compile time without Mint, and
-  Phantom's own `Phantom.A2A.Bridge` uses it, so no project could compile
-  Phantom without Mint. `use Phantom.A2A.Agent` no longer checks for Mint.
+- `config :phantom_mcp, :group` sets the options of Group. See the
+  [Deployment](guides/deployment.md#persistent-streams) guide.
+
+### Fixed
+
+- HTTP/2 on Bandit: long responses stopped at the client's window, streams were reset after
+  some 100 events, and a tool ran on after its client reset the stream.
+- A `2026-07-28` request that finishes before anything is sent gets an empty 200. Clients
+  were left waiting, or got a closed connection or a 500.
+- With `validate_session: true`, a session that another node has just initialized is no
+  longer answered with a 404.
+- HTTP batches: one that holds a notification or a client response no longer crashes the
+  session, one of only those gets a 202, and a tool called in one is always answered.
+- A notification method sent with an `id` gets `-32601 Method not found`, and cancels
+  nothing.
+- An `Mcp-*` header that isn't valid UTF-8 is answered with a 400. It raised.
+- A `Phantom.App` renders on Phoenix 1.6.
+- Phantom compiles without the optional `:mint` dependency.
+- `tool :name, Handler` works without options or a `do` block.
+
+### From an earlier release candidate
+
+- **Breaking**: `runtime_eval` is now `execute_code`, in `mount_dev_tools`.
+- Security: `Phantom.Event.Webhook.DETSStore` creates its file's folder for the
+  application's user only. It logs a warning for an existing folder that others can enter,
+  which `chmod 700` closes.
+- Security: a runtime tool reads each node once, however often a call names it, and
+  `runtime_trace` no longer keeps whole messages with `messages_to`.
+- New: `runtime_system`, `runtime_os`, `runtime_port`, `runtime_db_stats`,
+  `runtime_metrics` and `runtime_broadway`, and `:except` to leave tools out.
 
 ## 0.9.0 (2026-11-30)
 
