@@ -730,7 +730,8 @@ async function renderApp(containerEl, appHtml, appName, mcpEndpoint) {
 
   // Connect bridge to the proxy iframe
   await bridge.connect(
-    new PostMessageTransport(iframe.contentWindow)
+    // The second argument makes it ignore messages from any other window.
+    new PostMessageTransport(iframe.contentWindow, iframe.contentWindow)
   );
 
   // Send the app HTML to the proxy — it will document.write() it
