@@ -6,13 +6,14 @@ defmodule Phantom.Tools.Runtime do
   connection pools and statistics, short traces, recent errors, a Phoenix application's
   endpoints, routes, LiveViews, channels and PubSub topics, timings from
   telemetry, your own `Telemetry.Metrics`, Oban's queues and jobs, and Broadway's
-  pipelines. Mount them in your router with
+  pipelines. Mount them in your router, in development, with
   `Phantom.Router.mount_runtime_tools/1`:
 
-      mount_runtime_tools only: [:runtime_memory, :runtime_processes]
+      if Mix.env() == :dev do
+        mount_runtime_tools only: [:runtime_memory, :runtime_processes]
+      end
 
-  See the [Runtime Tools](runtime_tools.md) guide for which to mount where,
-  and how to limit them to your staff.
+  See the [Runtime Tools](runtime_tools.md) guide.
 
   All of them are read-only and collect metadata only:
   never process state, process dictionaries, what's in a table or message

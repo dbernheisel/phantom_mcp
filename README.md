@@ -84,7 +84,7 @@ Start with [Getting Started](guides/getting_started.md), which covers
 - [Deployment](guides/deployment.md): load balancers, clustering, caching,
   and tracing
 - [Runtime Tools](guides/runtime_tools.md): built-in tools that let an agent
-  inspect your running application
+  inspect your running application in development
 - [Runtime Dashboard](guides/runtime_dashboard.md): the same for people, in a
   LiveView package of its own
 - [Protocol Support](guides/protocol_support.md)

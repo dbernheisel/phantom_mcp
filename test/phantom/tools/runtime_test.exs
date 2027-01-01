@@ -43,6 +43,25 @@ defmodule Phantom.Tools.RuntimeTest do
                         ]
   end
 
+  # As the guide mounts them, for an environment that is this one and one that isn't.
+  defmodule GuardedRouter do
+    use Phantom.Router, name: "RuntimeGuarded", vsn: "1.0"
+
+    if Mix.env() == :test do
+      mount_dev_tools()
+      mount_runtime_tools metrics: Test.Metrics
+    end
+  end
+
+  defmodule GuardedOutRouter do
+    use Phantom.Router, name: "RuntimeGuardedOut", vsn: "1.0"
+
+    if Mix.env() == :dev do
+      mount_dev_tools()
+      mount_runtime_tools metrics: Test.Metrics
+    end
+  end
+
   # The test application of "shows the version of the router's application".
   defmodule AppRouter do
     use Phantom.Router, name: "RuntimeApp", vsn: "1.0"
@@ -240,6 +259,21 @@ defmodule Phantom.Tools.RuntimeTest do
           mount_runtime_tools only: [:runtime_memory], except: [:runtime_os]
         end
       end
+    end
+
+    test "mounts inside a check of the environment, or not at all" do
+      Phantom.Test.start(router: GuardedRouter)
+      session = build_session(GuardedRouter)
+
+      assert length(GuardedRouter.__phantom__(:info).tools) == length(@runtime_tools) + 5
+      assert %{rows: [_]} = session |> call_tool(:runtime_memory) |> structured()
+
+      assert %{result: "2"} =
+               session |> call_tool(:execute_code, %{code: "1 + 1"}) |> structured()
+
+      assert GuardedOutRouter.__phantom__(:info).tools == []
+      refute function_exported?(GuardedOutRouter, :runtime_memory, 2)
+      refute function_exported?(GuardedOutRouter, :execute_code, 2)
     end
 
     test "every tool is read-only" do

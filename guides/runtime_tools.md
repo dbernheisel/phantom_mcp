@@ -2,8 +2,7 @@
 
 Phantom ships tools that let an agent look inside your running application.
 You mount them in your own router with `mount_runtime_tools` and
-`mount_dev_tools`, which add them as ordinary tools, and you decide who may
-call them.
+`mount_dev_tools`, which add them as ordinary tools.
 
 - `Phantom.Tools.Runtime` reads the running system: versions and loaded
   applications, memory, the machine's CPU, memory, swap and disks, processes,
@@ -11,10 +10,13 @@ call them.
   statistics, short traces, recent errors, timings from telemetry, your own
   metrics, a Phoenix application's endpoints, routes, LiveViews, channels and
   PubSub topics, Oban's queues and jobs, and Broadway's pipelines. It only reads.
-  Its tools are safe to mount in production behind your own authorization.
 - `Phantom.Tools.Dev` helps while you build: docs and source locations for any
-  loaded module, recent logs, SQL through your Ecto repo, and Elixir code. Mount
-  it in development only, since it runs any SQL and code.
+  loaded module, recent logs, and any SQL and Elixir code the agent sends.
+
+> #### For development {: .warning}
+>
+> Mount these tools in development only. Mounting them authorizes nobody: every
+> client that can connect to your MCP server can call them.
 
 For people rather than agents, see the [Runtime Dashboard](runtime_dashboard.md).
 
@@ -45,7 +47,7 @@ For people rather than agents, see the [Runtime Dashboard](runtime_dashboard.md)
 | `execute_sql` | runs SQL through an Ecto repo |
 | `execute_code` | evaluates Elixir code on the node, after reloading changed code |
 
-## Development
+## Setup
 
 Mount both sets, and keep logs for `get_logs`:
 
@@ -102,77 +104,9 @@ logs and what the built-in tools log while they run, such as the queries of
 Serve the router only on your machine in development, for example with
 `Phantom.Plug`'s default origin checks and your endpoint bound to localhost.
 
-## Production
+## What the runtime tools read
 
-> #### At your own risk {: .error}
->
-> An agent inspecting production can have severe consequences. Even
-> read-only tools add load to a live node, and what they return reaches the
-> model and whoever reads its output. Mount them in production only if you
-> accept that risk.
-
-In production, mount the read-only runtime tools and let only your staff use
-them. Authorize in `c:Phantom.Router.connect/2`, which runs on every request:
-`Phantom.Session.allow_tools/2` hides the tools a caller may not use and
-refuses calls to them.
-
-```elixir
-defmodule MyApp.MCP.Router do
-  use Phantom.Router, name: "MyApp", vsn: "1.0"
-
-  alias Phantom.Session
-
-  @runtime_tools ~w[runtime_system runtime_memory runtime_os
-                    runtime_processes runtime_process runtime_ets
-                    runtime_ports runtime_port runtime_supervisors
-                    runtime_call_latency
-                    runtime_errors runtime_phoenix runtime_db_pool
-                    runtime_db_stats runtime_telemetry runtime_metrics
-                    runtime_oban runtime_broadway]
-
-  mount_runtime_tools only: [
-                        :runtime_system,
-                        :runtime_memory,
-                        :runtime_os,
-                        :runtime_processes,
-                        :runtime_process,
-                        :runtime_ets,
-                        :runtime_ports,
-                        :runtime_port,
-                        :runtime_supervisors,
-                        :runtime_call_latency,
-                        :runtime_errors,
-                        :runtime_phoenix,
-                        :runtime_db_pool,
-                        :runtime_db_stats,
-                        :runtime_telemetry,
-                        :runtime_oban,
-                        :runtime_broadway,
-                        runtime_metrics: [metrics: MyAppWeb.Telemetry]
-                      ]
-
-  # ... your other tools
-
-  def connect(session, conn) do
-    with {:ok, user} <- MyApp.Auth.verify_bearer(conn) do
-      session = Session.put_principal(session, "user:#{user.id}")
-      {:ok, if(user.staff?, do: session, else: hide_runtime_tools(session))}
-    end
-  end
-
-  defp hide_runtime_tools(session) do
-    tools =
-      for tool <- Phantom.Cache.list(nil, __MODULE__, :tools),
-          tool.name not in @runtime_tools,
-          do: tool.name
-
-    Session.allow_tools(session, tools)
-  end
-end
-```
-
-The read-only tools collect metadata only. They never read process state,
-process dictionaries, what's in a table or message contents, except that
+They collect metadata only. They never read process state, process dictionaries, what's in a table or message contents, except that
 `runtime_phoenix` sizes a few LiveViews' assigns and `runtime_db_pool` reads
 a few keys, both below. Two query your database: `runtime_oban` for job
 metadata, and `runtime_db_stats` for its statistics. `runtime_metrics` returns the tags your own metrics take from
@@ -705,8 +639,7 @@ credentials.
 
 `runtime_trace` is read-only too, but it turns on tracing for up to its
 window, one trace at a time per node. Tracing every send or call costs the
-node something while it runs. Mount it in production when you'd otherwise
-reach for a remote console to trace.
+node something while it runs.
 
 Its `durations` mode times each call to a module's functions, and returns the
 calls, p50, p95 and max of each function, slowest p95 first. Name a `process`
@@ -745,7 +678,7 @@ What the times mean:
   times include. So don't rely on times of a few microseconds.
 
 `runtime_call_latency` traces one GenServer for up to its window, and shares
-`runtime_trace`'s one trace at a time. It's safe to mount in production: it
+`runtime_trace`'s one trace at a time. It
 costs that process alone something, in proportion to how many messages it
 gets. Its callbacks are traced by arity, so the state is never copied: only
 the reply tag of a call, and the message a cast or other message's callback
@@ -772,34 +705,6 @@ sections so a long one doesn't crowd out the others. Handling ends when the call
 answered later with `GenServer.reply/2` counts until then, not until the
 reply.
 
-## Auditing
-
-Every tool call emits `[:phantom, :dispatch, :start]` telemetry with the
-session and the call's arguments. Attach a handler to record who called
-which runtime tool:
-
-```elixir
-defmodule MyApp.MCP.Audit do
-  require Logger
-
-  def attach do
-    :telemetry.attach("mcp-runtime-audit", [:phantom, :dispatch, :start], &__MODULE__.handle_event/4, nil)
-  end
-
-  def handle_event(_event, _measurements, %{method: "tools/call", params: params, session: session}, _config) do
-    with "runtime_" <> _ = name <- params["name"] do
-      Logger.notice("#{session.principal} called #{name}: #{inspect(params["arguments"])}")
-    end
-  end
-
-  def handle_event(_event, _measurements, _metadata, _config), do: :ok
-end
-```
-
-Call `MyApp.MCP.Audit.attach()` when your application starts. In `params`, the
-values of your own tools' fields with
-[`redact: true`](tools.md#redacting-sensitive-arguments) are masked.
-
 ## Several nodes
 
 The collecting tools look at the node that serves the request by default. To
@@ -811,6 +716,8 @@ the row's node in `nodes`. `runtime_trace` and `runtime_call_latency` run on
 the node that serves the request.
 
 ## Options
+
+These lines go inside `if Mix.env() == :dev do`, as in [Setup](#setup).
 
 Options after `only:` apply to every tool mounted. To give a tool options of
 its own, list it with them in `only:`. Like any keyword list, they come after
@@ -824,33 +731,16 @@ mount_runtime_tools only: [
                     ]
 ```
 
-To mount all but some, name those in `except:` instead:
+To mount all but some, name those in `except:` instead. A name that isn't a
+tool's doesn't compile:
 
 ```elixir
 mount_runtime_tools except: [:runtime_trace], metrics: MyAppWeb.Telemetry
 ```
-
-A tool that a later version of Phantom adds is then mounted too, so check the
-changelog when you upgrade, or list the tools in `only:`. A name that isn't a
-tool's doesn't compile.
 
 Mounting tools on separate lines works too.
 
 See `Phantom.Tools.Runtime` and `Phantom.Tools.Dev` for every option.
 
 Each mounted tool is handled by a function the macro defines in your router,
-named after the tool, such as `runtime_memory/2`. To check something of your
-own before a tool runs, declare the tool yourself instead and call the
-built-in function from your handler:
-
-```elixir
-tool :execute_code, description: "Evaluates Elixir code." do
-  field :code, :string, required: true
-end
-
-def execute_code(args, session) do
-  if MyApp.Auth.may_execute?(session.principal),
-    do: Phantom.Tools.Dev.execute_code(args, session, timeout: 5_000),
-    else: {:reply, Phantom.Tool.error("Not allowed."), session}
-end
-```
+named after the tool, such as `runtime_memory/2`.

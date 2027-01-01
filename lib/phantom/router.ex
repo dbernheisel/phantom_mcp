@@ -1095,15 +1095,22 @@ defmodule Phantom.Router do
 
   @doc """
   Mount the built-in runtime tools, which let an agent inspect your running
-  application. They only read. Those that run code and SQL are in
-  `mount_dev_tools/1`. See `Phantom.Tools.Runtime` and the
+  application, in development. They only read, and those that run code and SQL
+  are in `mount_dev_tools/1`. Mounting either authorizes nobody: every client
+  that can connect can call them. See `Phantom.Tools.Runtime` and the
   [Runtime Tools](runtime_tools.md) guide.
 
-  Each becomes an ordinary tool of the router. Mount all of them, or some:
+  Each becomes an ordinary tool of the router:
+
+      if Mix.env() == :dev do
+        mount_runtime_tools()
+      end
+
+  Mount all of them, or some:
 
       mount_runtime_tools only: [:runtime_memory, :runtime_processes, :runtime_ets]
 
-  Or all but some. A tool that a later version of Phantom adds is then mounted too:
+  Or all but some:
 
       mount_runtime_tools except: [:runtime_trace]
 
