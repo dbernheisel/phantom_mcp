@@ -2501,6 +2501,7 @@ defmodule Phantom.Router do
     request_id = Process.get(:phantom_tool_request_id)
     answered = %{request | id: request_id, call: Process.get(:phantom_tool_call)}
     adopter = Process.get(:phantom_adopter)
+    transport = session.transport_pid
 
     # The session hears it before the event is out: a stream that closes in between
     # would end the request twice. As it closes, the session stops this process,
@@ -2516,10 +2517,10 @@ defmodule Phantom.Router do
 
     Process.flag(:trap_exit, trap_exit)
 
-    # Never answer once stopped: the adopter may be a connection's process, which
-    # serves the next request.
+    # Never answer once the session's process has stopped this one: the request
+    # has ended.
     receive do
-      {:EXIT, ^adopter, reason} -> exit(reason)
+      {:EXIT, from, reason} when from in [adopter, transport] -> exit(reason)
     after
       0 -> :ok
     end

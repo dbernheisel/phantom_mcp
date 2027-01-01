@@ -4,7 +4,8 @@ defmodule Phantom.Tracker.Relay do
   # a message sent just after another node's join is lost. A join is visible
   # on its own node at once, so `Phantom.Tracker` sends its messages to this
   # process on every node, which delivers them to the local members, in the
-  # order each sender sent them.
+  # order each sender sent them. A member receives them at the `pid` of its
+  # entry (see `Phantom.Tracker`).
 
   use GenServer
 
@@ -15,7 +16,7 @@ defmodule Phantom.Tracker.Relay do
     for node <- Node.list(),
         do: :erlang.send({__MODULE__, node}, {group, message}, [:noconnect])
 
-    Group.dispatch_local(Phantom.Group, group, message)
+    dispatch_local(group, message)
   end
 
   @impl GenServer
@@ -23,7 +24,14 @@ defmodule Phantom.Tracker.Relay do
 
   @impl GenServer
   def handle_info({group, message}, state) do
-    Group.dispatch_local(Phantom.Group, group, message)
+    dispatch_local(group, message)
     {:noreply, state}
+  end
+
+  defp dispatch_local(group, message) do
+    for {_member, %{meta: %{pid: pid}}} <- Group.local_members(Phantom.Group, group),
+        do: send(pid, message)
+
+    :ok
   end
 end

@@ -4,6 +4,17 @@
   which was `{:noreply, session}` for every tool and prompt. Use `:outcome`,
   `:error_code`, `:error_message` and `:response_size` instead. No event has the
   result's content.
+- Security: what a tool or prompt sends after its request has ended is dropped. A
+  handler that answered from another process after `:session_timeout`, or after the
+  client cancelled, had its response, progress, logs or notifications written to the
+  next request that Bandit served on the same HTTP/1.1 connection. Behind a proxy that
+  reuses its connections to the server, that was another client's. `session.pid` is now
+  a process of the request, which passes messages on and ends with the response, in
+  `c:Phantom.Router.connect/2` too. The process that writes the response is
+  `session.transport_pid`. `Phantom.Router.call_tool/4` leaves nothing in its caller's
+  inbox when a tool answers after the timeout, and the session of an A2A request no
+  longer sends to the process that serves it. Cowboy wasn't affected, as it starts a
+  process for each request.
 - Security: `resources/read` answers not found for a resource template that
   `Phantom.Session.allow_resource_templates/2` leaves out. It read the resource when the
   session was allowed another template with the same URI scheme.

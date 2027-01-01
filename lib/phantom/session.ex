@@ -7,6 +7,7 @@ defmodule Phantom.Session do
 
   alias Phantom.Cache
   alias Phantom.Request
+  alias Phantom.Session.Relay
   alias Phantom.Telemetry
 
   @enforce_keys [:id]
@@ -240,7 +241,7 @@ defmodule Phantom.Session do
 
       # A handler running in the request's own process cannot wait on it, so
       # it re-enters instead.
-      stateless?(session) and route_pid(session) == self() ->
+      stateless?(session) and self() in [route_pid(session), session.transport_pid] ->
         %{session | pending_elicit: {elicitation, nil}}
 
       stateless?(session) ->
@@ -350,8 +351,8 @@ defmodule Phantom.Session do
     with_elicitation_support(session.client_capabilities[:elicitation], elicitation, fn ->
       # Handlers always run in a Task spawned by `Phantom.Router.run_handler/5`,
       # so the elicitation is initiated cross-process from the stream owner.
-      # The session GenServer at `session.pid` owns the transport and is the
-      # only process Bandit will accept writes from, so delegate there.
+      # The session GenServer that `session.pid` reaches owns the transport and
+      # is the only process Bandit will accept writes from, so delegate there.
       if is_pid(session.pid) do
         tool_call_id = session.request && session.request.id
         wait = timeout + 1_000
@@ -590,6 +591,9 @@ defmodule Phantom.Session do
     )
   end)
   ```
+
+  `session.pid` is the request's own address. It ends with the request's
+  response, and what is sent to it later is dropped.
   """
   def respond(%__MODULE__{request: %{id: _}} = session, payload) do
     {pid, request_id, _token} = route(session)
@@ -1269,6 +1273,13 @@ defmodule Phantom.Session do
   end
 
   @doc false
+  # What was sent to the request of this loop, `session.pid`. A relay that
+  # isn't this request's belonged to one that the process served before.
+  def handle_info({Relay, relay, message}, %{session: %{pid: relay}} = state),
+    do: handle_relayed(message, state)
+
+  def handle_info({Relay, _relay, _message}, state), do: {:noreply, state}
+
   # eat this message since we send once the stream loop is over
   def handle_info({:plug_conn, :sent}, state), do: {:noreply, state}
 
@@ -1283,6 +1294,10 @@ defmodule Phantom.Session do
       when is_map_key(state.session.requests, request_id) do
     {:noreply, update_in(state.session.requests[request_id], &Telemetry.put_ended/1)}
   end
+
+  # Whoever stops `session.pid` closes the stream.
+  def handle_info({:DOWN, _ref, :process, relay, _reason}, %{session: %{pid: relay}} = state),
+    do: {:stop, {:shutdown, :closed}, state}
 
   def handle_info({:DOWN, monitor_ref, :process, _pid, _reason}, state) do
     workers =
@@ -1390,6 +1405,17 @@ defmodule Phantom.Session do
     {:noreply, state}
   end
 
+  defp handle_relayed({:"$gen_cast", message}, state), do: handle_cast(message, state)
+
+  defp handle_relayed({:"$gen_call", from, message}, state) do
+    with {:reply, reply, state} <- handle_call(message, from, state) do
+      GenServer.reply(from, reply)
+      {:noreply, state}
+    end
+  end
+
+  defp handle_relayed(message, state), do: handle_info(message, state)
+
   @doc false
   # The last message, as crash reports and `:sys.get_status/1` show it, without
   # the values of redacted fields. The state never holds them unmasked.
@@ -1403,6 +1429,10 @@ defmodule Phantom.Session do
       {:message, {tag, id, response}}
       when tag in [:phantom_client_response, :phantom_elicitation_response] ->
         {:message, {tag, id, Request.redact_answer(response)}}
+
+      {:message, {Relay, relay, {:phantom_client_response, id, response}}} ->
+        answer = Request.redact_answer(response)
+        {:message, {Relay, relay, {:phantom_client_response, id, answer}}}
 
       other ->
         other

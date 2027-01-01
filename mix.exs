@@ -67,6 +67,7 @@ defmodule Phantom.MixProject do
       {:makeup_javascript, "~> 0.1", only: :dev},
       {:phoenix_live_reload, "~> 1.5", only: [:dev, :test, :stdio]},
       {:bandit, "~> 1.0", only: [:dev, :test]},
+      {:plug_cowboy, "~> 2.0", only: :test},
       {:db_connection, "~> 2.0", only: :test},
       {:broadway, "~> 1.0", only: :test},
       {:oban, "~> 2.20", only: :test},

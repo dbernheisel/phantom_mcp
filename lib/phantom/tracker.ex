@@ -13,12 +13,14 @@ defmodule Phantom.Tracker do
   and the tool can continue with the elicited information.
 
   Each entry belongs to the process that made it, which must be the caller,
-  and ends when that process leaves or exits.
+  and ends when that process leaves or exits. Its `pid` is where its messages
+  go: the process, or the `session.pid` of the request it is serving.
 
   See the [Deployment](deployment.md#persistent-streams) guide for more information.
   """
 
   @joined {__MODULE__, :joined}
+  @address {__MODULE__, :address}
   @group Phantom.Group
 
   @doc false
@@ -42,6 +44,16 @@ defmodule Phantom.Tracker do
   # Group needs no process of its own here. The child remains so existing
   # supervision trees keep starting.
   def start_link(_opts), do: :ignore
+
+  @doc false
+  # A process that serves one request after another receives each request's
+  # messages at that request's `session.pid`, which ends with the request.
+  def put_address(pid) when is_pid(pid), do: Process.put(@address, pid)
+
+  @doc false
+  def delete_address, do: Process.delete(@address)
+
+  defp address, do: Process.get(@address, self())
 
   @doc "Track a request in the calling process"
   def track_request(pid, request_id, meta \\ %{}) when pid == self(),
@@ -86,7 +98,7 @@ defmodule Phantom.Tracker do
   def update_session_meta(nil, meta), do: update_local_session_meta(meta)
 
   def update_session_meta(session_id, meta) do
-    me = self()
+    me = address()
 
     case Enum.find(list_session_streams(session_id), &match?({_key, %{pid: ^me}}, &1)) do
       {_key, existing} -> join("sessions", session_id, Map.merge(existing, meta))
@@ -372,7 +384,7 @@ defmodule Phantom.Tracker do
 
   defp join(namespace, term, meta \\ %{}) do
     group = group(namespace, term)
-    :ok = join_group(group, %{key: term, meta: Map.put(meta, :pid, self())})
+    :ok = join_group(group, %{key: term, meta: Map.put(meta, :pid, address())})
     Process.put(@joined, Enum.uniq([group | Process.get(@joined, [])]))
     :ok
   end

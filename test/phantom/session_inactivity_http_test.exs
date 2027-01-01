@@ -11,7 +11,7 @@ defmodule Phantom.SessionInactivityHTTPTest.Router do
   end
 
   def controlled(_params, session) do
-    send(session.assigns.observer, {:started, session.request.id, self(), session.pid})
+    send(session.assigns.observer, {:started, session.request.id, self(), session.transport_pid})
 
     receive do
       :complete ->

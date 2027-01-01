@@ -72,7 +72,7 @@ defmodule Phantom.RedactTest.Router do
   def connect_account(%{"region" => "throw"} = params, _session), do: throw(params)
 
   def connect_account(%{"region" => "wait"}, session) do
-    send(Phantom.RedactTest, {:waiting, session.pid})
+    send(Phantom.RedactTest, {:waiting, session.pid, session.transport_pid})
     Process.sleep(to_timeout(second: 5))
   end
 
@@ -624,14 +624,15 @@ defmodule Phantom.RedactTest do
         log =
           capture_log(fn ->
             spawn(fn -> post_tool(url, %{@args | "region" => "wait"}) end)
-            assert_receive {:waiting, pid}, to_timeout(second: 5)
-            monitor = Process.monitor(pid)
+            assert_receive {:waiting, pid, transport}, to_timeout(second: 5)
+            monitor = Process.monitor(transport)
 
             if @kind == :cast,
               do: GenServer.cast(pid, :unknown),
               else: catch_exit(GenServer.call(pid, :unknown))
 
-            assert_receive {:DOWN, ^monitor, :process, ^pid, _reason}, to_timeout(second: 5)
+            assert_receive {:DOWN, ^monitor, :process, ^transport, _reason},
+                           to_timeout(second: 5)
           end)
 
         # The process's own report, and Bandit's.

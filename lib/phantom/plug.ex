@@ -245,13 +245,30 @@ defmodule Phantom.Plug do
     |> validate_protocol_request()
     |> cors_preflight(config)
     |> cors_headers(config)
-    |> connect(config)
-    |> dispatch(config)
+    |> serve(config)
   end
 
-  defp connect(%Plug.Conn{halted: true} = conn, _opts), do: conn
+  defp serve(%Plug.Conn{halted: true} = conn, _opts), do: conn
 
-  defp connect(conn, opts) do
+  # This process may serve another client's request next, so the session's
+  # `pid` is a relay that ends with this response.
+  defp serve(conn, opts) do
+    relay = Session.Relay.start()
+    monitor = Process.monitor(relay)
+    Phantom.Tracker.put_address(relay)
+
+    try do
+      conn
+      |> connect(relay, opts)
+      |> dispatch(opts)
+    after
+      Process.demonitor(monitor, [:flush])
+      Phantom.Tracker.delete_address()
+      Session.Relay.stop(relay)
+    end
+  end
+
+  defp connect(conn, relay, opts) do
     router = opts[:router]
     if not Cache.initialized?(router), do: Cache.register(router)
 
@@ -264,8 +281,8 @@ defmodule Phantom.Plug do
       Session.new(session_id,
         pubsub: opts[:pubsub],
         tracked: true,
-        transport_pid: conn.owner,
-        pid: self(),
+        transport_pid: self(),
+        pid: relay,
         mcp_session_id: unused_session_id(conn),
         protocol_version: mcp_header(conn, "mcp-protocol-version"),
         router: router,

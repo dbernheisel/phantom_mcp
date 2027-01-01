@@ -654,12 +654,20 @@ defmodule Phantom.A2A.Plug do
     end
   end
 
+  # No stream of an A2A request takes what is sent to its session, and this
+  # process may serve an MCP request next.
+  defp ended_relay do
+    relay = Phantom.Session.Relay.start()
+    Phantom.Session.Relay.stop(relay)
+    relay
+  end
+
   defp connect(conn, opts) do
     session =
       Phantom.Session.new(nil,
         router: opts.router,
         pubsub: opts.pubsub,
-        pid: self(),
+        pid: ended_relay(),
         transport_pid: conn.owner
       )
 

@@ -24,6 +24,11 @@ defmodule Phantom.A2A.PlugTest.Research do
   def handle_message(%Message{parts: [%Part{text: "done"}]}, ctx),
     do: {:reply, Task.submitted(ctx, status: %TaskStatus{state: :completed}), ctx}
 
+  def handle_message(%Message{parts: [%Part{text: "session"}]}, ctx) do
+    send(ctx.assigns.test, {:session, ctx.session})
+    {:reply, Message.agent("sent"), ctx}
+  end
+
   def handle_message(%Message{parts: [%Part{text: "explode"}]}, _ctx), do: raise("boom")
   def handle_message(%Message{parts: [%Part{text: "invalid"}]}, _ctx), do: :nope
 
@@ -664,6 +669,19 @@ defmodule Phantom.A2A.PlugTest do
 
       assert {_, %{"error" => %{"code" => -32004}}} =
                rpc("/a2a/research", "SendStreamingMessage", %{"message" => message})
+    end
+  end
+
+  describe "the session" do
+    # A connection's process may serve an MCP request next.
+    test "leaves nothing for the process that served the request" do
+      send_message("/a2a/research", "session")
+      assert_received {:session, session}
+
+      Phantom.Session.notify(session, %{jsonrpc: "2.0", method: "notifications/late"})
+      Phantom.ClientLogger.log(session, :error, "late", "app")
+
+      refute_received {:"$gen_cast", _message}
     end
   end
 

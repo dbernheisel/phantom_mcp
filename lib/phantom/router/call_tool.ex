@@ -4,22 +4,7 @@ defmodule Phantom.Router.CallTool do
   # session the tool would answer, like `Phantom.Test.call_tool/4` does.
 
   alias Phantom.{Cache, Request, Session, Telemetry}
-
-  # Casts a tool may send its session (see `Phantom.Session.handle_cast/2`).
-  @session_casts [:finish, :ping, :tools_updated, :prompts_updated, :resources_updated]
-  @session_cast_tags [
-    :send,
-    :notify,
-    :log,
-    :log_legacy,
-    :progress,
-    :respond,
-    :release_worker,
-    :subscribe_resource,
-    :unsubscribe_resource,
-    :resource_updated,
-    :set_log_level
-  ]
+  alias Phantom.Session.Relay
 
   def call(%Session{router: router} = session, name, args, opts) do
     if not Cache.initialized?(router), do: Cache.register(router)
@@ -38,21 +23,23 @@ defmodule Phantom.Router.CallTool do
     }
 
     request = %{request | call: Telemetry.start_call(request)}
-    session = %{session | pid: self(), request: request}
+    # The caller may be a process that goes on to serve a session.
+    relay = Relay.start()
+    session = %{session | pid: relay, request: request}
     timeout = Keyword.get(opts, :timeout, :timer.seconds(60))
 
     try do
       router.dispatch_method(["tools/call", params, request, session])
       |> case do
         {:reply, result, _session} -> {:ok, result}
-        {:noreply, _session} -> await(request.id, deadline(timeout), opts[:on_progress])
+        {:noreply, _session} -> await(relay, request.id, deadline(timeout), opts[:on_progress])
         {:error, error, _session} -> {:error, error}
         {:error, error} -> {:error, error}
       end
       |> tap(&Telemetry.answered(request, session, payload(&1)))
       |> fetch_task(router, session)
     after
-      drain(request.id)
+      Relay.stop(relay)
     end
   end
 
@@ -81,35 +68,20 @@ defmodule Phantom.Router.CallTool do
 
   defp fetch_task(result, _router, _session), do: result
 
-  defp await(request_id, deadline, on_progress) do
+  defp await(relay, request_id, deadline, on_progress) do
     receive do
-      {:"$gen_cast", {:respond, ^request_id, %{result: result}}} ->
+      {Relay, ^relay, {:"$gen_cast", {:respond, ^request_id, %{result: result}}}} ->
         {:ok, result}
 
-      {:"$gen_cast", {:respond, ^request_id, %{error: error}}} ->
+      {Relay, ^relay, {:"$gen_cast", {:respond, ^request_id, %{error: error}}}} ->
         {:error, error}
 
-      {:"$gen_cast", {:progress, _token, progress, total, message}}
+      {Relay, ^relay, {:"$gen_cast", {:progress, _token, progress, total, message}}}
       when is_function(on_progress, 3) ->
         on_progress.(progress, total, message)
-        await(request_id, deadline, on_progress)
+        await(relay, request_id, deadline, on_progress)
     after
       remaining(deadline) -> {:error, :timeout}
-    end
-  end
-
-  defp drain(request_id) do
-    receive do
-      {:"$gen_cast", {:respond, ^request_id, _response}} ->
-        drain(request_id)
-
-      {:"$gen_cast", msg} when msg in @session_casts ->
-        drain(request_id)
-
-      {:"$gen_cast", msg} when is_tuple(msg) and elem(msg, 0) in @session_cast_tags ->
-        drain(request_id)
-    after
-      0 -> :ok
     end
   end
 
