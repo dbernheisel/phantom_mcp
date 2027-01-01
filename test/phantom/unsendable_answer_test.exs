@@ -20,6 +20,17 @@ defmodule Phantom.UnsendableAnswerTest do
     def item(_params, session), do: {:reply, Phantom.Resource.text(<<255>>), session}
   end
 
+  defmodule AgentRouter.Helper do
+    use Phantom.A2A.Agent, name: "Helper", description: "Helps"
+    def handle_message(_message, ctx), do: {:reply, Phantom.A2A.Message.agent("ok"), ctx}
+  end
+
+  defmodule AgentRouter do
+    use Phantom.Router, name: "UnsendableAgent", vsn: "1.0"
+    agent "helper", __MODULE__.Helper
+    def connect(session, %{method: "PUT"}), do: {:ok, session}
+  end
+
   @meta %{
     "io.modelcontextprotocol/protocolVersion" => "2026-07-28",
     "io.modelcontextprotocol/clientInfo" => %{"name" => "test", "version" => "1"},
@@ -114,6 +125,30 @@ defmodule Phantom.UnsendableAnswerTest do
         post(port, "tools/call", "binary", %{name: "binary", arguments: %{}}, headers)
       end)
 
+    assert log =~ "FunctionClauseError"
+    refute log =~ "s3cret"
+  end
+
+  test "nor in an A2A agent's request" do
+    body = %{"jsonrpc" => "2.0", "id" => 1, "method" => "GetTask", "params" => %{"id" => "1"}}
+
+    conn =
+      Plug.Test.conn(:post, "/helper")
+      |> Map.merge(%{body_params: body, params: body})
+      |> Plug.Conn.put_req_header("authorization", "Bearer s3cret")
+      |> Plug.Conn.put_req_header("content-type", "application/json")
+      |> Plug.Conn.put_req_header("a2a-version", "1.0")
+
+    opts = Phantom.A2A.Plug.init(router: __MODULE__.AgentRouter, validate_origin: false)
+
+    {exception, stacktrace} =
+      try do
+        Phantom.A2A.Plug.call(conn, opts)
+      rescue
+        exception -> {exception, __STACKTRACE__}
+      end
+
+    log = Exception.format(:error, exception, stacktrace)
     assert log =~ "FunctionClauseError"
     refute log =~ "s3cret"
   end

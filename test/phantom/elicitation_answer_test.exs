@@ -90,6 +90,13 @@ defmodule Phantom.ElicitationAnswerTest do
       do: {:noreply, Session.elicit(session, @form, state: :asked)}
 
     def doc(params, session), do: {:reply, Phantom.Resource.text(inspect(params)), session}
+
+    resource "act:///:action", :act_on
+
+    def act_on(_params, %Session{state: nil} = session),
+      do: {:noreply, Session.elicit(session, @form, state: :asked)}
+
+    def act_on(params, session), do: {:reply, Phantom.Resource.text(inspect(params)), session}
   end
 
   defmodule OtherRouter do
@@ -205,13 +212,30 @@ defmodule Phantom.ElicitationAnswerTest do
     end
   end
 
-  test "a declined question leaves the tool's own fields as they were" do
-    arguments = %{"action" => "start"}
-    assert %{requestState: token} = call("act", arguments)
-    declined = %{"elicitation" => %{"action" => "decline", "admin" => true}}
-    extra = %{"requestState" => token, "inputResponses" => declined}
+  describe "a declined question" do
+    @declined %{"action" => "decline", "content" => %{"table" => "reports"}, "admin" => true}
 
-    assert %{content: [%{text: ~s(%{"action" => "start"})}]} = call("act", arguments, extra)
+    test "reaches the handler as declined, without content" do
+      extra = %{"requestState" => ask(%{}), "inputResponses" => %{"elicitation" => @declined}}
+      assert %{content: [%{text: text}]} = call("ask", %{}, extra)
+      assert text == inspect(%{"action" => "decline"})
+    end
+
+    test "ends the call when the tool's own argument would hide it" do
+      arguments = %{"action" => "start"}
+      assert %{requestState: token} = call("act", arguments)
+      extra = %{"requestState" => token, "inputResponses" => %{"elicitation" => @declined}}
+
+      assert %{isError: true, content: [%{text: text}]} = call("act", arguments, extra)
+      assert text =~ "declined"
+    end
+
+    test "ends the read when a part of the resource's URI would hide it" do
+      params = %{"uri" => "act:///start"}
+      assert %{requestState: token} = dispatch("resources/read", params)
+      extra = %{"requestState" => token, "inputResponses" => %{"elicitation" => @declined}}
+      assert %{code: -32602} = dispatch("resources/read", Map.merge(params, extra))
+    end
   end
 
   test "a tool called by another doesn't get the state of its question" do

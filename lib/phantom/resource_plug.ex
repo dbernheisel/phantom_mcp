@@ -57,9 +57,16 @@ defmodule Phantom.ResourcePlug do
         [path_params, session]
       end
 
+    # Like `Phantom.Router.merge_answer/4`, the URI mustn't hide a refusal.
+    hides_refusal? =
+      is_map_key(fake_conn.path_params, "action") and
+        Phantom.Router.refused_input?(session.request)
+
     result =
       try do
-        apply(handler, function, args)
+        if hides_refusal?,
+          do: {:error, Request.invalid_params(%{elicit: "The question was declined"})},
+          else: apply(handler, function, args)
       rescue
         _e in FunctionClauseError ->
           {:error,

@@ -2887,6 +2887,10 @@ defmodule Phantom.Router do
   def input_response_args(%Request{} = request),
     do: request |> input_response() |> elicit_response_args()
 
+  # Whether the client declined the question that the request answers.
+  @doc false
+  def refused_input?(%Request{} = request), do: request |> input_response() |> refused?()
+
   defp input_response(%Request{params: %{"inputResponses" => %{} = responses}} = request),
     do: if(is_binary(request_state(request)), do: responses["elicitation"])
 
@@ -2898,15 +2902,22 @@ defmodule Phantom.Router do
     {own, extra} =
       response |> elicit_response_args() |> Map.split(JSONSchema.field_names(schema))
 
-    # Without content, such as `%{"action" => "decline"}`, it fills in no field.
-    if own == %{} or not match?(%{"content" => %{}}, response) do
-      {:ok, Map.merge(params, extra)}
-    else
-      args = request.params["arguments"] || %{}
+    cond do
+      # The handler couldn't tell the refusal from its own argument, and would
+      # go on as if the question was accepted.
+      own != %{} and refused?(response) ->
+        {:error, ["the question was declined"]}
 
-      with {:ok, validated} <- JSONSchema.maybe_validate(schema, Map.merge(args, own)) do
-        {:ok, params |> Map.merge(Map.take(validated, Map.keys(own))) |> Map.merge(extra)}
-      end
+      # Without content it fills in no field.
+      own == %{} or not match?(%{"content" => %{}}, response) ->
+        {:ok, Map.merge(params, extra)}
+
+      true ->
+        args = request.params["arguments"] || %{}
+
+        with {:ok, validated} <- JSONSchema.maybe_validate(schema, Map.merge(args, own)) do
+          {:ok, params |> Map.merge(Map.take(validated, Map.keys(own))) |> Map.merge(extra)}
+        end
     end
   end
 
@@ -2914,10 +2925,21 @@ defmodule Phantom.Router do
     do: {:ok, Map.merge(params, elicit_response_args(response))}
 
   # A re-entered handler gets the same params on every protocol: the accepted
-  # content, or the response itself when there is none (decline or cancel).
-  defp elicit_response_args(%{"content" => content}) when is_map(content), do: content
-  defp elicit_response_args(%{} = response), do: Map.take(response, ~w[action content])
-  defp elicit_response_args(_response), do: %{}
+  # content, or the action when the client declined or cancelled.
+  defp elicit_response_args(response) when not is_map(response), do: %{}
+
+  defp elicit_response_args(response) do
+    case response do
+      %{"content" => %{} = content} ->
+        if refused?(response), do: Map.take(response, ["action"]), else: content
+
+      _ ->
+        Map.take(response, ~w[action content])
+    end
+  end
+
+  defp refused?(%{"action" => action}), do: action != "accept"
+  defp refused?(_response), do: false
 
   @doc false
   def task_request(router, method, params, session) do

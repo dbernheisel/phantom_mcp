@@ -240,6 +240,10 @@ defmodule Phantom.A2A.Plug do
          {:ok, agent} <- resolve_agent(route, segments, params, session, opts) do
       {:ok, session, agent}
     end
+  rescue
+    exception ->
+      # The arguments can be the conn, whose headers hold credentials.
+      reraise exception, Plug.Crypto.prune_args_from_stacktrace(__STACKTRACE__)
   end
 
   defp resolve_agent(%{resolver: nil} = route, _segments, _params, _session, opts),
