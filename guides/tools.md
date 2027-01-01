@@ -24,7 +24,7 @@ defmodule MyApp.MCP.Router do
     field :label, :string, required: true,
       description: "The title of the Question"
 
-    field :description, :string, required: true,
+    field :description, :string, required: true, redact: true,
       description: "About one paragraph of detail that defines the question"
   end
 end
@@ -36,7 +36,7 @@ pattern matching, custom validators, and more:
 
 ```elixir
 tool :search_studies, description: "Search for studies" do
-  field :query, :string, required: true
+  field :query, :string, required: true, redact: true
   field :limit, :integer, default: 10, maximum: 100
   field :status, :string, in: ~w[draft active archived]
   field :tags, {:array, :string}
@@ -47,6 +47,10 @@ tool :search_studies, description: "Search for studies" do
   end
 end
 ```
+
+`redact: true` hides a field's value in what Phantom logs and reports, but not from
+your handler. Use it on what can hold a secret or personal data, such as free text. See
+[Redacting sensitive arguments](#redacting-sensitive-arguments).
 
 You can also use the map-based `input_schema` option for full control over
 the JSON Schema. Clients receive the map as given, so any JSON Schema keyword
@@ -62,7 +66,7 @@ It works with or without a `do` block:
 Greet someone by name.
 """
 tool :greet do
-  field :name, :string, required: true
+  field :name, :string, required: true, redact: true
 end
 
 @description """
@@ -81,8 +85,8 @@ tool :create_question, MyApp.MCP,
 
 ### Redacting sensitive arguments
 
-Mark a field that holds a secret, such as a token or a card number, with
-`redact: true`:
+Mark a field that holds a secret or personal data, such as a token, a card
+number or a person's name, with `redact: true`:
 
 ```elixir
 tool :connect_account, description: "Connect an account" do
@@ -90,7 +94,7 @@ tool :connect_account, description: "Connect an account" do
   field :region, :string
 
   field :card, :map do
-    field :holder, :string
+    field :holder, :string, redact: true
     field :number, :string, redact: true
   end
 end
@@ -123,9 +127,12 @@ Some places still show the real value:
 - The arguments your handler receives are a plain map. Log
   `session.request` instead of them, and leave the values out of the messages
   and results you write.
+- What you pass to `Phantom.Session.elicit/3`. `inspect/1` of the session shows its
+  state, and the `[:phantom, :elicitation, :requested]` event has the question's
+  message, which the Runtime Dashboard's history can store.
 - Phoenix logs each request's parameters. Add the names of your fields to
   [`:filter_parameters`](https://hexdocs.pm/phoenix/Phoenix.Logger.html#module-parameter-filtering):
-  `config :phoenix, :filter_parameters, ["password", "token", "number"]`.
+  `config :phoenix, :filter_parameters, ["password", "token", "holder", "number"]`.
 - Telemetry events with a `conn` in their metadata carry the request's body in
   it.
 - When an [A2A](a2a.md) client calls the tool, the A2A message and the

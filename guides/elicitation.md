@@ -23,8 +23,12 @@ use Phantom.Router,
   request_state_salt: "myapp request_state v1"
 
 tool :delete_file, description: "Delete a file after confirming with the user" do
-  field :path, :string, required: true
+  field :path, :string, required: true, redact: true
 end
+
+# The user declined or cancelled. Keep this clause first.
+def delete_file(%{"action" => _}, %Phantom.Session{state: %{step: :confirming}} = session),
+  do: {:reply, Tool.text("Cancelled"), session}
 
 # Resume clause — runs on the second invocation under either protocol
 def delete_file(
@@ -35,8 +39,12 @@ def delete_file(
   {:reply, Tool.text("Deleted #{path}"), session}
 end
 
-def delete_file(%{"confirm" => _}, session),
+def delete_file(_params, %Phantom.Session{state: %{step: :confirming}} = session),
   do: {:reply, Tool.text("Cancelled"), session}
+
+# The model may not answer for the user
+def delete_file(%{"confirm" => _}, session),
+  do: {:reply, Tool.error("Don't send confirm: the user is asked"), session}
 
 # First-call clause — ask the user
 def delete_file(%{"path" => path}, session) do
@@ -53,6 +61,14 @@ def delete_file(%{"path" => path}, session) do
    )}
 end
 ```
+
+Phantom merges the answer into the call's own arguments. When the user declines, or the
+client's answer is empty, a `confirm` that the model sent is still there. So refuse the
+question's fields in the first call, and handle `"action"` before any clause that acts.
+
+`redact: true` masks the path in the call's arguments, but not where the handler
+copies it: the question's `message` and `:state`. Logs and telemetry can show those, so
+leave a secret out of both.
 
 Under `2026-07-28` the call returns an `input_required` result with an
 encrypted `requestState` blob; any node can serve the follow-up. Under

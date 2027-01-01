@@ -1,8 +1,9 @@
 # Phantom Runtime Dashboard
 
-A read-only Phoenix LiveView dashboard of your running application, for people.
+A Phoenix LiveView dashboard of your running application, for people.
 It shows what [Phantom](https://hexdocs.pm/phantom_mcp)'s runtime tools show an
-agent.
+agent. Its own pages have no actions that change your application, but pages you
+add can, such as to kill a process with `allow_destructive_actions: true`.
 
 ```elixir
 def deps do

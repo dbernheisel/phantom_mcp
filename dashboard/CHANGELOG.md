@@ -1,6 +1,6 @@
 ## Unreleased
 
-- New: `runtime_dashboard`, a router macro that mounts the Runtime Dashboard: read-only
+- New: `runtime_dashboard`, a router macro that mounts the Runtime Dashboard:
   LiveView pages of your running nodes. It has no login, so your router must enforce who may
   open it. The [Runtime Dashboard](https://hexdocs.pm/phantom_mcp/runtime_dashboard.html)
   guide describes each page and option.
@@ -51,5 +51,6 @@
   `Phantom.Dashboard.History.Store`.
 - New: options of `runtime_dashboard`. `:runtime_opts` passes the pages options of
   `Phantom.Tools.Runtime`. `:additional_pages` shows pages made for LiveDashboard, and
-  `:allow_destructive_actions` lets those offer actions that change something. `:tracing`
-  lets Trace and Call latency trace your nodes, and is off by default.
+  `:allow_destructive_actions` lets those offer actions that change something, and lets
+  LiveDashboard's details of a process kill it. `:tracing` lets Trace and Call latency trace your
+  nodes. Both are off by default.

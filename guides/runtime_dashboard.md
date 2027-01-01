@@ -5,7 +5,17 @@ application. The Runtime Dashboard shows people the same: Phoenix LiveView
 pages, in a package of their own, `phantom_mcp_dashboard`, so that
 `phantom_mcp` doesn't depend on LiveView. It doesn't need an MCP router.
 
-It's read-only: it changes nothing in the node it shows.
+The dashboard's own pages have no actions that change your application. Two options,
+both off by default, allow more:
+
+- `allow_destructive_actions: true` lets
+  [pages you add](#livedashboard-pages) offer actions that change the running
+  system. Anyone who can open such a page can then also kill any process, from
+  LiveDashboard's details of a process.
+- `tracing: true` lets people trace your nodes, which adds load while a trace runs.
+
+An added page is your own code or a dependency's, so it can change something even
+without the option.
 
 ## Installation
 

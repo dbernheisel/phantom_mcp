@@ -8,7 +8,7 @@ defmodule Phantom.Dashboard.MixProject do
       app: :phantom_mcp_dashboard,
       version: "0.1.0",
       elixir: "~> 1.19",
-      description: "Phantom's Runtime Dashboard: a read-only Phoenix LiveView of a running node",
+      description: "Phantom's Runtime Dashboard: a Phoenix LiveView of a running node",
       deps: deps(),
       docs: docs(),
       elixirc_paths: elixirc_paths(Mix.env()),

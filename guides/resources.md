@@ -106,7 +106,7 @@ Prompts use completion functions the same way; see
 ## Listing resources
 
 `resources/templates/list` lists your templates. `resources/list` lists
-concrete resources, and is empty until you implement
+concrete resources, and answers with an error until you implement
 `c:Phantom.Router.list_resources/2`, returning resource links to the resources
 in your system:
 
