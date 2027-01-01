@@ -495,10 +495,13 @@ defmodule Phantom.Session do
       Phantom.Tracker.subscribe_session(session.id)
       Phantom.Tracker.subscribe_listen(session.principal, subscription_id)
 
-      session.router
-      |> Phantom.Router.resolve_resources(session, Map.get(filter, "resourceSubscriptions", []))
-      |> then(&Phantom.Router.authorize_resource_subscriptions(session.router, &1, session))
-      |> Enum.each(&Phantom.Tracker.subscribe_resource/1)
+      resources =
+        session.router
+        |> Phantom.Router.resolve_resources(session, Map.get(filter, "resourceSubscriptions", []))
+        |> then(&Phantom.Router.authorize_resource_subscriptions(session.router, &1, session))
+
+      Enum.each(resources, &Phantom.Tracker.subscribe_resource/1)
+      uris = Enum.map(resources, fn {uri, _params, _template} -> uri end)
 
       task_ids =
         Phantom.Router.authorize_task_subscriptions(
@@ -508,7 +511,12 @@ defmodule Phantom.Session do
         )
 
       Enum.each(task_ids, &Phantom.Tracker.subscribe_task/1)
-      filter = filter |> Map.delete("taskIds") |> maybe_put_subscription("taskIds", task_ids)
+
+      filter =
+        filter
+        |> Map.drop(["resourceSubscriptions", "taskIds"])
+        |> maybe_put_subscription("resourceSubscriptions", uris)
+        |> maybe_put_subscription("taskIds", task_ids)
 
       session = %{
         session

@@ -124,6 +124,9 @@ earlier one, see [what changed since](#from-an-earlier-release-candidate).
 - Under `2026-07-28`, a repeated answer to a question asked with `await: true` gets an error
   while the handler still works on the first one. Its stream stayed open with no response.
   (thanks @satoren)
+- `subscriptions/listen` acknowledges only the resources that the stream is subscribed to.
+  It listed those that `authorize_resource_subscriptions/2` refused, and those that don't
+  exist. (thanks @satoren)
 - With `validate_session: true`, a session that another node has just initialized is no
   longer answered with a 404.
 - HTTP batches: one that holds a notification or a client response no longer crashes the

@@ -182,7 +182,7 @@ defmodule Phantom.ResourceSubscriptionAuthorizationTest do
         "id" => "listen:0",
         "method" => "subscriptions/listen",
         "params" => %{
-          "notifications" => %{"resourceSubscriptions" => [alice, bob]},
+          "notifications" => %{"resourceSubscriptions" => [alice, bob, "unknown:///1"]},
           "_meta" => %{
             "io.modelcontextprotocol/protocolVersion" => "2026-07-28",
             "io.modelcontextprotocol/clientCapabilities" => %{}
@@ -194,7 +194,12 @@ defmodule Phantom.ResourceSubscriptionAuthorizationTest do
       |> put_req_header("mcp-method", "subscriptions/listen")
       |> call(Map.new(authz_opts(nil, "alice")))
 
-    assert_notify(%{method: "notifications/subscriptions/acknowledged"})
+    assert_notify(%{
+      method: "notifications/subscriptions/acknowledged",
+      params: %{notifications: acknowledged}
+    })
+
+    assert acknowledged == %{"resourceSubscriptions" => [alice]}
     wait_for_subscriptions([alice])
 
     tracked = Enum.map(Phantom.Tracker.list_resource_listeners(), &elem(&1, 0))
