@@ -49,7 +49,7 @@ defmodule Phantom.Dashboard.MixProject do
     if System.get_env("HEX_BUILD") != "1" and
          File.exists?(Path.expand("../lib/phantom/tools/runtime.ex", __DIR__)),
        do: {:phantom_mcp, path: ".."},
-       else: {:phantom_mcp, "~> 0.10.0-rc.2"}
+       else: {:phantom_mcp, "~> 0.10.0-rc.3"}
   end
 
   @mermaidjs """
