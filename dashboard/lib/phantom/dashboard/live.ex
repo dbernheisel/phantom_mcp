@@ -73,9 +73,21 @@ defmodule Phantom.Dashboard.Live do
     %{path: "ets", title: "Tables", group: "Processes", component: ETS},
     %{path: "ports", title: "Ports", group: "Processes", component: Ports},
     %{path: "errors", title: "Errors", group: "Activity", component: Errors},
-    %{path: "call-latency", title: "Call latency", group: "Activity", component: CallLatency},
+    %{
+      path: "call-latency",
+      title: "Call latency",
+      group: "Activity",
+      component: CallLatency,
+      unavailable_title: "Call latency is off"
+    },
     %{path: "metrics", title: "Metrics", group: "Activity", component: Metrics},
-    %{path: "trace", title: "Trace", group: "Activity", component: Trace},
+    %{
+      path: "trace",
+      title: "Trace",
+      group: "Activity",
+      component: Trace,
+      unavailable_title: "Trace is off"
+    },
     %{path: "phoenix", title: "Phoenix", group: "Libraries", component: Phoenix},
     %{path: "db-pool", title: "DB pool", group: "Libraries", component: DBPool},
     %{path: "db-stats", title: "DB stats", group: "Libraries", component: DBStats},
@@ -85,18 +97,19 @@ defmodule Phantom.Dashboard.Live do
 
   # The pages that need something an application may not have, name or turn on. Phoenix
   # isn't one: the dashboard itself runs on it.
-  @optional [AuthFailures, OS, Metrics, DBPool, DBStats, Oban, Broadway]
+  @optional [AuthFailures, OS, CallLatency, Metrics, Trace, DBPool, DBStats, Oban, Broadway]
 
   @impl true
   def mount(_params, session, socket) do
     {:ok,
      assign(socket,
-       pages: own_pages(session["runtime_opts"]) ++ hosted_pages(session),
+       pages: own_pages(session) ++ hosted_pages(session),
        findings: nil,
        find: nil,
        linked: nil,
        process_order: {"message_queue_len", :desc},
        runtime_opts: session["runtime_opts"],
+       tracing: session["tracing"] == true,
        base_path: session["base_path"],
        live_socket_path: session["live_socket_path"],
        csp_nonces: session["csp_nonces"]
@@ -211,6 +224,7 @@ defmodule Phantom.Dashboard.Live do
           module={@page.component}
           id={@page.path}
           runtime_opts={@runtime_opts}
+          tracing={@tracing}
           map_script={Assets.pele_path(@base_path)}
           tasks_path={path_of("tasks", assigns)}
           trace_path={path_of("session-trace", assigns)}
@@ -248,19 +262,23 @@ defmodule Phantom.Dashboard.Live do
   end
 
   @doc false
-  def own_pages(runtime_opts), do: Enum.map(@pages, &check_available(&1, runtime_opts))
+  def own_pages(session), do: Enum.map(@pages, &check_available(&1, session))
 
-  defp check_available(%{component: component} = page, runtime_opts)
+  defp check_available(%{component: component} = page, session)
        when component in @optional do
-    if available?(component, runtime_opts),
+    if available?(component, session),
       do: page,
       else: Map.put(page, :unavailable, component.how_to_add())
   end
 
-  defp check_available(page, _runtime_opts), do: page
+  defp check_available(page, _session), do: page
 
-  defp available?(Metrics, runtime_opts), do: Metrics.available?(runtime_opts)
-  defp available?(component, _runtime_opts), do: component.available?()
+  defp available?(Metrics, session), do: Metrics.available?(session["runtime_opts"])
+
+  defp available?(component, session) when component in [CallLatency, Trace],
+    do: session["tracing"] == true
+
+  defp available?(component, _session), do: component.available?()
 
   # Nil for a page the dashboard doesn't have.
   defp path_of(path, %{pages: pages, base_path: base_path, node: node}) do

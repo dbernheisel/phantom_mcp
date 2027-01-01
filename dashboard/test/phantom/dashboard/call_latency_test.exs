@@ -45,6 +45,30 @@ defmodule Phantom.Dashboard.CallLatencyTest do
     end)
   end
 
+  test "is off, and starts nothing, until the router turns tracing on" do
+    start_supervised!({Billing, MyApp.Billing})
+    view = open("/hurried/call-latency")
+
+    assert has_element?(
+             view,
+             "nav button[popovertarget=unavailable-call-latency]",
+             "Call latency"
+           )
+
+    assert has_element?(view, "#unavailable-call-latency b", "Call latency is off")
+    assert has_element?(view, "main", "tracing: true")
+    refute has_element?(view, "form.start")
+
+    # Whoever can open the page can send what its form would.
+    view
+    |> with_target("main > div")
+    |> render_submit("start_trace", %{"target" => "MyApp.Billing"})
+
+    render_async(view, @timeout)
+
+    refute has_element?(view, "main h2")
+  end
+
   test "times the messages of the GenServer asked for" do
     start_supervised!({Billing, MyApp.Billing})
     Traffic.repeat(fn -> Billing.charge(MyApp.Billing) end)

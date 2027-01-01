@@ -35,6 +35,9 @@ defmodule Phantom.Dashboard.Trace do
   # Of how long a module's calls take, all from one trace.
   @views [{"functions", "Functions"}, {"sequence", "Call sequence"}, {"flame", "Flame graph"}]
 
+  @doc false
+  defdelegate how_to_add, to: Tracing
+
   @impl true
   def mount(socket), do: {:ok, assign(socket, sort: nil, view: "functions")}
 
@@ -100,6 +103,7 @@ defmodule Phantom.Dashboard.Trace do
         </:meta>
         <Tracing.trace_form
           id={@id}
+          tracing={@tracing}
           form={@form}
           label={if @form["mode"] in @module_modes, do: "Module", else: "Process"}
           trace={@trace}
@@ -132,7 +136,7 @@ defmodule Phantom.Dashboard.Trace do
             myself={@myself}
           />
         </Tracing.outcome>
-        <p class="mute">
+        <p :if={@tracing} class="mute">
           Refresh checks whether a trace is running. Only the button starts one, and a node runs
           one at a time.
         </p>

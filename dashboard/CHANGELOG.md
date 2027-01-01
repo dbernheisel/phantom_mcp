@@ -51,4 +51,5 @@
   `Phantom.Dashboard.History.Store`.
 - New: options of `runtime_dashboard`. `:runtime_opts` passes the pages options of
   `Phantom.Tools.Runtime`. `:additional_pages` shows pages made for LiveDashboard, and
-  `:allow_destructive_actions` lets those offer actions that change something.
+  `:allow_destructive_actions` lets those offer actions that change something. `:tracing`
+  lets Trace and Call latency trace your nodes, and is off by default.

@@ -6,6 +6,9 @@ defmodule Phantom.Dashboard.Tracing do
   #
   # LiveView sends a form's phx-change again when it reconnects, never its
   # phx-submit, so a deploy doesn't start a trace either.
+  #
+  # The dashboard passes `tracing`, its router's option. A page in a host's own
+  # LiveView has none, and can trace, since the host chose to show it.
   use Phoenix.Component
 
   import Phantom.Dashboard.Components
@@ -20,6 +23,7 @@ defmodule Phantom.Dashboard.Tracing do
 
   def update(assigns, socket, form) do
     socket
+    |> assign_new(:tracing, fn -> true end)
     |> assign_new(:form, fn -> form end)
     |> assign_new(:problem, fn -> nil end)
     |> assign_new(:trace, fn -> %AsyncResult{} end)
@@ -31,6 +35,10 @@ defmodule Phantom.Dashboard.Tracing do
   what to run, `{:ok, runtime_function, args}`, or `{:error, problem}`.
   """
   def handle_event("change_target", params, socket, _prepare), do: put_form(socket, params)
+
+  # Its form isn't shown then, but whoever can open the page can still send this.
+  def handle_event("start_trace", _params, %{assigns: %{tracing: false}} = socket, _prepare),
+    do: socket
 
   # The page runs one at a time too.
   def handle_event("start_trace", _params, %{assigns: %{trace: %{loading: loading}}} = socket, _)
@@ -135,7 +143,14 @@ defmodule Phantom.Dashboard.Tracing do
     end
   end
 
+  @doc "What turns tracing on, for the sidebar and the pages."
+  def how_to_add,
+    do:
+      "A trace costs a running node some work. Set tracing: true on runtime_dashboard to allow it."
+
+  @doc "The form that starts a trace, or what allows it."
   attr :id, :string, required: true, doc: "the page's own id"
+  attr :tracing, :boolean, required: true
   attr :form, :map, required: true
   attr :label, :string, required: true, doc: "of the target"
   attr :trace, AsyncResult, required: true
@@ -145,6 +160,12 @@ defmodule Phantom.Dashboard.Tracing do
   attr :myself, :any, required: true
   slot :inner_block, doc: "what comes before the target"
   slot :after_target
+
+  def trace_form(%{tracing: false} = assigns) do
+    ~H"""
+    <p>{how_to_add()}</p>
+    """
+  end
 
   def trace_form(assigns) do
     ~H"""

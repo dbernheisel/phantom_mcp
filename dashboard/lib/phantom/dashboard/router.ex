@@ -31,7 +31,8 @@ defmodule Phantom.Dashboard.Router do
     allow_destructive_actions: false,
     live_session_name: :runtime_dashboard,
     live_socket_path: "/live",
-    runtime_opts: []
+    runtime_opts: [],
+    tracing: false
   ]
 
   @doc """
@@ -58,6 +59,9 @@ defmodule Phantom.Dashboard.Router do
     with, such as `[timeout: 2_000, env_keys: ["RELEASE_NAME"]]`. They're kept
     in the page's signed session, which its viewer can decode, so never put a
     secret or a function in them. Default: none.
+  - `:tracing` - whether Trace and Call latency can trace your nodes. A trace
+    costs the node it runs on some work, and whoever may open the dashboard can
+    start one. Default: `false`.
   - `:additional_pages` - pages made for LiveDashboard to show beside the
     dashboard's own, as `Phoenix.LiveDashboard.Router.live_dashboard/2` takes
     them: `[checkouts: MyAppWeb.CheckoutsPage]`, or
@@ -126,7 +130,8 @@ defmodule Phantom.Dashboard.Router do
       nonce_keys(opts[:csp_nonce_assign_key]),
       opts[:runtime_opts],
       pages,
-      opts[:allow_destructive_actions]
+      opts[:allow_destructive_actions],
+      opts[:tracing]
     ]
 
     [own, hosted] =
@@ -148,7 +153,16 @@ defmodule Phantom.Dashboard.Router do
   # The paths of the dashboard and of its socket, as the browser sees them: with
   # the endpoint's own path, and for the dashboard, its scope's params filled in.
   # The dashboard's is empty at the root, since a link to `//page` is another host.
-  def __session__(conn, kind, live_socket_path, nonce_keys, runtime_opts, pages, destructive?) do
+  def __session__(
+        conn,
+        kind,
+        live_socket_path,
+        nonce_keys,
+        runtime_opts,
+        pages,
+        destructive?,
+        tracing?
+      ) do
     mounted_at = Enum.drop(conn.path_info, -page_depth(kind, conn.path_params))
 
     %{
@@ -157,7 +171,8 @@ defmodule Phantom.Dashboard.Router do
       "csp_nonces" => Map.new(nonce_keys, fn {tag, key} -> {tag, conn.assigns[key]} end),
       "runtime_opts" => runtime_opts,
       "additional_pages" => HostedPages.init(pages),
-      "allow_destructive_actions" => destructive?
+      "allow_destructive_actions" => destructive?,
+      "tracing" => tracing?
     }
   end
 

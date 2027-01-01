@@ -37,6 +37,9 @@ defmodule Phantom.Dashboard.CallLatency do
   ]
   @default_sorts %{messages: nil, callers: {"blocked_total_us", :desc}}
 
+  @doc false
+  defdelegate how_to_add, to: Tracing
+
   @impl true
   def mount(socket), do: {:ok, assign(socket, sorts: @default_sorts)}
 
@@ -81,6 +84,7 @@ defmodule Phantom.Dashboard.CallLatency do
         </:meta>
         <Tracing.trace_form
           id={@id}
+          tracing={@tracing}
           form={@form}
           label="GenServer"
           trace={@trace}
@@ -101,7 +105,9 @@ defmodule Phantom.Dashboard.CallLatency do
             myself={@myself}
           />
         </Tracing.outcome>
-        <p class="mute">Refresh checks whether a trace is running. Only the button starts one.</p>
+        <p :if={@tracing} class="mute">
+          Refresh checks whether a trace is running. Only the button starts one.
+        </p>
       </.page>
     </div>
     """

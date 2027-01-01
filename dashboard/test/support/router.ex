@@ -43,7 +43,9 @@ defmodule Phantom.DashboardTest.Router do
   scope "/" do
     pipe_through :browser
 
-    runtime_dashboard "/runtime", runtime_opts: [env_keys: ["DASHBOARD_TEST"]] ++ @quick
+    runtime_dashboard "/runtime",
+      tracing: true,
+      runtime_opts: [env_keys: ["DASHBOARD_TEST"]] ++ @quick
 
     # Long enough for this node to answer, for a test with one that never does.
     runtime_dashboard "/hurried",
@@ -54,6 +56,7 @@ defmodule Phantom.DashboardTest.Router do
 
     runtime_dashboard "/hosting",
       live_session_name: :hosting_runtime_dashboard,
+      tracing: true,
       runtime_opts: [timeout: 1_000, metrics: Phantom.DashboardTest.Metrics] ++ @quick,
       additional_pages: @additional_pages
   end

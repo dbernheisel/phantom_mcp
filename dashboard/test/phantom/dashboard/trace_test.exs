@@ -52,6 +52,28 @@ defmodule Phantom.Dashboard.TraceTest do
     Traffic.repeat(fn -> Billing.charge(MyApp.Billing) end)
   end
 
+  test "is off, and starts nothing, until the router turns tracing on" do
+    start_supervised!({Billing, MyApp.Billing})
+    view = open("/hurried/trace")
+
+    assert has_element?(view, "nav button[popovertarget=unavailable-trace]", "Trace")
+    assert has_element?(view, "#unavailable-trace b", "Trace is off")
+    assert has_element?(view, "main", "tracing: true")
+    refute has_element?(view, "form.start")
+
+    # Whoever can open the page can send what its form would.
+    view
+    |> with_target("main > div")
+    |> render_submit("start_trace", %{
+      "mode" => "calls",
+      "target" => "Phantom.DashboardTest.Billing"
+    })
+
+    render_async(view, @timeout)
+
+    refute has_element?(view, "main h2")
+  end
+
   test "counts the calls to a module's functions" do
     busy_billing()
     view = open_with_traffic()

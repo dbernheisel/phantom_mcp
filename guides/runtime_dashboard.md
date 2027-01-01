@@ -116,6 +116,7 @@ dashboard doesn't have it, the page is dimmed in the sidebar and says what to
 add when picked:
 
 - **Auth failures** is off until you [turn it on](#auth-failures).
+- **Trace** and **Call latency** are off until you [turn them on](#call-latency-and-trace).
 - **OS** needs `os_mon`. Add it in `mix.exs`:
 
   ```elixir
@@ -707,6 +708,13 @@ until you pick the page's button. Opening the page, **Refresh** and picking a
 node only check whether a trace is running. A trace takes 5 seconds, or less
 with `:max_window_ms`, and stops early after `:max_events` events. A node runs
 one at a time, whoever starts it, an agent's `runtime_trace` included.
+
+They're off by default. Turn them on if everyone who may open the dashboard may
+trace your nodes:
+
+```elixir
+runtime_dashboard "/runtime", tracing: true
+```
 
 - **Call latency** takes a GenServer, by its registered name or pid. It times
   each kind of message: how long it waited in the mailbox and how long the
