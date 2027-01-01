@@ -26,10 +26,6 @@ tool :delete_file, description: "Delete a file after confirming with the user" d
   field :path, :string, required: true, redact: true
 end
 
-# The user declined or cancelled. Keep this clause first.
-def delete_file(%{"action" => _}, %Phantom.Session{state: %{step: :confirming}} = session),
-  do: {:reply, Tool.text("Cancelled"), session}
-
 # Resume clause — runs on the second invocation under either protocol
 def delete_file(
       %{"confirm" => "yes"},
@@ -39,12 +35,9 @@ def delete_file(
   {:reply, Tool.text("Deleted #{path}"), session}
 end
 
+# Anything else, such as a declined question, arrives here
 def delete_file(_params, %Phantom.Session{state: %{step: :confirming}} = session),
   do: {:reply, Tool.text("Cancelled"), session}
-
-# The model may not answer for the user
-def delete_file(%{"confirm" => _}, session),
-  do: {:reply, Tool.error("Don't send confirm: the user is asked"), session}
 
 # First-call clause — ask the user
 def delete_file(%{"path" => path}, session) do
@@ -62,9 +55,11 @@ def delete_file(%{"path" => path}, session) do
 end
 ```
 
-Phantom merges the answer into the call's own arguments. When the user declines, or the
-client's answer is empty, a `confirm` that the model sent is still there. So refuse the
-question's fields in the first call, and handle `"action"` before any clause that acts.
+Phantom merges the answer into the call's own arguments. When the user declines or
+cancels, they have an `"action"` instead of an answer. Only the user can answer: Phantom
+refuses a call whose own arguments have a field that the question asks for, unless the tool
+declares a field of that name. So don't ask for one that it declares when you need the
+user's word.
 
 `redact: true` masks the path in the call's arguments, but not where the handler
 copies it: the question's `message` and `:state`. Logs and telemetry can show those, so

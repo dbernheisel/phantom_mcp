@@ -34,6 +34,61 @@ defmodule Phantom.ElicitationAnswerTest do
 
     def ask(_params, session), do: {:noreply, Session.elicit(session, @form, state: :asked)}
 
+    @confirm Elicit.form(%{
+               message: "Delete it?",
+               requested_schema: [%{name: "confirm", type: :string, required: true}]
+             })
+
+    tool :delete, description: "Deletes, once the user confirms" do
+      field :id, :integer
+    end
+
+    def delete(%{"confirm" => "yes"}, %Session{state: :asked} = session),
+      do: {:reply, Tool.text("deleted"), session}
+
+    def delete(%{"action" => "accept"}, %Session{state: :asked} = session),
+      do: {:reply, Tool.text("deleted"), session}
+
+    def delete(_params, %Session{state: :asked} = session),
+      do: {:reply, Tool.text("kept"), session}
+
+    def delete(_params, session),
+      do: {:noreply, Session.elicit(session, @confirm, state: :asked)}
+
+    tool :delete_by_hand, description: "Asks with a result of its own"
+
+    def delete_by_hand(_params, session) do
+      requests = Elicit.to_input_requests(@confirm)
+      {:reply, Tool.input_required(input_requests: requests, state: :asked), session}
+    end
+
+    tool :delete_twice, description: "Asks the same twice" do
+      field :id, :integer
+    end
+
+    def delete_twice(%{"confirm" => "yes"}, %Session{state: :again} = session),
+      do: {:reply, Tool.text("deleted"), session}
+
+    def delete_twice(%{"confirm" => "yes"}, %Session{state: :asked} = session),
+      do: {:noreply, Session.elicit(session, @confirm, state: :again)}
+
+    def delete_twice(_params, session),
+      do: {:noreply, Session.elicit(session, @confirm, state: :asked)}
+
+    tool :delegate, description: "Calls a tool that asks, with its own arguments" do
+      field :arguments, :map
+    end
+
+    def delegate(%{"arguments" => arguments}, session) do
+      result = Phantom.Router.call_tool(session, "delete", arguments)
+      {:reply, Tool.text(inspect(result)), session}
+    end
+
+    prompt :delete_prompt, arguments: [%{name: "id"}], description: "Asks to confirm"
+
+    def delete_prompt(_params, session),
+      do: {:noreply, Session.elicit(session, @confirm, state: :asked)}
+
     tool :sign_in, description: "Asks to open a page"
 
     def sign_in(_params, %Session{state: %{elicitation_ids: [_id]}} = session),
@@ -219,6 +274,64 @@ defmodule Phantom.ElicitationAnswerTest do
 
       assert %{contents: [%{text: text}]} = dispatch("resources/read", Map.merge(params, extra))
       assert text == inspect(%{"id" => "ask", "table" => "reports"})
+    end
+  end
+
+  describe "arguments that answer a question for the user" do
+    for name <- ~w[delete delete_by_hand],
+        forged <- [%{"confirm" => "yes"}, %{"action" => "accept"}] do
+      test "#{inspect(forged)} ends a call of #{name}, and is never asked" do
+        assert %{isError: true, content: [%{text: text}]} =
+                 call(unquote(name), unquote(Macro.escape(forged)))
+
+        assert text =~ unquote(forged |> Map.keys() |> hd())
+        assert text =~ "the user"
+      end
+    end
+
+    test "end a prompt" do
+      params = %{"name" => "delete_prompt", "arguments" => %{"id" => "1", "confirm" => "yes"}}
+      assert %{code: -32602} = dispatch("prompts/get", params)
+    end
+
+    test "end a call made by another tool" do
+      assert %{content: [%{text: text}]} =
+               call("delegate", %{"arguments" => %{"confirm" => "yes"}})
+
+      assert text =~ "the user"
+    end
+
+    for version <- [nil, "2026-07-28"] do
+      @opts if version, do: [protocol_version: version], else: []
+
+      test "never count as the user's, on #{version || "older protocols"}" do
+        Phantom.Test.start(router: Router)
+        session = Phantom.Test.build_session(Router, @opts)
+
+        for answer <- [
+              %{"action" => "decline"},
+              %{"action" => "cancel"},
+              %{"action" => "accept", "content" => %{}},
+              %{}
+            ] do
+          Phantom.Test.expect_elicit(fn _ -> {:ok, answer} end)
+          result = Phantom.Test.call_tool(session, :delete, %{id: 1, confirm: "yes"})
+          refute inspect(result) =~ "deleted"
+        end
+      end
+
+      test "the user's own still does, also twice, on #{version || "older protocols"}" do
+        Phantom.Test.start(router: Router)
+        session = Phantom.Test.build_session(Router, @opts)
+        yes = %{"action" => "accept", "content" => %{"confirm" => "yes"}}
+        Phantom.Test.expect_elicit(fn _ -> {:ok, yes} end)
+
+        for name <- [:delete, :delete_twice],
+            do:
+              session
+              |> Phantom.Test.call_tool(name, %{id: 1, note: "undeclared"})
+              |> Phantom.Test.assert_tool_text("deleted")
+      end
     end
   end
 

@@ -2567,28 +2567,67 @@ defmodule Phantom.Router do
          _session
        ) do
     session = %{session | pending_elicit: nil}
+    input_required = Tool.input_required(elicit, state)
 
-    if Session.stateless?(session) do
-      if Session.elicitation_supported?(session, elicit) do
-        elicit
-        |> Tool.input_required(state)
-        |> encode_request_state(session)
-        |> respond_to_caller()
-      else
+    cond do
+      answers = answered_by_arguments(input_required, spec, session) ->
+        refuse_answers(kind, answers)
+
+      not Session.stateless?(session) ->
+        process_legacy_reentry(kind, elicit, state, session, spec, params)
+
+      Session.elicitation_supported?(session, elicit) ->
+        input_required |> encode_request_state(session) |> respond_to_caller()
+
+      true ->
         required =
           if elicit.mode == :url,
             do: ["elicitation", "elicitation.url"],
             else: ["elicitation"]
 
         respond_error_to_caller(Request.missing_capability(required))
-      end
-    else
-      process_legacy_reentry(kind, elicit, state, session, spec, params)
     end
   end
 
   defp process_handler_result(kind, result, spec, params, session) do
     finalize_result(kind, result, spec, params, session)
+  end
+
+  # The answer is merged into the arguments, so one that the caller sent for a
+  # field of the question would count as the user's when they decline, or when
+  # the client's answer leaves it out. A field that the tool or prompt declares
+  # is its own, and may be sent.
+  defp answered_by_arguments(%{inputRequests: %{"elicitation" => request}}, spec, session) do
+    asked =
+      case request do
+        %{params: %{requestedSchema: %{properties: properties}}} -> Map.keys(properties)
+        %{"params" => %{"requestedSchema" => %{"properties" => %{} = it}}} -> Map.keys(it)
+        _ -> []
+      end
+
+    arguments = session.request.params["arguments"] || %{}
+    answers = Map.take(arguments, ["action" | Enum.map(asked, &to_string/1)])
+
+    case Map.keys(answers) -- argument_names(spec) do
+      [] -> nil
+      names -> names
+    end
+  end
+
+  defp answered_by_arguments(_result, _spec, _session), do: nil
+
+  defp argument_names(%Tool{input_schema: %JSONSchema{} = schema}),
+    do: JSONSchema.field_names(schema)
+
+  defp argument_names(%Prompt{arguments: arguments}), do: Enum.map(arguments, &to_string(&1.name))
+  defp argument_names(_spec), do: []
+
+  defp refuse_answers(kind, names) do
+    reason = "#{Enum.join(names, ", ")}: only the user can answer this, so call again without it"
+
+    if kind == :tool,
+      do: respond_to_caller(Tool.error("Invalid tool arguments: #{reason}")),
+      else: respond_error_to_caller(Request.invalid_params(%{arguments: reason}))
   end
 
   defp process_legacy_reentry(kind, elicit, state, session, spec, params) do
@@ -2635,9 +2674,13 @@ defmodule Phantom.Router do
     formatted = format_response(kind, result, session)
 
     with :ok <- validate_output(kind, spec, formatted),
-         :ok <- validate_input_required(formatted, session) do
+         :ok <- validate_input_required(formatted, session),
+         {:answers, nil} <- {:answers, answered_by_arguments(formatted, spec, session)} do
       respond_to_caller(encode_request_state(formatted, session))
     else
+      {:answers, names} ->
+        refuse_answers(kind, names)
+
       {:error, errors} when is_list(errors) ->
         respond_to_caller(Tool.error("Invalid tool output: #{Enum.join(errors, "; ")}"))
 
