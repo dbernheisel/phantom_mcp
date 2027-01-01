@@ -8,6 +8,27 @@ defmodule Phantom.StdioTest.WebhookRouter do
   def connect(session, _context), do: {:ok, Phantom.Session.put_principal(session, "local")}
 end
 
+defmodule Phantom.StdioTest.HeldRouter do
+  use Phantom.Router, name: "Stdio held", vsn: "1.0"
+
+  tool :hold, description: "Leaves the answer to the test"
+
+  def hold(_params, session) do
+    send(Phantom.StdioTest, {:held, session})
+    {:noreply, session}
+  end
+
+  @description "Answers before its request is recorded as open"
+  resource "held:///now", :now, mime_type: "text/plain"
+
+  # A resource's handler runs in the process that serves the request.
+  def now(_params, session) do
+    text = Phantom.Resource.text("now", uri: "held:///now", mime_type: "text/plain")
+    Phantom.Session.respond(session, Phantom.Resource.response(text))
+    {:noreply, session}
+  end
+end
+
 defmodule Phantom.StdioTest do
   use ExUnit.Case
 
@@ -588,6 +609,57 @@ defmodule Phantom.StdioTest do
       assert response["result"]["content"]
       text = hd(response["result"]["content"])
       assert text["text"] == "async hello"
+    end
+  end
+
+  test "an answer sent before its request was recorded is written" do
+    ctx = start_stdio(router: Phantom.StdioTest.HeldRouter)
+    params = %{uri: "held:///now"}
+    send_request(ctx, %{jsonrpc: "2.0", id: 1, method: "resources/read", params: params})
+
+    assert %{"id" => 1, "result" => %{"contents" => [%{"text" => "now"}]}} = read_response(ctx)
+  end
+
+  describe "an answer to a request that isn't open" do
+    setup do
+      Process.register(self(), Phantom.StdioTest)
+      ctx = start_stdio(router: Phantom.StdioTest.HeldRouter)
+      call = %{jsonrpc: "2.0", id: 1, method: "tools/call", params: %{name: "hold"}}
+      send_request(ctx, call)
+      assert_receive {:held, session}, 1_000
+      {:ok, ctx: ctx, session: session}
+    end
+
+    test "is dropped for an ID the client didn't send", %{ctx: ctx, session: session} do
+      for id <- [2, "1"], do: Phantom.Session.respond(session.pid, id, Phantom.Tool.text("no"))
+      Phantom.Session.respond_error(session.pid, 2, %{code: -32_000, message: "no"})
+      Phantom.Session.respond(session, Phantom.Tool.text("yes"))
+
+      assert [%{"id" => 1, "result" => %{"content" => [%{"text" => "yes"}]}}] =
+               responses_before_ping(ctx)
+    end
+
+    test "is dropped for a request already answered", %{ctx: ctx, session: session} do
+      for text <- ["first", "second"],
+          do: Phantom.Session.respond(session, Phantom.Tool.text(text))
+
+      assert [%{"id" => 1, "result" => %{"content" => [%{"text" => "first"}]}}] =
+               responses_before_ping(ctx)
+    end
+
+    test "is dropped for a cancelled request", %{ctx: ctx, session: session} do
+      GenServer.cast(session.pid, {:cancel_request, 1})
+      Phantom.Session.respond(session, Phantom.Tool.text("late"))
+
+      assert [] = responses_before_ping(ctx)
+    end
+
+    defp responses_before_ping(ctx) do
+      # The session has handled what the test sent it, so the ping comes after.
+      _ = :sys.get_state(ctx.pid)
+      send_request(ctx, %{jsonrpc: "2.0", id: "barrier", method: "ping"})
+      responses = collect_until(ctx, &(&1["id"] == "barrier"))
+      Enum.reject(responses, &(&1["id"] == "barrier"))
     end
   end
 

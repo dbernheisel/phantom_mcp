@@ -7,6 +7,16 @@ defmodule Phantom.LateResponseTest.Router do
     field :user, :string, required: true
   end
 
+  @description "Answers before its request is recorded as open"
+  resource "late:///now", :now, mime_type: "text/plain"
+
+  # A resource's handler runs in the process that serves the request.
+  def now(_params, session) do
+    text = Phantom.Resource.text("now", uri: "late:///now", mime_type: "text/plain")
+    Phantom.Session.respond(session, Phantom.Resource.response(text))
+    {:noreply, session}
+  end
+
   def connect(session, conn) do
     send(conn.assigns.observer, {:connected, self(), session.pid})
     {:ok, Phantom.Session.assign(session, :observer, conn.assigns.observer)}
@@ -53,6 +63,7 @@ defmodule Phantom.LateResponseTest do
 
   @modern "2026-07-28"
   @legacy "2025-06-18"
+  @batching "2025-03-26"
   @ends_soon to_timeout(millisecond: 50)
   @stays_open to_timeout(second: 30)
   @wait to_timeout(second: 3)
@@ -170,6 +181,74 @@ defmodule Phantom.LateResponseTest do
     assert_received {:connected, ^serving, _pid}
   end
 
+  describe "while a response is open" do
+    @describetag server: Bandit
+
+    setup :connect
+
+    for version <- [@modern, @legacy], kind <- [:respond, :respond_error] do
+      @version version
+      @kind kind
+      test "drops a #{kind} with an ID the client didn't send (#{version})", %{socket: socket} do
+        post(socket, "alice", @version, @stays_open)
+        assert_receive {:started, "alice", worker, alice}, @wait
+
+        # The client sent the integer 1.
+        for id <- [2, "1"], do: answer(@kind, alice.pid, id, "someone else's")
+        send(worker, :answer)
+
+        assert [%{"id" => 1, "result" => %{"content" => [%{"text" => "report of alice"}]}}] =
+                 socket |> response() |> answers()
+      end
+    end
+
+    test "writes an answer sent before the request was recorded", %{socket: socket} do
+      post(socket, "resources/read", %{uri: "late:///now"}, @legacy, @stays_open)
+
+      assert [%{"id" => 1, "result" => %{"contents" => [%{"text" => "now"}]}}] =
+               socket |> response() |> answers()
+    end
+
+    test "drops a second answer, and waits for the other requests of the batch",
+         %{socket: socket} do
+      ref = :telemetry_test.attach_event_handlers(self(), [[:phantom, :dispatch, :stop]])
+      on_exit(fn -> :telemetry.detach(ref) end)
+      post(socket, [{1, "alice"}, {"1", "bob"}], @batching, @stays_open)
+      assert_receive {:started, "alice", _worker, alice}, @wait
+      assert_receive {:started, "bob", _worker, bob}, @wait
+
+      answer(:respond, alice.pid, 1, "first")
+      answer(:respond, alice.pid, 1, "second")
+      answer(:respond_error, alice.pid, 1, "third")
+      answer(:respond, bob.pid, "1", "bob's")
+
+      assert [
+               %{"id" => 1, "result" => %{"content" => [%{"text" => "first"}]}},
+               %{"id" => "1", "result" => %{"content" => [%{"text" => "bob's"}]}}
+             ] = socket |> response() |> answers()
+
+      session_id = alice.id
+      stop = [:phantom, :dispatch, :stop]
+      assert_received {^stop, ^ref, _, %{session_id: ^session_id, request_id: 1}}
+      assert_received {^stop, ^ref, _, %{session_id: ^session_id, request_id: "1"}}
+      refute_received {^stop, ^ref, _, %{session_id: ^session_id}}
+    end
+
+    test "drops the answer to a cancelled request of a batch", %{socket: socket} do
+      post(socket, [{1, "alice"}, {2, "bob"}], @batching, @stays_open)
+      assert_receive {:started, "alice", worker, alice}, @wait
+      assert_receive {:started, "bob", _worker, bob}, @wait
+      monitor = Process.monitor(worker)
+      cancel(socket, alice)
+      assert_receive {:DOWN, ^monitor, :process, ^worker, :shutdown}, @wait
+
+      answer(:respond, alice.pid, 1, "late")
+      answer(:respond, bob.pid, 2, "bob's")
+
+      assert [%{"id" => 2}] = socket |> response() |> answers()
+    end
+  end
+
   describe "Phantom.Router.call_tool/4" do
     test "leaves nothing for its caller when a tool answers after the timeout" do
       session = Session.new(nil, router: Router, assigns: %{observer: self()})
@@ -231,6 +310,16 @@ defmodule Phantom.LateResponseTest do
     response(socket)
   end
 
+  # The messages of an event stream's response.
+  defp answers(response) do
+    for "data: {" <> json <- String.split(response, ["\r\n", "\n"]), do: JSON.decode!("{" <> json)
+  end
+
+  defp answer(:respond, pid, id, text), do: Session.respond(pid, id, Phantom.Tool.text(text))
+
+  defp answer(:respond_error, pid, id, text),
+    do: Session.respond_error(pid, id, %{code: -32_000, message: text})
+
   defp late(:respond, %Session{} = session), do: late(:respond, session.pid)
 
   defp late(:respond, pid) when is_pid(pid),
@@ -249,7 +338,8 @@ defmodule Phantom.LateResponseTest do
   defp late(:log, session), do: Phantom.ClientLogger.log(session, :error, "alice failed", "app")
   defp late(:finish, session), do: Session.finish(session)
 
-  defp post(socket, user, version, timeout) do
+  # One request of `user`, or a batch of `{id, user}`.
+  defp post(socket, users, version, timeout) do
     meta =
       if version == @modern do
         %{
@@ -262,13 +352,30 @@ defmodule Phantom.LateResponseTest do
         %{"protocolVersion" => version}
       end
 
-    body =
-      JSON.encode!(%{
+    request = fn {id, user} ->
+      %{
         jsonrpc: "2.0",
-        id: 1,
+        id: id,
         method: "tools/call",
         params: %{name: "report", arguments: %{user: user}, _meta: meta}
-      })
+      }
+    end
+
+    messages = if is_list(users), do: Enum.map(users, request), else: request.({1, users})
+    post_body(socket, messages, version, timeout)
+  end
+
+  defp post(socket, method, params, version, timeout),
+    do:
+      post_body(
+        socket,
+        %{jsonrpc: "2.0", id: 1, method: method, params: params},
+        version,
+        timeout
+      )
+
+  defp post_body(socket, messages, version, timeout) do
+    body = JSON.encode!(messages)
 
     assert :ok =
              :gen_tcp.send(socket, [

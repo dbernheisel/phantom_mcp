@@ -593,7 +593,9 @@ defmodule Phantom.Session do
   ```
 
   `session.pid` is the request's own address. It ends with the request's
-  response, and what is sent to it later is dropped.
+  response, and what is sent to it later is dropped. So is a response with an
+  ID that isn't an open request's: pass `request.id` as it is, since `1` and
+  `"1"` are two IDs.
   """
   def respond(%__MODULE__{request: %{id: _}} = session, payload) do
     {pid, request_id, _token} = route(session)
@@ -920,7 +922,8 @@ defmodule Phantom.Session do
     {:noreply, schedule_inactivity(%{state | session: session})}
   end
 
-  def handle_cast({:respond, request_id, payload}, state) do
+  def handle_cast({:respond, request_id, payload}, state)
+      when is_map_key(state.session.requests, request_id) do
     request = state.session.requests[request_id]
     payload = normalize_response_payload(payload, request, state.session)
     state = write_response(state, request, payload)
@@ -930,6 +933,9 @@ defmodule Phantom.Session do
     state = release_in_flight(state, request_id)
     maybe_finish(state)
   end
+
+  # The client never sent this ID, or its request has been answered or cancelled.
+  def handle_cast({:respond, _request_id, _payload}, state), do: {:noreply, state}
 
   def handle_cast({:release_worker, request_id}, state) do
     case Map.pop(Map.get(state, :workers, %{}), request_id) do
@@ -1246,9 +1252,9 @@ defmodule Phantom.Session do
   # Send the final response to a request. The transport tells telemetry when it's
   # written, because it knows the response's size.
   def write_response(state, request, payload) do
-    # No request is waiting for some responses, or it's a notification.
+    # A notification gets no response.
     state =
-      if request && Telemetry.answerable?(request),
+      if Telemetry.answerable?(request),
         do: Map.put(state, :finishing, {request, payload}),
         else: state
 

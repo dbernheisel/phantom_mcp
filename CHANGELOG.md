@@ -15,6 +15,10 @@
   inbox when a tool answers after the timeout, and the session of an A2A request no
   longer sends to the process that serves it. Cowboy wasn't affected, as it starts a
   process for each request. (thanks @satoren)
+- Security: a response to a request that isn't open is dropped, over HTTP and stdio: one
+  with an ID the client didn't send, or a second one to the same request. It was written
+  to the client. Pass `request.id` to `Phantom.Session.respond/3` as it is, since `1` and
+  `"1"` are two IDs.
 - Security: `resources/read` answers not found for a resource template that
   `Phantom.Session.allow_resource_templates/2` leaves out. It read the resource when the
   session was allowed another template with the same URI scheme.
